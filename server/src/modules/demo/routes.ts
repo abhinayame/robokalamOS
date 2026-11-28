@@ -132,13 +132,15 @@ router.post('/bookings', manage, wrap(async (req, res) => {
 router.post('/bookings/:id/status', manage, wrap(async (req, res) => {
   const id = parse(uuid, req.params.id); const orgId = orgIdOf(req);
   const b = parse(z.object({ status: z.enum(['attended', 'no_show', 'cancelled']) }), req.body);
+  let releasedLink: string | null = null;
   await tx(async (db) => {
-    const bk = await queryOne(`SELECT b.id, b.status, b.learner_id, s.title, s.starts_at FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id WHERE b.id = $1 AND b.org_id = $2 FOR UPDATE`, [id, orgId], db);
+    const bk = await queryOne(`SELECT b.id, b.status, b.learner_id, b.provider_link_id, s.title, s.starts_at FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id WHERE b.id = $1 AND b.org_id = $2 FOR UPDATE`, [id, orgId], db);
     if (!bk) throw notFound('Booking');
     if (bk.status === b.status) return;
     if (bk.status === 'cancelled' || bk.status === 'expired') throw conflict('A cancelled booking cannot be changed. Book a new slot instead.', 'BOOKING_CANCELLED');
     if (bk.status === 'pending_payment' && b.status !== 'cancelled') throw conflict('This seat is waiting for payment. Mark it after the payment arrives, or cancel it.', 'AWAITING_PAYMENT');
     if (b.status === 'attended' && new Date(bk.starts_at).getTime() > Date.now() + 15 * 60_000) throw badRequest('This demo has not started yet.');
+    if (bk.status === 'pending_payment' && bk.provider_link_id) releasedLink = bk.provider_link_id;   // stop the parent paying for a seat that is gone
     await exec(`UPDATE demo_bookings SET status = $2, status_changed_at = NOW(3), hold_expires_at = NULL, payment_status = IF(payment_status = 'pending', 'none', payment_status) WHERE id = $1`, [id, b.status], db);
     if (b.status === 'attended') {
       const lead = await queryOne(`SELECT lead_status FROM crm_leads WHERE learner_id = $1`, [bk.learner_id], db);
@@ -153,6 +155,7 @@ router.post('/bookings/:id/status', manage, wrap(async (req, res) => {
     }
     await audit({ orgId, actor: req.user, action: `demo.booking_${b.status}`, entityType: 'demo_booking', entityId: id, req }, db);
   });
+  if (releasedLink) await getPaymentProvider().cancelLink(releasedLink).catch(() => undefined);
   ok(res, { id, status: b.status });
 }));
 

@@ -133,6 +133,14 @@ describe('seat holds that run out', () => {
     expect(await queryOne(`SELECT status, payment_status FROM demo_bookings WHERE id = $1`, [b.id])).toMatchObject({ status: 'booked', payment_status: 'paid' });
     expect((await query(`SELECT 1 FROM payments WHERE provider_payment_id = 'pay_recon_1'`)).length).toBe(1);
   });
+  it('staff can release a held seat, which also cancels its payment link', async () => {
+    const s = (await admin.post('/api/demo/slots', { title: 'Robot Tuesday', starts_at: iso(58 * H), ends_at: iso(60 * H), capacity: 3, price: 299 })).body.data.id;
+    await pub('/book', { slot_id: s, child_name: 'Staff Release', parent_name: 'S R', mobile: mobile() });
+    const b = (await bookingOf('Staff Release'))!;
+    expect((await admin.post(`/api/demo/bookings/${b.id}/status`, { status: 'cancelled' })).status).toBe(200);
+    expect(await queryOne(`SELECT status, payment_status FROM demo_bookings WHERE id = $1`, [b.id])).toMatchObject({ status: 'cancelled', payment_status: 'none' });
+    expect(rzp.cancelled).toContain(b.provider_link_id);
+  });
   it('the expired-link webhook releases a held seat', async () => {
     const s = (await admin.post('/api/demo/slots', { title: 'Robot Monday', starts_at: iso(54 * H), ends_at: iso(56 * H), capacity: 3, price: 299 })).body.data.id;
     await pub('/book', { slot_id: s, child_name: 'Link Expired', parent_name: 'L E', mobile: mobile() });
