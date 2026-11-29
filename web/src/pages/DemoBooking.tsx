@@ -14,6 +14,16 @@ function useAttribution() {
     return { source: clean(p.get('utm_source') ?? p.get('ref') ?? p.get('source')), campaign: clean(p.get('utm_campaign') ?? p.get('campaign')) };
   }, []);
 }
+/** Ad ids for conversion tracking (no contact details): Meta's _fbp cookie and fbclid, Google's gclid and the GA client id. */
+function adIds() {
+  try {
+    const c = Object.fromEntries(document.cookie.split('; ').filter(Boolean).map((x) => { const i = x.indexOf('='); return [x.slice(0, i), decodeURIComponent(x.slice(i + 1))]; }));
+    const p = new URLSearchParams(window.location.search); const fbclid = p.get('fbclid');
+    const ga = /^GA\d\.\d\.(\d+\.\d+)$/.exec(c._ga ?? '')?.[1] ?? null;
+    const ids = { fbp: /^fb\.\d\.\d+\.\d+$/.test(c._fbp ?? '') ? c._fbp : null, fbc: fbclid ? `fb.1.${Date.now()}.${fbclid.replace(/[^\w-]/g, '').slice(0, 200)}` : (/^fb\.\d\.\d+\.[\w-]+$/.test(c._fbc ?? '') ? c._fbc : null), gclid: (p.get('gclid') ?? '').replace(/[^\w-]/g, '').slice(0, 200) || null, ga, url: `${location.origin}${location.pathname}`.slice(0, 300) };
+    return Object.values(ids).some((v, i) => v && i < 4) ? ids : null;
+  } catch { return null; }
+}
 const isRobokalam = (...names: (string | null | undefined)[]) => /robokalam/i.test(names.filter(Boolean).join(' '));
 
 /** The school's logo, or the Robokalam logo for Robokalam itself, or its name. */
@@ -47,6 +57,10 @@ export default function DemoBooking() {
   const q = useFetch(() => api.get(`/api/public/demo/${encodeURIComponent(slug)}/slots`).then((r) => r.data), [slug]);
   const [mode, setMode] = useState<'book' | 'enquire' | 'wait'>('book');
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const schoolCode = (params.get('school') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24) || null;
+  const [school, setSchool] = useState<{ name: string; promo_code: string | null } | null>(null);
+  const ad = useMemo(() => adIds(), []);
+  useEffect(() => { if (schoolCode) api.get(`/api/public/demo/${encodeURIComponent(slug)}/partner/${schoolCode}`).then((r) => { setSchool(r.data); if (r.data.promo_code) setApplied(r.data.promo_code); }).catch(() => setSchool(null)); }, [schoolCode]); // eslint-disable-line react-hooks/exhaustive-deps
   const invite = (params.get('invite') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 30) || null;
   const [promoOpen, setPromoOpen] = useState(false); const [promo, setPromo] = useState(''); const [applied, setApplied] = useState<string | null>(null);
   const [price, setPrice] = useState<any>(null); const [inviteInfo, setInviteInfo] = useState<any>(null); const [promoErr, setPromoErr] = useState('');
@@ -69,7 +83,7 @@ export default function DemoBooking() {
   const firstPaid = slots.find((s) => Number(s.price) > 0);
   const countdown = useCountdown(next?.starts_at);
   const step = !slot ? 1 : basics ? 3 : 2;
-  const common = { child_name: f.child_name, parent_name: f.parent_name, mobile: f.mobile, email: f.email || null, grade: f.grade ? Number(f.grade) : null, website: f.website, source: attr.source, campaign: attr.campaign };
+  const common = { child_name: f.child_name, parent_name: f.parent_name, mobile: f.mobile, email: f.email || null, grade: f.grade ? Number(f.grade) : null, website: f.website, source: attr.source, campaign: attr.campaign, school: schoolCode, ad };
   const wa = waLink(brand.support_phone, `Hi ${org}, I have a question about the robot workshop.`);
   const goBook = () => bookRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const goForm = () => (formRef.current ?? bookRef.current)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -146,6 +160,7 @@ export default function DemoBooking() {
     <div className="rkf v3">
       {next && <div className="rk-banner">🤖 Next {Number(next.price) > 0 ? 'robot workshop' : 'demo class'} · {whenLabel(next.starts_at)} · {next.seats_left} seat{next.seats_left === 1 ? '' : 's'} left<a href="#book" onClick={(e) => { e.preventDefault(); goBook(); }}>Reserve a seat →</a></div>}
       <TopBar name={org}><div className="rk-top-cta">{brand.support_phone && <a className="rk-pill" href={`tel:${brand.support_phone.replace(/[^\d+]/g, '')}`}>📞 Call us</a>}{wa && <a className="rk-pill wa" href={wa} target="_blank" rel="noreferrer noopener">WhatsApp</a>}</div></TopBar>
+      {school && <div className="rk-invite-banner"><div>🏫 For families of <b>{school.name}</b>{school.promo_code ? ' · your school offer is applied at checkout' : ''}</div></div>}
       {inviteInfo?.valid && <div className="rk-invite-banner"><div>🎁 {inviteInfo.label}{Number(inviteInfo.discount) > 0 ? ` · you get ${rupee(inviteInfo.discount)} off a paid workshop seat` : ''}</div></div>}
 
       {q.error && !q.data && <main className="rk-wrap"><div className="rk-card"><div className="rk-alert bad" role="alert">Online booking is not available right now. Please contact us directly.</div></div></main>}

@@ -6,6 +6,7 @@ import { Async, Field, Modal, useAction, useFetch, useToast } from '../component
 import { cap } from '../format';
 import { KIKO, KIKO_HEAD, bandOf, dayParts, rupee, whenLabel } from './demoStyle';
 import { GrowthSettings, PlanModal, PromosTab, ReferralsTab, WaitlistTab } from './DemoGrowth';
+import { EnrolSettings, EnrolmentsTab, FeedbackTab, RoiTab, SchoolsTab } from './DemoConvert';
 
 const TONE: Record<string, string> = { pending_payment: 'warn', booked: '', attended: 'ok', no_show: 'warn', cancelled: 'grey', expired: 'grey' };
 const LABEL: Record<string, string> = { pending_payment: 'Awaiting payment', expired: 'Released (unpaid)' };
@@ -27,7 +28,7 @@ function SeatRing({ taken, cap: total }: { taken: number; cap: number }) {
 
 export default function Demo() {
   const { can } = useAuth(); const manage = can('crm:manage'); const comms = can('comms:manage'); const canTest = can('system:test'); const canSystem = can('system:read'); const toast = useToast(); const { busy, run } = useAction();
-  const [tab, setTab] = useState<'slots' | 'bookings' | 'waitlist' | 'promos' | 'referrals'>('bookings'); const [planFor, setPlanFor] = useState<any>(null); const [modal, setModal] = useState(false);
+  const [tab, setTab] = useState<'slots' | 'bookings' | 'waitlist' | 'promos' | 'referrals' | 'enrolments' | 'roi' | 'feedback' | 'schools'>('bookings'); const [planFor, setPlanFor] = useState<any>(null); const [modal, setModal] = useState(false);
   const [filter, setFilter] = useState('all'); const [search, setSearch] = useState('');
   const settings = useFetch(() => api.get('/api/demo/settings').then((r) => r.data), []);
   const slots = useFetch(() => api.get('/api/demo/slots').then((r) => r.data as any[]), []);
@@ -55,6 +56,7 @@ export default function Demo() {
     { ic: '💳', bg: '#fff6d6', name: 'Razorpay payments', d: s.payments_configured ? (s.webhook_configured ? 'Payment links and the webhook are set' : 'Keys set, but RAZORPAY_WEBHOOK_SECRET is missing: payments are confirmed by the 1-minute check only') : 'Not connected: paid slots are hidden from the booking page.', st: s.payments_configured ? (s.webhook_configured ? 'ok' : 'warn') : 'off', label: s.payments_configured ? (s.webhook_configured ? 'Connected' : 'No webhook') : 'Not set' },
     { ic: '⚡', bg: '#f0ebff', name: 'Automatic journey', d: s.journey.total ? `${s.journey.enabled} of ${s.journey.total} demo-journey rules switched on` : 'Not set up yet: one click creates the 7 e-mail rules.', st: s.journey.enabled ? 'ok' : 'off', label: s.journey.enabled ? 'On' : 'Off',
       act: comms ? (s.journey.total ? <Link className="rk-btn ghost sm" to="/settings/reminders">Edit</Link> : <button className="rk-btn primary sm" disabled={busy} onClick={() => run(async () => { const r = (await api.post('/api/demo/journey', {})).data; settings.reload(); toast(r.created.length ? `${r.created.length} rules created.` : 'Already set up.'); })}>Set up</button>) : undefined },
+    { ic: '📈', bg: '#e3f5ff', name: 'Ad conversion tracking', d: s.ads?.meta || s.ads?.ga4 ? `Sending booked, paid and enrolled events to ${[s.ads.meta && 'Meta', s.ads.ga4 && 'Google Analytics'].filter(Boolean).join(' and ')} (no contact details)` : 'Off: set META_PIXEL_ID + META_CAPI_TOKEN and/or GA4_MEASUREMENT_ID + GA4_API_SECRET on the server.', st: s.ads?.meta || s.ads?.ga4 ? 'ok' : 'off', label: s.ads?.meta || s.ads?.ga4 ? 'On' : 'Not set' },
     { ic: '🔔', bg: '#ffe8f2', name: 'Team alerts', d: s.alert_emails ? `New enquiries and payments go to ${s.alert_emails}` : 'No team inbox yet: add one under Booking page settings below.', st: s.alert_emails && s.email_configured ? 'ok' : 'off', label: s.alert_emails ? 'On' : 'Not set' },
   ] : [];
 
@@ -75,7 +77,7 @@ export default function Demo() {
           </div>
           <div className="rk-next">
             {next ? <><SeatRing taken={Number(next.booked)} cap={Number(next.capacity)} />
-              <div><div className="k">Next workshop · {countdown(next.starts_at)}</div><b>{whenLabel(next.starts_at)}</b><div className="m">{next.title}</div><div className="m">{next.meeting_url ? 'Online' : next.location || 'At the centre'}{Number(next.awaiting_payment) ? ` · ${next.awaiting_payment} paying now` : ''}</div></div></>
+              <div><div className="k">Next workshop · {countdown(next.starts_at)}</div><b>{whenLabel(next.starts_at)}</b><div className="m">{next.title}</div><div className="m">{next.meeting_url ? 'Online' : next.location || 'At the centre'}{Number(next.awaiting_payment) ? ` · ${next.awaiting_payment} paying now` : ''}</div><Link to={`/demo/run/${next.id}`} style={{ color: '#ffd43b', fontWeight: 800, fontSize: 13 }}>🎬 Run this session →</Link></div></>
               : <><img src={KIKO_HEAD} alt="" style={{ width: 80 }} /><div><div className="k">Next workshop</div><b>Nothing scheduled</b><div className="m">{manage ? <button className="rk-link" style={{ color: '#ffd43b', padding: 0 }} onClick={() => setModal(true)}>Create a slot</button> : 'Ask an admin to add slots.'}</div></div></>}
           </div>
         </div>
@@ -111,10 +113,11 @@ export default function Demo() {
             <div className="rk-chips" style={{ marginTop: 0 }}>{Number(x.price) > 0 ? <span className="rk-chip price">{rupee(x.price)}</span> : <span className="rk-chip free">Free</span>}{bandOf(x) && <span className="rk-chip">{bandOf(x)}</span>}</div>
             <div className="rk-seatbar" title={`${paidN} confirmed, ${x.awaiting_payment} paying`}><i className="p" style={{ width: `${(100 * paidN) / x.capacity}%` }} /><i className="h" style={{ width: `${(100 * Number(x.awaiting_payment)) / x.capacity}%` }} /></div>
             <div className="m" style={{ display: 'flex', justifyContent: 'space-between' }}><span><b style={{ color: 'var(--rk-ink)' }}>{x.booked}</b> of {x.capacity} seats{Number(x.awaiting_payment) ? ` · ${x.awaiting_payment} paying` : ''}{Number(x.waiting) ? ` · ${x.waiting} waiting` : ''}</span><span>{countdown(x.starts_at)}</span></div>
+            <Link className="rk-btn ghost xs" to={`/demo/run/${x.id}`} style={{ alignSelf: 'flex-start' }}>🎬 Run session</Link>
           </div>); })}</div>
       </section>}
 
-      <div className="rk-tabs" role="tablist">{([['bookings', `Bookings (${all.length})`], ['slots', 'All slots'], ['waitlist', 'Waitlist'], ['promos', 'Promo codes'], ['referrals', 'Referrals']] as const).map(([id, l]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{l}</button>)}</div>
+      <div className="rk-tabs" role="tablist">{([['bookings', `Bookings (${all.length})`], ['slots', 'All slots'], ['enrolments', 'Enrolments'], ['roi', 'Ads & ROI'], ['feedback', 'Feedback'], ['schools', 'Schools'], ['waitlist', 'Waitlist'], ['promos', 'Promo codes'], ['referrals', 'Referrals']] as const).map(([id, l]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{l}</button>)}</div>
       {tab === 'bookings' && <section className="rk-card">
         <div className="rk-toolbar">
           <div className="rk-filters">{FILTERS.filter(([k]) => k === 'all' || counts[k]).map(([k, l]) => <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}<span>{k === 'all' ? all.length : counts[k]}</span></button>)}</div>
@@ -140,6 +143,10 @@ export default function Demo() {
             {manage && x.status === 'open' && <button className="rk-btn ghost sm" disabled={busy} onClick={() => { if (confirm(`Cancel “${x.title}”? Everyone booked on it is released and a note is added to their lead.`)) run(async () => { await api.patch(`/api/demo/slots/${x.id}`, { status: 'cancelled' }); reload(); }, 'Slot cancelled.'); }}>Cancel slot</button>}
           </li>))}</ul>)}</Async></section>}
 
+      {tab === 'enrolments' && <EnrolmentsTab />}
+      {tab === 'roi' && <RoiTab manage={manage} />}
+      {tab === 'feedback' && <FeedbackTab manage={manage} />}
+      {tab === 'schools' && <SchoolsTab manage={manage} />}
       {tab === 'waitlist' && <WaitlistTab manage={manage} />}
       {tab === 'promos' && <PromosTab manage={manage} />}
       {tab === 'referrals' && <ReferralsTab manage={manage} />}
@@ -156,6 +163,7 @@ export default function Demo() {
             <button className="rk-btn primary sm" disabled={busy || !team} onClick={() => run(async () => { await api.put('/api/demo/settings', { alert_emails: team!.alert_emails, hold_minutes: Number(team!.hold_minutes) }); setTeam(null); settings.reload(); }, 'Saved.')}>Save</button>
           </div>}
           <GrowthSettings manage={manage} />
+          <EnrolSettings manage={manage} />
         </div>
       </details></section>}
       {modal && <SlotModal onClose={() => setModal(false)} onDone={reload} />}

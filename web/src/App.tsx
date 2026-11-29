@@ -57,6 +57,8 @@ import DemoBooking from './pages/DemoBooking';
 import DemoManage from './pages/DemoManage';
 import RobotShare from './pages/RobotShare';
 import DemoCalls from './pages/DemoCalls';
+import DemoRun from './pages/DemoRun';
+import PartnerReport from './pages/PartnerReport';
 import Payroll from './pages/Payroll';
 import Certificates from './pages/Certificates';
 import MyCertificates from './pages/MyCertificates';
@@ -77,6 +79,7 @@ export default function App() {
   const loc = useLocation();
   // Pages that work without signing in (certificate check, password reset).
   if (loc.pathname === '/verify' || loc.pathname.startsWith('/verify/')) return <Routes><Route path="/verify/:code?" element={<VerifyCertificate />} /></Routes>;
+  if (loc.pathname.startsWith('/partner/')) return <Routes><Route path="/partner/:token" element={<PartnerReport />} /></Routes>;
   if (loc.pathname.startsWith('/robot/')) return <Routes><Route path="/robot/:token" element={<RobotShare />} /></Routes>;
   if (loc.pathname.startsWith('/book-demo/')) return <Routes><Route path="/book-demo/manage/:token" element={<DemoManage />} /><Route path="/book-demo/:slug" element={<DemoBooking />} /></Routes>;
   if (!me && !loading && loc.pathname === '/forgot-password') return <ForgotPassword />;
@@ -102,6 +105,7 @@ export default function App() {
         <Route path="portfolio/review" element={<Guard perm="portfolio:review"><PortfolioReview /></Guard>} />
         <Route path="demo" element={<Guard perm="crm:read"><Demo /></Guard>} />
         <Route path="demo/calls" element={<Guard perm="crm:read"><DemoCalls /></Guard>} />
+        <Route path="demo/run/:slotId" element={<Guard perm="crm:read"><DemoRun /></Guard>} />
         <Route path="payroll" element={<Guard perm="payroll:read"><Payroll /></Guard>} />
         <Route path="certificates" element={<Guard perm="cert:read"><Certificates /></Guard>} />
         <Route path="learn" element={<Learn />} />

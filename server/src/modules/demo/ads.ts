@@ -77,7 +77,7 @@ const hash = (s: string) => [...s].reduce((h, c) => (Math.imul(31, h) + c.charCo
 export const channelSql = `LOWER(COALESCE(
   (SELECT IF(b.partner_id IS NOT NULL, 'school', b.source) FROM demo_bookings b WHERE b.learner_id = cl.learner_id AND (b.source IS NOT NULL OR b.partner_id IS NOT NULL) ORDER BY b.created_at LIMIT 1),
   IF(cl.partner_id IS NOT NULL, 'school', NULL),
-  NULLIF(TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(cl.lead_source, 'Enquiry: ', -1), ' ·', 1)), ''),
+  IF(cl.lead_source LIKE 'Enquiry: %', NULLIF(TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(cl.lead_source, 'Enquiry: ', -1), ' ·', 1)), ''), NULL),
   'direct'))`;
 
 export const staffAds = Router();

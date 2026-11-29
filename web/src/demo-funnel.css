@@ -379,3 +379,26 @@
 .rkf-admin .rk-chk:has(input:checked) { border-color: var(--rk-violet); background: var(--rk-iris-soft); color: var(--rk-violet); }
 .rkf-admin .rk-chk input { display: none; }
 @media (max-width: 760px) { .rkf-admin .rk-q { grid-template-columns: 44px 1fr; } .rkf-admin .rk-q > .rk-actions { grid-column: 1 / -1; } .rkf-admin .rk-score { width: 44px; height: 44px; font-size: 17px; border-radius: 14px; } }
+
+/* ---------- Phase 26 ---------- */
+.rk-enrol { border-radius: 22px; padding: 16px; background: linear-gradient(135deg, #fff6d6, #ffe8f2); border: 1px solid #ffe1a8; }
+.rk-enrol-rows { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin-bottom: 12px; font-size: 14.5px; }
+.rk-enrol-rows b { text-align: right; }
+.rk-enrol-rows .minus { color: var(--rk-leaf); }
+.rk-enrol-rows .tot { font-family: var(--rk-display); font-size: 18px; border-top: 1px dashed #e8c98a; padding-top: 6px; }
+.rk-nps { display: grid; grid-template-columns: repeat(11, 1fr); gap: 5px; }
+.rk-nps button { aspect-ratio: 1; border-radius: 12px; border: 1.5px solid var(--rk-line); background: #fff; font-family: var(--rk-display); font-weight: 700; font-size: 15px; cursor: pointer; color: var(--rk-ink); padding: 0; }
+.rk-nps button[aria-pressed="true"].lo { background: #ff6b6b; border-color: #ff6b6b; color: #fff; }
+.rk-nps button[aria-pressed="true"].mid { background: var(--rk-sun); border-color: var(--rk-sun); }
+.rk-nps button[aria-pressed="true"].hi { background: var(--rk-mint); border-color: var(--rk-mint); color: #fff; }
+.rk-run { max-width: 680px; margin: 0 auto; }
+.rk-kid { border: 1px solid var(--rk-line); border-radius: 22px; background: #fff; padding: 14px; box-shadow: var(--rk-shadow); }
+.rk-kid + .rk-kid { margin-top: 10px; }
+.rk-kid.done { border-color: #bdebd9; background: linear-gradient(#fff, #f6fffb); }
+.rk-kid .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.rk-kid .name { font-family: var(--rk-display); font-weight: 600; font-size: 18px; }
+.rk-big { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.rk-big button { height: 52px; border-radius: 16px; border: 2px solid var(--rk-line); background: #fff; font-family: var(--rk-display); font-weight: 700; font-size: 16px; cursor: pointer; }
+.rk-big button.on.yes { background: var(--rk-mint); border-color: var(--rk-mint); color: #fff; }
+.rk-big button.on.no { background: #ff6b6b; border-color: #ff6b6b; color: #fff; }
+@media (max-width: 420px) { .rk-nps { grid-template-columns: repeat(6, 1fr); } }
