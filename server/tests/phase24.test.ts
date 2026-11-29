@@ -224,9 +224,9 @@ describe('website enquiries', () => {
 describe('the automatic journey', () => {
   it('sets up the recommended e-mail rules once, for comms managers only', async () => {
     expect((await teacher.post('/api/demo/journey', {})).status).toBe(403);
-    const r = await admin.post('/api/demo/journey', {}); expect(r.status).toBe(201); expect(r.body.data.created).toHaveLength(7);
-    expect((await admin.get('/api/demo/settings')).body.data.journey).toMatchObject({ total: 7, enabled: 7, whatsapp: 0 });
-    const again = await admin.post('/api/demo/journey', {}); expect(again.body.data.created).toHaveLength(0); expect(again.body.data.existing).toHaveLength(7);
+    const r = await admin.post('/api/demo/journey', {}); expect(r.status).toBe(201); expect(r.body.data.created).toHaveLength(8);
+    expect((await admin.get('/api/demo/settings')).body.data.journey).toMatchObject({ total: 8, enabled: 8, whatsapp: 0 });
+    const again = await admin.post('/api/demo/journey', {}); expect(again.body.data.created).toHaveLength(0); expect(again.body.data.existing).toHaveLength(8);
     const kinds = (await admin.get('/api/reminders/meta')).body.data.kinds.map((k: any) => k.kind);
     expect(kinds).toEqual(expect.arrayContaining(['demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture']));
   });
@@ -253,11 +253,11 @@ describe('the automatic journey', () => {
     expect((await runRule(follow!.id, { dryRun: true })).candidates).toBe(1);               // Diya attended
   });
   it('without WhatsApp, the scheduler runs only demo-journey rules (fee and class rules behave as before)', async () => {
-    const before = await query(`SELECT id, last_run_at FROM reminder_rules WHERE kind NOT IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture')`);
+    const before = await query(`SELECT id, last_run_at FROM reminder_rules WHERE kind NOT IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture','demo_feedback')`);
     const t = await runAllRules(DEMO_KINDS);
-    const demoRules = await query(`SELECT r.id FROM reminder_rules r JOIN organizations o ON o.id = r.org_id AND o.status = 'active' WHERE r.enabled = TRUE AND r.kind IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture')`);
+    const demoRules = await query(`SELECT r.id FROM reminder_rules r JOIN organizations o ON o.id = r.org_id AND o.status = 'active' WHERE r.enabled = TRUE AND r.kind IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture','demo_feedback')`);
     expect(t.rules).toBe(demoRules.length);
-    const after = await query(`SELECT id, last_run_at FROM reminder_rules WHERE kind NOT IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture')`);
+    const after = await query(`SELECT id, last_run_at FROM reminder_rules WHERE kind NOT IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture','demo_feedback')`);
     expect(after).toEqual(before);                                                          // no other rule was touched
   });
   it('reports funnel numbers', async () => {

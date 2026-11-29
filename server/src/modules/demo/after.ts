@@ -69,7 +69,7 @@ export async function afterBlocks(b: { id: string; org_id: string; learner_id: s
       FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id JOIN organizations o ON o.id = b.org_id WHERE b.id = $1`, [b.id]);
   const courseId = x?.recommended_course_id ?? x?.slot_course_id ?? null;
   const course = courseId ? await queryOne(`SELECT id, name, description FROM courses WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [courseId, b.org_id]) : null;
-  const batches = await query(`SELECT bt.id, bt.name, bt.start_date, bt.schedule, bt.capacity, c.name AS course_name, br.name AS branch_name,
+  const batches = await query(`SELECT bt.id, bt.name, bt.start_date, bt.schedule, bt.capacity, bt.course_id, c.name AS course_name, br.name AS branch_name,
         bt.capacity - (SELECT COUNT(*) FROM learner_batch_memberships m WHERE m.batch_id = bt.id AND m.status = 'active') AS seats_left
       FROM batches bt JOIN courses c ON c.id = bt.course_id LEFT JOIN branches br ON br.id = bt.branch_id
       WHERE bt.org_id = $1 AND bt.deleted_at IS NULL AND bt.status IN ('upcoming','active') ${course ? 'AND bt.course_id = $2' : ''}
@@ -80,10 +80,18 @@ export async function afterBlocks(b: { id: string; org_id: string; learner_id: s
   out.plan = {
     interests: String(x?.trainer_interests ?? '').split(',').filter(Boolean), trainer_note: x?.trainer_note ?? null,
     course: course ? { id: course.id, name: course.name, description: course.description } : null,
-    batches: batches.map((r) => ({ id: r.id, name: r.name, course_name: r.course_name, branch: r.branch_name, start_date: r.start_date, schedule: typeof r.schedule === 'string' ? JSON.parse(r.schedule) : r.schedule, seats_left: r.capacity == null ? null : Math.max(0, Number(r.seats_left)) })),
+    batches: batches.map((r) => ({ id: r.id, course_id: r.course_id, name: r.name, course_name: r.course_name, branch: r.branch_name, start_date: r.start_date, schedule: typeof r.schedule === 'string' ? JSON.parse(r.schedule) : r.schedule, seats_left: r.capacity == null ? null : Math.max(0, Number(r.seats_left)) })),
     requested_batch_id: x?.requested_batch_id ?? null,
     credit: paid && creditDays > 0 ? { amount: Number(b.amount_paise) / 100, until: new Date(new Date(b.starts_at).getTime() + creditDays * 86_400_000).toISOString() } : null,
   };
+  { // Phase 26: enrol and pay online, and the feedback question
+    const { enrolOffers } = await import('./enrol.js');
+    const planOut = out.plan as any;
+    const e = await enrolOffers(b.org_id, b.id, planOut.batches);
+    planOut.enrol = e.offers; planOut.enrolment = e.enrolment;
+    const fb = await queryOne(`SELECT b.feedback_score, o.google_review_url FROM demo_bookings b JOIN organizations o ON o.id = b.org_id WHERE b.id = $1`, [b.id]);
+    out.feedback = { score: fb?.feedback_score ?? null, review_url: fb?.feedback_score != null && Number(fb.feedback_score) >= 9 ? (fb?.google_review_url ?? null) : null };
+  }
   out.share = { enabled: !!x?.share_enabled, url: shareUrl(b.id), has_photo: !!x?.robot_photo_id, certificate: cert ? { code: cert.code, verify_url: `${appUrl()}/verify/${cert.code}` } : null };
   return out;
 }
