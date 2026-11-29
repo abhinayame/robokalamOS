@@ -21,9 +21,9 @@ export const TOKENS: Record<Kind, string[]> = {
   fee_overdue: [...PEOPLE, 'amount_due', 'due_date', 'installment_label', 'days_overdue', 'pay_link'],
   class_upcoming: [...PEOPLE, 'class_title', 'class_date', 'class_time'],
   absence: [...PEOPLE, 'class_title', 'class_date'],
-  demo_upcoming: [...PEOPLE, 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link'],
+  demo_upcoming: [...PEOPLE, 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link', 'map_link'],
   // Phase 24: the automatic demo journey
-  demo_booked: [...PEOPLE, 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link'],
+  demo_booked: [...PEOPLE, 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link', 'map_link'],
   demo_followup: [...PEOPLE, 'demo_title', 'next_step_link'],
   demo_no_show: [...PEOPLE, 'demo_title', 'manage_link', 'booking_link', 'next_demo'],
   demo_unpaid: [...PEOPLE, 'demo_title', 'booking_link', 'next_demo'],
@@ -56,6 +56,8 @@ const dateLabel = (v: unknown, tz: string) => new Intl.DateTimeFormat('en-IN', {
 const timeLabel = (v: unknown, tz: string) => new Intl.DateTimeFormat('en-IN', { timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(String(v)));
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000);
 const LIMIT = 5000;
+/** Google Maps search for the session's place (the online link for online sessions). */
+const mapLink = (r: { location?: string | null; meeting_url?: string | null }) => r.meeting_url ? String(r.meeting_url) : `https://maps.google.com/?q=${encodeURIComponent(r.location || '')}`;
 
 /** Everything a rule could act on right now (before removing what it has already handled). */
 async function candidatesFor(rule: Rule, tz: string, orgName: string, db?: Db): Promise<Candidate[]> {
@@ -93,7 +95,7 @@ async function candidatesFor(rule: Rule, tz: string, orgName: string, db?: Db): 
     const rows = await query(`SELECT bk.id, bk.learner_id, s.title, s.starts_at, s.location, s.meeting_url FROM demo_bookings bk JOIN demo_slots s ON s.id = bk.slot_id AND s.status = 'open'
         JOIN learners l ON l.id = bk.learner_id AND l.deleted_at IS NULL
        WHERE bk.org_id = ${p.add(o)} AND bk.status = 'booked' AND s.starts_at > NOW(3) AND s.starts_at <= DATE_ADD(NOW(3), INTERVAL ${p.add(rule.offset_value)} HOUR) ORDER BY s.starts_at, bk.id LIMIT 5000`, p.values, db);
-    return rows.map((r) => ({ key: `demo_upcoming:b:${r.id}`, learner_id: r.learner_id, ctx: { ...base, batch_name: '', demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre'), manage_link: manageUrl(r.id) } }));
+    return rows.map((r) => ({ key: `demo_upcoming:b:${r.id}`, learner_id: r.learner_id, ctx: { ...base, batch_name: '', demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre'), manage_link: manageUrl(r.id), map_link: mapLink(r) } }));
   }
   if (rule.kind.startsWith('demo_') || rule.kind === 'enquiry_nurture') return journeyCandidates(rule, tz, base, db);
   const p = new Params();
@@ -110,7 +112,7 @@ async function journeyCandidates(rule: Rule, tz: string, base: Record<string, st
   const next = await queryOne(`SELECT s.starts_at, s.title FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 30 MINUTE)
       AND s.capacity > (SELECT COUNT(*) FROM demo_bookings x WHERE x.slot_id = s.id AND x.status IN ('pending_payment','booked','attended')) ORDER BY s.starts_at LIMIT 1`, [o], db);
   const shared = { ...base, batch_name: '', booking_link: `${appUrl()}/book-demo/${org?.slug ?? ''}`, next_demo: next ? `${dateLabel(next.starts_at, tz)}, ${timeLabel(next.starts_at, tz)}` : 'coming soon' };
-  const demoCtx = (r: any) => ({ ...shared, demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre'), manage_link: manageUrl(r.id), next_step_link: manageUrl(r.id), feedback_link: `${manageUrl(r.id)}#feedback` });
+  const demoCtx = (r: any) => ({ ...shared, demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre'), manage_link: manageUrl(r.id), next_step_link: manageUrl(r.id), feedback_link: `${manageUrl(r.id)}#feedback`, map_link: mapLink(r) });
   const live = `NOT EXISTS (SELECT 1 FROM demo_bookings z WHERE z.learner_id = bk.learner_id AND z.id <> bk.id AND z.status IN ('pending_payment','booked','attended'))`;
   const sel = `SELECT bk.id, bk.learner_id, s.title, s.starts_at, s.location, s.meeting_url FROM demo_bookings bk JOIN demo_slots s ON s.id = bk.slot_id JOIN learners l ON l.id = bk.learner_id AND l.deleted_at IS NULL`;
   let rows: any[] = [];

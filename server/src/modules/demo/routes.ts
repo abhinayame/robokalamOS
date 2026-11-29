@@ -142,8 +142,15 @@ router.post('/bookings', manage, wrap(async (req, res) => {
 }));
 
 router.post('/bookings/:id/status', manage, wrap(async (req, res) => {
-  const id = parse(uuid, req.params.id); const orgId = orgIdOf(req);
+  const id = parse(uuid, req.params.id);
   const b = parse(z.object({ status: z.enum(['attended', 'no_show', 'cancelled']) }), req.body);
+  await setBookingStatus(req, id, b.status);
+  ok(res, { id, status: b.status });
+}));
+
+/** Attended / no-show / cancelled for one booking (staff route, and the teacher's own sessions in Phase 28). */
+export async function setBookingStatus(req: any, id: string, status: 'attended' | 'no_show' | 'cancelled') {
+  const orgId = orgIdOf(req); const b = { status };
   let releasedLink: string | null = null;
   await tx(async (db) => {
     const bk = await queryOne(`SELECT b.id, b.status, b.learner_id, b.provider_link_id, s.title, s.starts_at FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id WHERE b.id = $1 AND b.org_id = $2 FOR UPDATE`, [id, orgId], db);
@@ -169,8 +176,7 @@ router.post('/bookings/:id/status', manage, wrap(async (req, res) => {
     await audit({ orgId, actor: req.user, action: `demo.booking_${b.status}`, entityType: 'demo_booking', entityId: id, req }, db);
   });
   if (releasedLink) await getPaymentProvider().cancelLink(releasedLink).catch(() => undefined);
-  ok(res, { id, status: b.status });
-}));
+}
 
 /** Take one seat. The slot row is locked, so two people can never take the last seat together. */
 export interface BookExtras { grade?: number | null; source?: string | null; campaign?: string | null; promo?: { id: string; kind: string; value: number } | null; discountPaise?: number; partnerId?: string | null; adIds?: unknown; userAgent?: string | null }

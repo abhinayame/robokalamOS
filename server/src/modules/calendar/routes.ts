@@ -21,9 +21,16 @@ async function feedEvents(userId: string, orgId: string): Promise<{ name: string
                         OR EXISTS (SELECT 1 FROM learner_parents lp JOIN parents p ON p.id = lp.parent_id AND p.deleted_at IS NULL WHERE lp.learner_id = l.id AND p.user_id = $2))))
       ORDER BY s.starts_at LIMIT 1000`, [orgId, userId]);
   const org = await queryOne(`SELECT COALESCE(brand_app_name, name) AS name FROM organizations WHERE id = $1`, [orgId]);
-  return { name: `${org?.name ?? 'Classes'} classes`, events: rows.map((r) => ({
+  // Phase 28: demo sessions this person runs, once someone has booked them (they drop out if every booking is cancelled)
+  const demos = await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url, s.created_at AS updated_at, s.status,
+      (SELECT COUNT(*) FROM demo_bookings b WHERE b.slot_id = s.id AND b.status IN ('pending_payment','booked','attended','no_show')) AS kids
+    FROM demo_slots s WHERE s.org_id = $1 AND s.host_user_id = $2 AND s.starts_at BETWEEN DATE_SUB(NOW(3), INTERVAL 30 DAY) AND DATE_ADD(NOW(3), INTERVAL 120 DAY)
+    HAVING kids > 0 ORDER BY s.starts_at LIMIT 500`, [orgId, userId]);
+  const demoEvents: IcsEvent[] = demos.map((d) => ({ uid: `demo-${d.id}@demo.robokalam`, start: d.starts_at, end: d.ends_at, title: `Demo: ${d.title} (${d.kids} ${Number(d.kids) === 1 ? 'child' : 'children'})`,
+    description: `Run it from ${appUrl()}/demo/run/${d.id}`, location: d.meeting_url ?? d.location ?? null, cancelled: d.status === 'cancelled', updated: d.updated_at }));
+  return { name: `${org?.name ?? 'Classes'} classes`, events: [...demoEvents, ...rows.map((r) => ({
     uid: `${r.id}@classes.robokalam`, start: r.starts_at, end: r.ends_at ?? new Date(new Date(r.starts_at).getTime() + 3600_000), title: `${r.batch_name}: ${r.title}`,
-    description: r.meeting_url ? `Join: ${r.meeting_url}` : null, location: r.meeting_url ?? null, cancelled: r.status === 'cancelled', updated: r.updated_at })) };
+    description: r.meeting_url ? `Join: ${r.meeting_url}` : null, location: r.meeting_url ?? null, cancelled: r.status === 'cancelled', updated: r.updated_at }))] };
 }
 
 // ---- signed-in: manage my feed link (the link is shown once; only its hash is kept)

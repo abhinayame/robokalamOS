@@ -169,8 +169,10 @@ staffAfter.get('/bookings/:id/plan', wrap(async (req, res) => {
   ok(res, { status: b.status, interests: String(b.trainer_interests ?? '').split(',').filter(Boolean), note: b.trainer_note, recommended_course_id: b.recommended_course_id ?? b.slot_course_id ?? null, requested_batch_id: b.requested_batch_id,
     has_photo: !!b.robot_photo_id, photo_url: b.robot_photo_id ? `/api/demo/bookings/${b.id}/photo` : null, share_enabled: !!b.share_enabled, share_url: shareUrl(b.id), has_certificate: !!b.certificate_id, courses, interest_options: INTERESTS });
 }));
-staffAfter.put('/bookings/:id/plan', manage, wrap(async (req, res) => {
-  const id = parse(uuid, req.params.id); const orgId = orgIdOf(req);
+staffAfter.put('/bookings/:id/plan', manage, wrap(async (req, res) => { await savePlan(req, parse(uuid, req.params.id)); ok(res, { saved: true }); }));
+/** Trainer notes for one attended child (staff route, and the teacher's own sessions). */
+export async function savePlan(req: any, id: string) {
+  const orgId = orgIdOf(req);
   const b = parse(z.object({ interests: z.array(z.enum(INTERESTS)).max(5).default([]), note: z.string().trim().max(500).nullish(), recommended_course_id: uuid.nullish() }), req.body);
   await tx(async (db) => {
     const bk = await queryOne(`SELECT id, status, learner_id FROM demo_bookings WHERE id = $1 AND org_id = $2 FOR UPDATE`, [id, orgId], db);
@@ -182,12 +184,13 @@ staffAfter.put('/bookings/:id/plan', manage, wrap(async (req, res) => {
     await logCrmActivity(db, { orgId, learnerId: bk.learner_id, type: 'note', description: `Trainer notes after the workshop${b.interests.length ? ` · enjoyed ${b.interests.join(', ')}` : ''}${b.note ? ` · "${b.note}"` : ''}`, staffId: req.user!.id });
     await audit({ orgId, actor: req.user, action: 'demo.plan_saved', entityType: 'demo_booking', entityId: id, next: b, req }, db);
   });
-  ok(res, { saved: true });
-}));
+}
 
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp'];
-staffAfter.post('/bookings/:id/photo', manage, limit('demo photo', 30), express.raw({ type: () => true, limit: '6mb' }), wrap(async (req, res) => {
-  const id = parse(uuid, req.params.id); const orgId = orgIdOf(req);
+staffAfter.post('/bookings/:id/photo', manage, limit('demo photo', 30), express.raw({ type: () => true, limit: '6mb' }), wrap(async (req, res) => { await savePhoto(req, parse(uuid, req.params.id)); ok(res, { photo_url: `/api/demo/bookings/${req.params.id}/photo` }, undefined, 201); }));
+/** The robot photo for one attended child (raw image body). */
+export async function savePhoto(req: any, id: string) {
+  const orgId = orgIdOf(req);
   const name = String(req.query.name ?? 'robot.jpg').slice(-100); const buf = req.body as Buffer;
   if (!Buffer.isBuffer(buf) || !buf.length) throw badRequest('Send the photo bytes as the request body.');
   const ext = name.split('.').pop()!.toLowerCase();
@@ -204,8 +207,7 @@ staffAfter.post('/bookings/:id/photo', manage, limit('demo photo', 30), express.
     await exec(`UPDATE demo_bookings SET robot_photo_id = $2 WHERE id = $1`, [id, fileId], db);
     await audit({ orgId, actor: req.user, action: 'demo.robot_photo_uploaded', entityType: 'demo_booking', entityId: id, next: { size: buf.length }, req }, db);
   });
-  ok(res, { photo_url: `/api/demo/bookings/${id}/photo` }, undefined, 201);
-}));
+}
 staffAfter.get('/bookings/:id/photo', wrap(async (req, res) => {
   const f = await queryOne(`SELECT f.mime_type, f.data FROM demo_bookings b JOIN files f ON f.id = b.robot_photo_id AND f.deleted_at IS NULL WHERE b.id = $1 AND b.org_id = $2`, [parse(uuid, req.params.id), orgIdOf(req)]);
   if (!f) throw notFound('Photo');
