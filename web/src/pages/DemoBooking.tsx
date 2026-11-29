@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, friendly } from '../api';
 import { useBrand } from '../brand';
@@ -14,15 +14,32 @@ function useAttribution() {
     return { source: clean(p.get('utm_source') ?? p.get('ref') ?? p.get('source')), campaign: clean(p.get('utm_campaign') ?? p.get('campaign')) };
   }, []);
 }
+const isRobokalam = (...names: (string | null | undefined)[]) => /robokalam/i.test(names.filter(Boolean).join(' '));
 
 /** The school's logo, or the Robokalam logo for Robokalam itself, or its name. */
-export function TopBar({ name }: { name?: string }) {
+export function TopBar({ name, children }: { name?: string; children?: ReactNode }) {
   const { brand } = useBrand();
   const label = name || brand.app_name;
-  const src = brand.logo_url || (/robokalam/i.test(`${label} ${brand.name}`) ? RK_LOGO : null);
-  return <header className="rk-top">{src ? <img className="rk-logo" src={src} alt={label} /> : <span className="rk-org">{label}</span>}</header>;
+  const src = brand.logo_url || (isRobokalam(label, brand.name) ? RK_LOGO : null);
+  return <header className="rk-top">{src ? <img className="rk-logo" src={src} alt={label} /> : <span className="rk-org">{label}</span>}{children}</header>;
 }
 export const waLink = (phone: string | null | undefined, text: string) => (phone ? `https://wa.me/${phone.replace(/\D/g, '').replace(/^(\d{10})$/, '91$1')}?text=${encodeURIComponent(text)}` : null);
+
+/** "in 2d 4h" / "in 3h 12m" / "starting now", ticking every 30 s. */
+function useCountdown(iso?: string) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { if (!iso) return; const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, [iso]);
+  if (!iso) return '';
+  const ms = new Date(iso).getTime() - now; if (ms <= 0) return 'starting now';
+  const d = Math.floor(ms / 86_400_000), h = Math.floor((ms % 86_400_000) / 3_600_000), m = Math.floor((ms % 3_600_000) / 60_000);
+  return d ? `in ${d}d ${h}h` : h ? `in ${h}h ${m}m` : `in ${m}m`;
+}
+const durationLabel = (s?: any) => { if (!s?.ends_at) return ''; const min = Math.round((new Date(s.ends_at).getTime() - new Date(s.starts_at).getTime()) / 60_000); return min >= 60 ? `${+(min / 60).toFixed(1)}-hour` : `${min}-minute`; };
+
+function Confetti() {
+  const bits = useMemo(() => Array.from({ length: 70 }, (_, i) => ({ left: Math.random() * 100, delay: Math.random() * .8, dur: 2.2 + Math.random() * 1.8, color: ['#6d4aff', '#9b5cff', '#ff5fa2', '#ffd43b', '#1fcf9a', '#2bb3ff'][i % 6], rot: Math.random() * 360 })), []);
+  return <div className="rk-confetti" aria-hidden>{bits.map((b, i) => <i key={i} style={{ left: `${b.left}%`, background: b.color, animationDelay: `${b.delay}s`, animationDuration: `${b.dur}s`, transform: `rotate(${b.rot}deg)` }} />)}</div>;
+}
 
 /** Public page, no sign-in: a parent picks a demo seat (free, or paid online), or leaves details for a call back. */
 export default function DemoBooking() {
@@ -32,19 +49,23 @@ export default function DemoBooking() {
   const [slot, setSlot] = useState(''); const [f, setF] = useState({ child_name: '', parent_name: '', mobile: '', email: '', grade: '', message: '', website: '' });
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState<any>(null); const [asked, setAsked] = useState(false);
-  const formRef = useRef<HTMLElement>(null);
+  const bookRef = useRef<HTMLElement>(null); const formRef = useRef<HTMLDivElement>(null);
   const slots: any[] = q.data?.slots ?? [];
   const org: string = q.data?.organization ?? brand.app_name;
+  const ours = isRobokalam(org, brand.name);
   const chosen = slots.find((s) => s.id === slot);
   const paid = !!chosen && Number(chosen.price) > 0;
   const basics = f.child_name.trim().length >= 2 && f.parent_name.trim().length >= 2 && f.mobile.replace(/\D/g, '').length >= 10 && consent;
   const enquireMode = mode === 'enquire' || (q.data && slots.length === 0);
   const next = slots[0];
   const firstPaid = slots.find((s) => Number(s.price) > 0);
-  const allPaid = slots.length > 0 && slots.every((s) => Number(s.price) > 0);
+  const countdown = useCountdown(next?.starts_at);
+  const step = !slot ? 1 : basics ? 3 : 2;
   const common = { child_name: f.child_name, parent_name: f.parent_name, mobile: f.mobile, email: f.email || null, grade: f.grade ? Number(f.grade) : null, website: f.website, source: attr.source, campaign: attr.campaign };
-  const wa = waLink(brand.support_phone, `Hi ${org}, I have a question about the demo class.`);
-  const toForm = () => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const wa = waLink(brand.support_phone, `Hi ${org}, I have a question about the robot workshop.`);
+  const goBook = () => bookRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const goForm = () => (formRef.current ?? bookRef.current)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const askCall = () => { setMode('enquire'); setError(''); setTimeout(goBook, 30); };
 
   const book = async () => {
     setBusy(true); setError('');
@@ -75,90 +96,146 @@ export default function DemoBooking() {
     </>
   );
 
-  return (
-    <div className="rkf">
-      {next && !done && !asked && <div className="rk-banner">🤖 Next {Number(next.price) > 0 ? 'robot workshop' : 'demo class'} · {whenLabel(next.starts_at)} · {next.seats_left} seat{next.seats_left === 1 ? '' : 's'} left<a href="#book" onClick={(e) => { e.preventDefault(); toForm(); }}>Reserve a seat →</a></div>}
+  if (done || asked) return (
+    <div className="rkf v3">
+      {done && <Confetti />}
       <TopBar name={org} />
       <main className="rk-wrap">
-        {q.error && !q.data && <div className="rk-card"><div className="rk-alert bad" role="alert">Online booking is not available right now. Please contact us directly.</div></div>}
-        {q.loading && !q.data && !q.error && <p className="rk-note">Loading the available slots…</p>}
-
-        {(done || asked) && (
-          <div className="rk-card rk-done" style={{ maxWidth: 560, margin: '24px auto' }} role="status">
-            <img src={KIKO} alt="" />
+        <div className="rk-ticket-ok" role="status">
+          <div className="top"><img src={KIKO} alt="" /><h1>{done ? 'Your seat is booked! 🎉' : 'Thank you! 🙌'}</h1><p style={{ margin: '6px 0 0', opacity: .9 }}>{done ? 'We will remind you before the class.' : 'A counsellor will call you soon.'}</p></div>
+          <div className="perf" />
+          <div className="bottom">
             {done ? <>
-              <h1 style={{ fontSize: 30, margin: '6px 0' }}>Your seat is booked! 🎉</h1>
-              <p className="rk-sub">We will remind you before the class.</p>
-              <dl className="rk-kv" style={{ textAlign: 'left', margin: '14px 0 18px' }}><dt>Class</dt><dd>{done.title}</dd><dt>When</dt><dd>{whenLabel(done.starts_at)}</dd>{done.join_url ? <><dt>Join</dt><dd><a href={done.join_url} target="_blank" rel="noreferrer noopener">Open the class link</a></dd></> : done.location ? <><dt>Where</dt><dd>{done.location}</dd></> : null}</dl>
+              <dl className="rk-kv" style={{ margin: '0 0 18px' }}><dt>Class</dt><dd>{done.title}</dd><dt>When</dt><dd>{whenLabel(done.starts_at)}</dd>{done.join_url ? <><dt>Join</dt><dd><a href={done.join_url} target="_blank" rel="noreferrer noopener">Open the class link</a></dd></> : done.location ? <><dt>Where</dt><dd>{done.location}</dd></> : null}</dl>
               {done.manage_url && <a className="rk-btn primary block" href={done.manage_url}>View, change or add to calendar</a>}
-              <p className="rk-note" style={{ marginTop: 10 }}>Keep this link: you can change or cancel your booking with it.</p>
-            </> : <>
-              <h1 style={{ fontSize: 30, margin: '6px 0' }}>Thank you! 🙌</h1>
-              <p className="rk-sub">A counsellor will call you soon.</p>
-              {wa && <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat on WhatsApp now</a>}
-            </>}
+              <p className="rk-note" style={{ marginTop: 10, textAlign: 'center' }}>Keep this link: you can change or cancel your booking with it.</p>
+            </> : wa ? <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat on WhatsApp now</a> : <p className="rk-note" style={{ textAlign: 'center' }}>We have your details.</p>}
           </div>
-        )}
-
-        {q.data && !done && !asked && <>
-          <section className="rk-hero">
-            <div>
-              <span className="rk-eyebrow">🤖 {allPaid ? `${rupee(firstPaid.price)} hands-on workshop` : firstPaid ? 'Demo classes & workshops' : 'Free demo class'}</span>
-              <h1>{firstPaid ? <>Build your <span className="rk-grad-text">first robot</span></> : <>Try a <span className="rk-grad-text">hands-on class</span></>}</h1>
-              <p>Real motors, sensors and code at {org}. Pick a time below; it takes less than a minute.</p>
-            </div>
-            <div className="rk-kiko"><img src={KIKO} alt="Kiko, the Robokalam robot" /></div>
-          </section>
-
-          <div className="rk-grid" id="book">
-            {!enquireMode ? <>
-              <section className="rk-card">
-                <h2>1. Pick a time</h2>
-                <p className="rk-sub">{slots.length} upcoming session{slots.length === 1 ? '' : 's'}</p>
-                <div className="rk-stack">{slots.map((s) => { const p = dayParts(s.starts_at); return (
-                  <button type="button" key={s.id} className="rk-slot" aria-pressed={slot === s.id} onClick={() => { setSlot(s.id); if (window.innerWidth < 860) setTimeout(toForm, 50); }}>
-                    <span className="rk-date"><span>{p.wk}</span><b>{p.day}</b><span>{p.mon}</span></span>
-                    <span style={{ minWidth: 0 }}>
-                      <span className="rk-slot-title">{s.title}</span>
-                      <span className="rk-meta" style={{ display: 'block' }}>{p.time} · {s.online ? 'Online' : s.location || 'At our centre'}</span>
-                      <span className="rk-chips">{Number(s.price) > 0 ? <span className="rk-chip price">{rupee(s.price)}</span> : <span className="rk-chip free">Free</span>}{bandOf(s) && <span className="rk-chip">{bandOf(s)}</span>}<span className="rk-chip seats">{s.seats_left} seat{s.seats_left === 1 ? '' : 's'} left</span></span>
-                    </span>
-                  </button>); })}</div>
-              </section>
-              <section className="rk-card" ref={formRef}>
-                <h2>2. Your details</h2>
-                <p className="rk-sub">{chosen ? `${chosen.title} · ${whenLabel(chosen.starts_at)}` : 'Choose a time first.'}</p>
-                <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void book(); }}>
-                  {details}
-                  <button className="rk-btn primary block" disabled={busy || !slot || !basics}>{busy ? (paid ? 'Holding your seat…' : 'Booking…') : paid ? `Pay ${rupee(chosen.price)} & book my seat` : 'Book my seat'}</button>
-                  {paid && <p className="rk-note">Your seat is held for a few minutes while you pay securely with Razorpay (UPI, card or net banking). If you join a course, this amount is adjusted against the course fee.</p>}
-                  <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={() => { setMode('enquire'); setError(''); }}>Not sure yet? Get a call back</button></div>
-                </form>
-              </section>
-            </> : (
-              <section className="rk-card" ref={formRef} style={{ gridColumn: '1 / -1', maxWidth: 620, width: '100%', justifySelf: 'center' }}>
-                <h2>Get a call back</h2>
-                <p className="rk-sub">{slots.length ? 'Leave your details and a counsellor will call you to find a good time.' : 'There are no open sessions right now. Leave your details and we will call you when the next one opens.'}</p>
-                <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void enquire(); }}>
-                  {details}
-                  <label className="rk-field"><span>Anything we should know? <small>(optional)</small></span><textarea className="rk-input" rows={3} maxLength={500} value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} /></label>
-                  <button className="rk-btn primary block" disabled={busy || !basics}>{busy ? 'Sending…' : 'Request call back'}</button>
-                  {wa && <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat on WhatsApp</a>}
-                  {slots.length > 0 && <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={() => { setMode('book'); setError(''); }}>Back to the open sessions</button></div>}
-                </form>
-              </section>
-            )}
-          </div>
-
-          <div className="rk-trust">
-            <div><i>🛠️</i>Children build and code something real</div>
-            <div><i>🔒</i>{firstPaid ? 'Secure payment with Razorpay' : 'No payment needed'}</div>
-            <div><i>📅</i>Change or cancel online with your booking link</div>
-          </div>
-          <p className="rk-foot">{org}{brand.support_phone ? ` · ${brand.support_phone}` : ''}{brand.support_email ? ` · ${brand.support_email}` : ''}</p>
-          {!enquireMode && slots.length > 0 && <div className="rk-sticky"><button className="rk-btn primary block" onClick={toForm}>{firstPaid ? `Book ${rupee(firstPaid.price)} workshop` : 'Book a free demo'}</button></div>}
-        </>}
+        </div>
       </main>
+    </div>
+  );
+
+  return (
+    <div className="rkf v3">
+      {next && <div className="rk-banner">🤖 Next {Number(next.price) > 0 ? 'robot workshop' : 'demo class'} · {whenLabel(next.starts_at)} · {next.seats_left} seat{next.seats_left === 1 ? '' : 's'} left<a href="#book" onClick={(e) => { e.preventDefault(); goBook(); }}>Reserve a seat →</a></div>}
+      <TopBar name={org}><div className="rk-top-cta">{brand.support_phone && <a className="rk-pill" href={`tel:${brand.support_phone.replace(/[^\d+]/g, '')}`}>📞 Call us</a>}{wa && <a className="rk-pill wa" href={wa} target="_blank" rel="noreferrer noopener">WhatsApp</a>}</div></TopBar>
+
+      {q.error && !q.data && <main className="rk-wrap"><div className="rk-card"><div className="rk-alert bad" role="alert">Online booking is not available right now. Please contact us directly.</div></div></main>}
+      {q.loading && !q.data && !q.error && <main className="rk-wrap"><p className="rk-note">Loading the available sessions…</p></main>}
+
+      {q.data && <>
+        <section className="rk-night">
+          <div className="rk-inner">
+            <div>
+              <span className="rk-eyebrow">✨ {firstPaid ? `${rupee(firstPaid.price)} · ${durationLabel(firstPaid) || 'hands-on'} workshop` : 'Free hands-on demo class'}{firstPaid && bandOf(firstPaid) ? ` · ${bandOf(firstPaid)}` : ''}</span>
+              <h1>Your child builds<br />a <span className="rk-grad-text">real robot</span>.</h1>
+              <p className="lead">Motors, sensors and code: in one session at {org}, your child assembles a robot, wires it up and programs it to move. No experience needed.</p>
+              <div className="rk-cta-row">
+                <button className="rk-btn sun" onClick={() => { setMode('book'); setTimeout(goBook, 30); }}>{firstPaid ? `Book for ${rupee(firstPaid.price)}` : 'Book a free seat'} →</button>
+                <button className="rk-btn glass" onClick={askCall}>Get a call back</button>
+              </div>
+              {next && <div className="rk-live"><span><i className="rk-dot" /> Next session {countdown}</span><span>📅 {whenLabel(next.starts_at)}</span><span>🎟️ {next.seats_left} seat{next.seats_left === 1 ? '' : 's'} left</span></div>}
+            </div>
+            <div className="rk-stage" aria-hidden>
+              <div className="ring r2" /><div className="ring" />
+              <img className="kiko" src={KIKO} alt="" />
+              <span className="rk-orbit o1">⚙️ Motors</span><span className="rk-orbit o2">📡 Sensors</span><span className="rk-orbit o3">💻 Code</span>
+            </div>
+          </div>
+          <svg className="rk-wave" viewBox="0 0 1440 70" preserveAspectRatio="none" aria-hidden><path d="M0 40 C 240 80 480 0 720 30 C 960 60 1200 10 1440 40 L1440 70 L0 70 Z" fill="#fff" /></svg>
+        </section>
+
+        <section className="rk-section">
+          <div className="kicker">How it works</div>
+          <h2>What your child does in the session</h2>
+          <p className="sub">A real build, start to finish, guided by a trainer.</p>
+          <div className="rk-steps">
+            <div className="rk-step"><span className="n">01</span><div className="ic" style={{ background: '#fff6d6' }}>🔧</div><h3>Assemble</h3><p>Put together the robot's chassis, wheels and motors with their own hands.</p></div>
+            <div className="rk-step"><span className="n">02</span><div className="ic" style={{ background: '#e3f5ff' }}>📡</div><h3>Wire it up</h3><p>Connect the board, sensors and battery, and learn what each part does.</p></div>
+            <div className="rk-step"><span className="n">03</span><div className="ic" style={{ background: '#ddf8ee' }}>💻</div><h3>Code it to move</h3><p>Write a first program and watch their own robot respond to it.</p></div>
+          </div>
+        </section>
+
+        <section className="rk-section" id="book" ref={bookRef}>
+          <div className="kicker">{enquireMode ? 'Talk to us' : 'Book a seat'}</div>
+          <h2>{enquireMode ? 'Get a call back' : 'Pick a time that suits you'}</h2>
+          <p className="sub">{enquireMode ? (slots.length ? 'Leave your details and a counsellor will call you to find a good time.' : 'There are no open sessions right now. Leave your details and we will call you when the next one opens.') : 'Takes less than a minute. You can change or cancel online later.'}</p>
+          {!enquireMode ? (
+            <div className="rk-book">
+              <div>
+                <div className="rk-stepper"><span className={step > 1 ? 'done' : 'on'}><i>{step > 1 ? '✓' : 1}</i>Pick a time</span><span className="bar" /><span className={step > 2 ? 'done' : step === 2 ? 'on' : ''}><i>{step > 2 ? '✓' : 2}</i>Your details</span><span className="bar" /><span className={step === 3 ? 'on' : ''}><i>3</i>{firstPaid ? 'Pay & confirm' : 'Confirm'}</span></div>
+                <div className="rk-stack">{slots.map((s) => { const p = dayParts(s.starts_at); const few = s.seats_left <= 3; return (
+                  <button type="button" key={s.id} className="rk-ticket" aria-pressed={slot === s.id} onClick={() => { setSlot(s.id); if (window.innerWidth < 900) setTimeout(goForm, 60); }}>
+                    <span className="check">✓</span>
+                    <span className="stub"><span>{p.wk}</span><b>{p.day}</b><span>{p.mon}</span></span>
+                    <span className="body">
+                      <span className="rk-slot-title">{s.title}</span>
+                      <span className="rk-meta" style={{ display: 'block' }}>🕒 {p.time}{durationLabel(s) ? ` · ${durationLabel(s)}` : ''} · {s.online ? '💻 Online' : `📍 ${s.location || 'At our centre'}`}</span>
+                      <span className="rk-chips">{bandOf(s) && <span className="rk-chip">{bandOf(s)}</span>}<span className={`rk-chip ${few ? 'rk-hot' : 'seats'}`}>{few ? `🔥 Only ${s.seats_left} left` : `${s.seats_left} seats left`}</span></span>
+                    </span>
+                    <span className="price">{Number(s.price) > 0 ? rupee(s.price) : 'Free'}<small>{Number(s.price) > 0 ? 'per child' : 'demo'}</small></span>
+                  </button>); })}</div>
+              </div>
+              <div className="rk-sticky-col" ref={formRef}>
+                <div className="rk-card">
+                  {chosen ? <div className="rk-summary"><img src={KIKO} alt="" /><div><b>{chosen.title}</b><div className="rk-meta">{whenLabel(chosen.starts_at)} · {Number(chosen.price) > 0 ? rupee(chosen.price) : 'Free'}</div></div></div>
+                    : <div className="rk-summary"><img src={KIKO} alt="" /><div><b>Choose a time</b><div className="rk-meta">Tap a session on the {window.innerWidth < 900 ? 'list above' : 'left'} to continue.</div></div></div>}
+                  <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void book(); }}>
+                    {details}
+                    <button className="rk-btn primary block" disabled={busy || !slot || !basics}>{busy ? (paid ? 'Holding your seat…' : 'Booking…') : paid ? `Pay ${rupee(chosen.price)} & confirm seat` : 'Confirm my seat'}</button>
+                    {paid && <p className="rk-note" style={{ textAlign: 'center' }}>🔒 Secure payment with Razorpay: UPI, card or net banking. Your seat is held for a few minutes while you pay. If you join a course, this amount is adjusted against the course fee.</p>}
+                    <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={askCall}>Not sure yet? Get a call back</button></div>
+                  </form>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rk-card" style={{ maxWidth: 620, margin: '0 auto' }}>
+              <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void enquire(); }}>
+                {details}
+                <label className="rk-field"><span>Anything we should know? <small>(optional)</small></span><textarea className="rk-input" rows={3} maxLength={500} value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} /></label>
+                <button className="rk-btn primary block" disabled={busy || !basics}>{busy ? 'Sending…' : 'Request call back'}</button>
+                {wa && <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat on WhatsApp</a>}
+                {slots.length > 0 && <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={() => { setMode('book'); setError(''); }}>Back to the open sessions</button></div>}
+              </form>
+            </div>
+          )}
+        </section>
+
+        {ours && <section className="rk-section">
+          <div className="kicker">Inside our labs</div>
+          <h2>Where the building happens</h2>
+          <p className="sub">Real kits, real tools, real projects.</p>
+          <div className="rk-gallery">
+            <figure><img src="/brand/site/robotics-zone.webp" alt="The Robotics Zone at a 21C Lab: a humanoid robot, a robot dog, drones, robotics kits and 3D-printed parts on a table." loading="lazy" /><figcaption>The Robotics Zone at a 21C Lab</figcaption></figure>
+            <figure><img src="/brand/site/robot-soccer-800.webp" alt="A robot soccer pitch printed with the Robokalam logo, with three small student-built robot cars and a ball." loading="lazy" /><figcaption>Student-built robot cars</figcaption></figure>
+            <figure><img src="/brand/site/iot-sensor-project-800.webp" alt="An IoT project on a breadboard: sensors wired to an LCD showing temperature and humidity." loading="lazy" /><figcaption>A sensor project on a breadboard</figcaption></figure>
+            <figure style={{ gridColumn: 'span 2' }}><img src="/brand/site/21c-lab-1200.webp" alt="A Robokalam 21C AI & Robotics innovation lab with work benches and robots on the shelf." loading="lazy" /><figcaption>A Robokalam 21C AI &amp; Robotics lab</figcaption></figure>
+          </div>
+        </section>}
+
+        <section className="rk-section">
+          <div className="kicker">Questions</div>
+          <h2>Good to know</h2>
+          <div className="rk-faq" style={{ marginTop: 22 }}>
+            <details><summary>Does my child need any experience?</summary><p>No. The session starts from the basics, and the trainer guides every step.</p></details>
+            {firstPaid && <details><summary>How do I pay, and is it safe?</summary><p>You pay {rupee(firstPaid.price)} online through Razorpay with UPI, card or net banking. We hold your seat for a few minutes while you pay, and you get a receipt. If your child joins a course, the amount is adjusted against the course fee.</p></details>}
+            <details><summary>What if I need to change the time?</summary><p>After booking you get a personal link. Use it to move to another open session, cancel, or add the class to your calendar.</p></details>
+            <details><summary>None of the times work for us. What now?</summary><p>Tap "Get a call back" and a counsellor will call you to find a time{wa ? ', or message us on WhatsApp' : ''}.</p></details>
+            <details><summary>What happens after the session?</summary><p>We share what your child built and the course path that fits their grade, and a counsellor can call you if you would like to continue.</p></details>
+          </div>
+        </section>
+
+        <section className="rk-final"><div className="inner">
+          <img src={KIKO} alt="" />
+          <div><h2>Ready to build?</h2><p>{next ? `Next session: ${whenLabel(next.starts_at)} · ${next.seats_left} seat${next.seats_left === 1 ? '' : 's'} left` : 'Leave your details and we will call you.'}</p></div>
+          <button className="rk-btn sun" onClick={() => { if (slots.length) { setMode('book'); setTimeout(goBook, 30); } else askCall(); }}>{slots.length ? 'Reserve a seat' : 'Get a call back'} →</button>
+        </div></section>
+
+        <p className="rk-foot" style={{ paddingBottom: 100 }}>{org}{brand.support_phone ? ` · ${brand.support_phone}` : ''}{brand.support_email ? ` · ${brand.support_email}` : ''}</p>
+        {!enquireMode && slots.length > 0 && <div className="rk-sticky"><button className="rk-btn primary block" onClick={slot ? goForm : goBook}>{slot ? 'Continue to details' : firstPaid ? `Book ${rupee(firstPaid.price)} workshop` : 'Book a free demo'}</button></div>}
+      </>}
     </div>
   );
 }
