@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { Async, Field, Modal, useAction, useFetch, useToast } from '../components/ui';
 import { cap } from '../format';
 import { KIKO, KIKO_HEAD, bandOf, dayParts, rupee, whenLabel } from './demoStyle';
+import { GrowthSettings, PlanModal, PromosTab, ReferralsTab, WaitlistTab } from './DemoGrowth';
 
 const TONE: Record<string, string> = { pending_payment: 'warn', booked: '', attended: 'ok', no_show: 'warn', cancelled: 'grey', expired: 'grey' };
 const LABEL: Record<string, string> = { pending_payment: 'Awaiting payment', expired: 'Released (unpaid)' };
@@ -26,7 +27,7 @@ function SeatRing({ taken, cap: total }: { taken: number; cap: number }) {
 
 export default function Demo() {
   const { can } = useAuth(); const manage = can('crm:manage'); const comms = can('comms:manage'); const canTest = can('system:test'); const canSystem = can('system:read'); const toast = useToast(); const { busy, run } = useAction();
-  const [tab, setTab] = useState<'slots' | 'bookings'>('bookings'); const [modal, setModal] = useState(false);
+  const [tab, setTab] = useState<'slots' | 'bookings' | 'waitlist' | 'promos' | 'referrals'>('bookings'); const [planFor, setPlanFor] = useState<any>(null); const [modal, setModal] = useState(false);
   const [filter, setFilter] = useState('all'); const [search, setSearch] = useState('');
   const settings = useFetch(() => api.get('/api/demo/settings').then((r) => r.data), []);
   const slots = useFetch(() => api.get('/api/demo/slots').then((r) => r.data as any[]), []);
@@ -67,6 +68,7 @@ export default function Demo() {
             <p className="lead">Every family starts with the first-robot workshop. Bookings, payments, reminders and follow-ups run by themselves; this is where you watch them and step in.</p>
             <div className="rk-actions">
               {manage && <button className="rk-btn sun sm" onClick={() => setModal(true)}>+ New workshop slot</button>}
+              <Link className="rk-btn glass sm" to="/demo/calls">📞 Call queue</Link>
               {s?.enabled && <a className="rk-btn glass sm" href={s.public_url} target="_blank" rel="noreferrer noopener">Open booking page ↗</a>}
               {s?.enabled && <button className="rk-btn glass sm" onClick={() => { navigator.clipboard?.writeText(s.public_url); toast('Booking link copied.'); }}>Copy link</button>}
             </div>
@@ -108,11 +110,11 @@ export default function Demo() {
             <div className="top"><span className="date"><span>{p.wk}</span><b>{p.day}</b><span>{p.mon}</span></span><div style={{ minWidth: 0 }}><div className="t">{x.title}</div><div className="m">{p.time} · {x.meeting_url ? 'Online' : x.location || 'At the centre'}</div></div></div>
             <div className="rk-chips" style={{ marginTop: 0 }}>{Number(x.price) > 0 ? <span className="rk-chip price">{rupee(x.price)}</span> : <span className="rk-chip free">Free</span>}{bandOf(x) && <span className="rk-chip">{bandOf(x)}</span>}</div>
             <div className="rk-seatbar" title={`${paidN} confirmed, ${x.awaiting_payment} paying`}><i className="p" style={{ width: `${(100 * paidN) / x.capacity}%` }} /><i className="h" style={{ width: `${(100 * Number(x.awaiting_payment)) / x.capacity}%` }} /></div>
-            <div className="m" style={{ display: 'flex', justifyContent: 'space-between' }}><span><b style={{ color: 'var(--rk-ink)' }}>{x.booked}</b> of {x.capacity} seats{Number(x.awaiting_payment) ? ` · ${x.awaiting_payment} paying` : ''}</span><span>{countdown(x.starts_at)}</span></div>
+            <div className="m" style={{ display: 'flex', justifyContent: 'space-between' }}><span><b style={{ color: 'var(--rk-ink)' }}>{x.booked}</b> of {x.capacity} seats{Number(x.awaiting_payment) ? ` · ${x.awaiting_payment} paying` : ''}{Number(x.waiting) ? ` · ${x.waiting} waiting` : ''}</span><span>{countdown(x.starts_at)}</span></div>
           </div>); })}</div>
       </section>}
 
-      <div className="rk-tabs" role="tablist">{([['bookings', `Bookings (${all.length})`], ['slots', 'All slots']] as const).map(([id, l]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{l}</button>)}</div>
+      <div className="rk-tabs" role="tablist">{([['bookings', `Bookings (${all.length})`], ['slots', 'All slots'], ['waitlist', 'Waitlist'], ['promos', 'Promo codes'], ['referrals', 'Referrals']] as const).map(([id, l]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{l}</button>)}</div>
       {tab === 'bookings' && <section className="rk-card">
         <div className="rk-toolbar">
           <div className="rk-filters">{FILTERS.filter(([k]) => k === 'all' || counts[k]).map(([k, l]) => <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}<span>{k === 'all' ? all.length : counts[k]}</span></button>)}</div>
@@ -126,7 +128,7 @@ export default function Demo() {
               <td>{b.slot_title}<div className="muted">{whenLabel(b.starts_at)}</div></td>
               <td>{Number(b.amount) > 0 ? <><b>{rupee(b.amount)}</b><div className="muted">{b.payment_status === 'paid' ? `paid ${whenLabel(b.paid_at)}` : b.payment_status === 'pending' ? 'waiting for payment' : b.payment_status === 'refunded' ? 'refunded' : 'not paid'}</div></> : <span className="muted">Free</span>}</td>
               <td><span className={`rk-chip ${TONE[b.status] ?? 'grey'}`}>{LABEL[b.status] ?? cap(b.status)}</span></td>
-              <td><div className="rk-actions" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>{manage && b.status === 'booked' && <><button className="rk-btn ghost xs" disabled={busy} onClick={() => status(b, 'attended', 'Marked as attended.')}>✓ Attended</button><button className="rk-btn ghost xs" disabled={busy} onClick={() => status(b, 'no_show', 'Marked as no-show.')}>No-show</button><button className="rk-btn ghost xs" title="Cancel booking" aria-label="Cancel booking" disabled={busy} onClick={() => status(b, 'cancelled', 'Booking cancelled.')}>✕</button></>}{manage && b.status === 'pending_payment' && <button className="rk-btn ghost xs" disabled={busy} onClick={() => status(b, 'cancelled', 'Seat released.')}>Release seat</button>}</div></td></tr>)}
+              <td><div className="rk-actions" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>{manage && b.status === 'booked' && <><button className="rk-btn ghost xs" disabled={busy} onClick={() => status(b, 'attended', 'Marked as attended.')}>✓ Attended</button><button className="rk-btn ghost xs" disabled={busy} onClick={() => status(b, 'no_show', 'Marked as no-show.')}>No-show</button><button className="rk-btn ghost xs" title="Cancel booking" aria-label="Cancel booking" disabled={busy} onClick={() => status(b, 'cancelled', 'Booking cancelled.')}>✕</button></>}{b.status === 'attended' && <button className="rk-btn primary xs" onClick={() => setPlanFor(b)}>✨ Plan & photo</button>}{manage && b.status === 'pending_payment' && <button className="rk-btn ghost xs" disabled={busy} onClick={() => status(b, 'cancelled', 'Seat released.')}>Release seat</button>}</div></td></tr>)}
           </tbody></table></div>)}</Async>
       </section>}
       {tab === 'slots' && <section className="rk-card"><Async q={slots}>{(list: any[]) => !list.length ? <div className="rk-empty"><img src={KIKO} alt="" />No workshop slots yet. Create one, switch the booking page on, and share the link on WhatsApp or Instagram.</div> : (
@@ -138,6 +140,10 @@ export default function Demo() {
             {manage && x.status === 'open' && <button className="rk-btn ghost sm" disabled={busy} onClick={() => { if (confirm(`Cancel “${x.title}”? Everyone booked on it is released and a note is added to their lead.`)) run(async () => { await api.patch(`/api/demo/slots/${x.id}`, { status: 'cancelled' }); reload(); }, 'Slot cancelled.'); }}>Cancel slot</button>}
           </li>))}</ul>)}</Async></section>}
 
+      {tab === 'waitlist' && <WaitlistTab manage={manage} />}
+      {tab === 'promos' && <PromosTab manage={manage} />}
+      {tab === 'referrals' && <ReferralsTab manage={manage} />}
+      {planFor && <PlanModal booking={planFor} onClose={() => setPlanFor(null)} onDone={reload} />}
       {s && <section className="rk-card" style={{ marginTop: 18 }}><details className="rk-more" open={!s.enabled || undefined}>
         <summary><div><h2 style={{ margin: 0 }}>Booking page settings <span className={`rk-chip ${s.enabled ? 'ok' : 'grey'}`}>{s.enabled ? 'Page on' : 'Page off'}</span></h2><span style={{ color: 'var(--rk-muted)', fontSize: 13.5 }}>Public link, team inboxes, seat hold time and tracking links</span></div><span className="chev">›</span></summary>
         <div style={{ marginTop: 16 }}>
@@ -149,6 +155,7 @@ export default function Demo() {
             <label><span style={{ fontWeight: 700, fontSize: 13.5 }}>Hold a paid seat (min)</span><input className="rk-input" inputMode="numeric" value={team?.hold_minutes ?? String(s.hold_minutes)} onChange={(e) => setTeam({ alert_emails: team?.alert_emails ?? s.alert_emails, hold_minutes: e.target.value.replace(/\D/g, '') })} /></label>
             <button className="rk-btn primary sm" disabled={busy || !team} onClick={() => run(async () => { await api.put('/api/demo/settings', { alert_emails: team!.alert_emails, hold_minutes: Number(team!.hold_minutes) }); setTeam(null); settings.reload(); }, 'Saved.')}>Save</button>
           </div>}
+          <GrowthSettings manage={manage} />
         </div>
       </details></section>}
       {modal && <SlotModal onClose={() => setModal(false)} onDone={reload} />}

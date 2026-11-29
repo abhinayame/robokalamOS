@@ -15,6 +15,8 @@ import { createFollowUp, ensureLead, logCrmActivity } from '../crm/service.js';
 import { changeStatus } from '../crm/routes.js';
 import { assertBranch, createLearner } from '../learners/service.js';
 import { createSeatLink, holdMinutesOf, manageUrl } from './funnel.js';
+import { OFFERS, discountFor, lockPromo, recordReferral, referrerOf, usePromo } from './growth.js';
+import { issueDemoCertificate } from './after.js';
 import { getPaymentProvider, isConfigured as paymentsConfigured, isWebhookConfigured } from '../fees/razorpay.js';
 import { isConfigured as whatsappConfigured } from '../comms/aisensy.js';
 import { linkParent, upsertParent } from '../parents/service.js';
@@ -69,6 +71,7 @@ router.put('/settings', manage, wrap(async (req, res) => {
 router.get('/slots', wrap(async (req, res) => {
   const upcoming = req.query.when !== 'past';
   ok(res, await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.capacity, s.status, s.meeting_url, s.location, s.branch_id, s.course_id, s.price_paise / 100 AS price, s.grade_min, s.grade_max, ${SEATS} AS booked,
+      (SELECT COUNT(*) FROM demo_waitlist w WHERE w.slot_id = s.id AND w.status IN ('waiting','offered')) AS waiting,
       (SELECT COUNT(*) FROM demo_bookings b WHERE b.slot_id = s.id AND b.status = 'pending_payment') AS awaiting_payment,
       (SELECT COUNT(*) FROM demo_bookings b WHERE b.slot_id = s.id AND b.payment_status = 'paid') AS paid,
       (SELECT COUNT(*) FROM demo_bookings b WHERE b.slot_id = s.id AND b.status = 'attended') AS attended
@@ -153,6 +156,7 @@ router.post('/bookings/:id/status', manage, wrap(async (req, res) => {
       const lead = await queryOne(`SELECT lead_status FROM crm_leads WHERE learner_id = $1`, [bk.learner_id], db);
       if (lead && BEFORE_DEMO.includes(lead.lead_status)) await changeStatus(db, { orgId, learnerId: bk.learner_id, to: 'demo_attended', actorId: req.user!.id });
       await logCrmActivity(db, { orgId, learnerId: bk.learner_id, type: 'demo_attended', description: `Attended the demo "${bk.title}"`, staffId: req.user!.id });
+      await issueDemoCertificate(db, orgId, id, req.user!.id);   // Phase 25: only when a certificate design is chosen
     } else if (b.status === 'no_show') {
       await logCrmActivity(db, { orgId, learnerId: bk.learner_id, type: 'note', description: `Did not come to the demo "${bk.title}"`, staffId: req.user!.id });
       const lead = await queryOne(`SELECT counsellor_user_id FROM crm_leads WHERE learner_id = $1 AND lead_status NOT IN ('converted','not_interested','lost')`, [bk.learner_id], db);
@@ -167,33 +171,39 @@ router.post('/bookings/:id/status', manage, wrap(async (req, res) => {
 }));
 
 /** Take one seat. The slot row is locked, so two people can never take the last seat together. */
-export interface BookExtras { grade?: number | null; source?: string | null; campaign?: string | null }
+export interface BookExtras { grade?: number | null; source?: string | null; campaign?: string | null; promo?: { id: string; kind: string; value: number } | null; discountPaise?: number }
 /** Take one seat. On a paid slot booked online the seat is only held (pending_payment) until the parent pays. */
 export async function book(db: any, orgId: string, slotId: string, learnerId: string, via: 'public' | 'staff', actorId: string | null, extras: BookExtras = {}) {
   const s = await queryOne(`SELECT id, title, status, starts_at, capacity, host_user_id, created_by, price_paise FROM demo_slots WHERE id = $1 AND org_id = $2 FOR UPDATE`, [slotId, orgId], db);
   if (!s) throw notFound('Demo slot');
   if (s.status !== 'open' || new Date(s.starts_at).getTime() < Date.now()) throw conflict('This demo is no longer open for booking.', 'SLOT_CLOSED');
   const n = Number((await queryOne(`SELECT COUNT(*) AS n FROM demo_bookings WHERE slot_id = $1 AND status IN ('pending_payment','booked','attended')`, [slotId], db))!.n);
-  if (n >= s.capacity) throw conflict('This demo is full. Please choose another time.', 'SLOT_FULL');
+  // seats offered to waitlisted families (Phase 25) are kept for them while the offer is open
+  const held4others = Number((await queryOne(`SELECT ${OFFERS('$1', '$2')} AS n`, [slotId, learnerId], db))!.n);
+  if (n + held4others >= s.capacity) throw conflict('This demo is full. Please choose another time.', 'SLOT_FULL');
   const live = await queryOne(`SELECT COUNT(*) AS n FROM demo_bookings b JOIN demo_slots x ON x.id = b.slot_id WHERE b.learner_id = $1 AND b.status IN ('pending_payment','booked') AND x.starts_at > NOW(3)`, [learnerId], db);
   if (Number(live!.n) >= 2) throw conflict('This child already has two upcoming demos booked.', 'TOO_MANY_BOOKINGS');
   const id = newId();
-  const price = Number(s.price_paise ?? 0); const held = via === 'public' && price > 0;
+  const price = Number(s.price_paise ?? 0);
+  const discount = Math.min(price, extras.promo ? discountFor(extras.promo, price) : Math.max(0, extras.discountPaise ?? 0));
+  const net = price - discount; const held = via === 'public' && net > 0;
   const hold = held ? await holdMinutesOf(orgId, db) : 0;
   try {
-    await exec(`INSERT INTO demo_bookings (id, org_id, slot_id, learner_id, booked_via, status, amount_paise, payment_status, hold_expires_at, grade, source, campaign)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,${held ? `DATE_ADD(NOW(3), INTERVAL ${Number(hold)} MINUTE)` : 'NULL'},$9,$10,$11)`,
-      [id, orgId, slotId, learnerId, via, held ? 'pending_payment' : 'booked', price, held ? 'pending' : 'none', extras.grade ?? null, extras.source ?? null, extras.campaign ?? null], db);
+    await exec(`INSERT INTO demo_bookings (id, org_id, slot_id, learner_id, booked_via, status, amount_paise, payment_status, hold_expires_at, grade, source, campaign, list_price_paise, promo_id, discount_paise)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,${held ? `DATE_ADD(NOW(3), INTERVAL ${Number(hold)} MINUTE)` : 'NULL'},$9,$10,$11,$12,$13,$14)`,
+      [id, orgId, slotId, learnerId, via, held ? 'pending_payment' : 'booked', net, held ? 'pending' : 'none', extras.grade ?? null, extras.source ?? null, extras.campaign ?? null, price, extras.promo?.id ?? null, discount], db);
+    if (extras.promo) await usePromo(db, extras.promo.id);
+    await exec(`UPDATE demo_waitlist SET status = 'booked' WHERE slot_id = $1 AND learner_id = $2 AND status IN ('waiting','offered')`, [slotId, learnerId], db);
   } catch (e: any) { if (e?.errno === 1062) throw conflict('This child is already booked for this demo.', 'ALREADY_BOOKED'); throw e; }
   if (held) {
     // Not a confirmed seat yet: the lead stays "interested" until the money arrives (applyDemoPayment moves it on).
     await ensureLead(db, { orgId, learnerId, actorId, fields: { lead_status: 'interested', lead_source: 'Demo booking page' } });
-    await logCrmActivity(db, { orgId, learnerId, type: 'note', description: `Held a seat in the paid demo "${s.title}" (₹${price / 100}); waiting for payment (${hold} min)`, staffId: actorId });
+    await logCrmActivity(db, { orgId, learnerId, type: 'note', description: `Held a seat in the paid demo "${s.title}" (₹${net / 100}${discount ? `, ₹${discount / 100} off` : ''}); waiting for payment (${hold} min)`, staffId: actorId });
     return id;
   }
   const lead = await ensureLead(db, { orgId, learnerId, actorId, fields: { lead_status: 'demo_scheduled', lead_source: via === 'public' ? 'Demo booking page' : null } });
   if (!lead) { const cur = await queryOne(`SELECT lead_status FROM crm_leads WHERE learner_id = $1`, [learnerId], db); if (cur && ['new', 'contacted', 'interested', 'follow_up'].includes(cur.lead_status)) await changeStatus(db, { orgId, learnerId, to: 'demo_scheduled', actorId }); }
-  await logCrmActivity(db, { orgId, learnerId, type: 'demo_scheduled', description: `Booked the demo "${s.title}" (${via === 'public' ? 'online booking page' : 'by staff'})`, staffId: actorId });
+  await logCrmActivity(db, { orgId, learnerId, type: 'demo_scheduled', description: `Booked the demo "${s.title}" (${via === 'public' ? 'online booking page' : 'by staff'})${discount ? ` with ₹${discount / 100} off${extras.promo ? ` (code ${(extras.promo as any).code ?? ''})` : ''}` : ''}`, staffId: actorId });
   const notify = [s.host_user_id, s.created_by].filter((x) => x && x !== actorId) as string[];
   if (notify.length) await notifyUsers(db, { orgId, userIds: notify, kind: 'demo.booked', title: `New demo booking: ${s.title}`, body: `${n + 1} of ${s.capacity} seats taken`, link: '/demo' });
   return id;
@@ -210,10 +220,15 @@ async function openOrg(slug: string) {
 }
 publicDemo.get('/demo/:slug/slots', wrap(async (req, res) => {
   const o = await openOrg(String(req.params.slug)); if (!o) throw notFound('Demo page');
-  const rows = await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise / 100 AS price, s.grade_min, s.grade_max, s.capacity - ${SEATS} AS seats_left
+  const rows = await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise / 100 AS price, s.grade_min, s.grade_max, s.capacity - ${SEATS} - ${OFFERS('s.id')} AS seats_left
       FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 30 MINUTE) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) HAVING seats_left > 0 ORDER BY s.starts_at LIMIT 60`, [o.id]);
+  const full = await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise / 100 AS price, s.grade_min, s.grade_max,
+        (SELECT COUNT(*) FROM demo_waitlist w WHERE w.slot_id = s.id AND w.status IN ('waiting','offered')) AS waiting, s.capacity - ${SEATS} - ${OFFERS('s.id')} AS seats_left
+      FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 90 MINUTE) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) HAVING seats_left <= 0 ORDER BY s.starts_at LIMIT 20`, [o.id]);
   res.set('Cache-Control', 'no-store');
-  ok(res, { organization: o.brand_app_name || o.name, payments: paymentsConfigured(), slots: rows.map((r) => ({ ...r, online: !!r.online, price: Number(r.price), seats_left: Number(r.seats_left) })).filter((r) => r.price === 0 || paymentsConfigured()) });
+  const visible = (r: any) => Number(r.price) === 0 || paymentsConfigured();
+  ok(res, { organization: o.brand_app_name || o.name, payments: paymentsConfigured(), slots: rows.map((r) => ({ ...r, online: !!r.online, price: Number(r.price), seats_left: Number(r.seats_left) })).filter(visible),
+    full: full.filter(visible).map((r) => ({ id: r.id, title: r.title, starts_at: r.starts_at, ends_at: r.ends_at, location: r.location, online: !!r.online, price: Number(r.price), grade_min: r.grade_min, grade_max: r.grade_max, waiting: Number(r.waiting) })) });
 }));
 
 const publicBody = z.object({
@@ -222,6 +237,7 @@ const publicBody = z.object({
   website: z.string().max(200).optional(),                       // honeypot: people never see or fill it
   grade: z.number().int().min(1).max(12).nullish(),
   source: z.string().trim().max(80).regex(/^[\w .:/@-]*$/).nullish(), campaign: z.string().trim().max(120).regex(/^[\w .:/@-]*$/).nullish(),
+  promo_code: z.string().trim().max(40).nullish(), invite: z.string().trim().max(40).nullish(),     // Phase 25
 });
 publicDemo.post('/demo/:slug/book', limit('demo booking', 6), wrap(async (req, res) => {
   const o = await openOrg(String(req.params.slug)); if (!o) throw notFound('Demo page');
@@ -235,8 +251,9 @@ publicDemo.post('/demo/:slug/book', limit('demo booking', 6), wrap(async (req, r
 
   const slot = await queryOne(`SELECT id, title, starts_at, ends_at, meeting_url, location, branch_id, created_by, price_paise FROM demo_slots WHERE id = $1 AND org_id = $2`, [b.slot_id, o.id]);
   if (!slot) throw notFound('Demo slot');
-  const paid = Number(slot.price_paise) > 0;
-  if (paid && !paymentsConfigured()) throw conflict('Online payment is not available for this session right now. Please call us to book.', 'PAYMENTS_OFF');
+  const listPaid = Number(slot.price_paise) > 0;
+  if (listPaid && !paymentsConfigured() && !b.promo_code) throw conflict('Online payment is not available for this session right now. Please call us to book.', 'PAYMENTS_OFF');
+  const ref = await referrerOf(o.id, b.invite);
   const creator = slot.created_by ? await queryOne(`SELECT id, email, full_name FROM users WHERE id = $1`, [slot.created_by]) : null;
   if (!creator) throw conflict('Booking is not available right now. Please call us.', 'UNAVAILABLE');
   // the lead is created on behalf of whoever published the slot (visible in the audit trail), never anonymously
@@ -251,14 +268,22 @@ publicDemo.post('/demo/:slug/book', limit('demo booking', 6), wrap(async (req, r
       const l = await createLearner(db, { user: actor, orgId: o.id }, { full_name: b.child_name, branch_id: slot.branch_id ?? null, parent: { full_name: b.parent_name, mobile, email: b.email ?? null, relationship: 'guardian' } }, null);
       learnerId = l.id;
     }
-    const bookingId = await book(db, o.id, b.slot_id, learnerId!, 'public', null, { grade: b.grade ?? null, source: b.source ?? null, campaign: b.campaign ?? null });
-    if (!paid && b.email && emailConfigured()) {
+    // Phase 25: a promo code, or else the invite link's friend discount (never both)
+    const promo = b.promo_code ? await lockPromo(db, o.id, b.promo_code) : null;
+    const refDisc = !promo && ref && ref.learner_id !== learnerId ? Number((await queryOne(`SELECT demo_referral_discount FROM organizations WHERE id = $1`, [o.id], db))!.demo_referral_discount) : 0;
+    const net = Number(slot.price_paise) - Math.min(Number(slot.price_paise), promo ? discountFor(promo, Number(slot.price_paise)) : refDisc);
+    if (net > 0 && !paymentsConfigured()) throw conflict('Online payment is not available for this session right now. Please call us to book.', 'PAYMENTS_OFF');
+    const bookingId = await book(db, o.id, b.slot_id, learnerId!, 'public', null, { grade: b.grade ?? null, source: b.source ?? (ref ? 'referral' : null), campaign: b.campaign ?? (ref ? `invite:${b.invite}`.slice(0, 120) : null), promo, discountPaise: refDisc });
+    await recordReferral(db, o.id, learnerId!, ref);
+    if (net === 0 && b.email && emailConfigured()) {
       await queueMessage({ orgId: o.id, orgName: o.brand_app_name || o.name, color: o.brand_color ?? undefined, to: b.email, toName: b.parent_name, subject: `Your demo class is booked: ${slot.title}`, category: 'transactional', learnerId,
         paragraphs: [`Hi ${b.parent_name}, ${b.child_name}'s demo class is booked.`, `${slot.title} · ${new Date(slot.starts_at).toUTCString().replace(' GMT', ' UTC')}`, slot.meeting_url ? `Join online: ${slot.meeting_url}` : (slot.location ? `Where: ${slot.location}` : 'We will share the details before the class.'), 'If you cannot come, change or cancel it with the button below, or call us.'], button: { label: 'View or change my booking', url: manageUrl(bookingId) }, dedupeKey: `demo:${b.slot_id}:${learnerId}` }, db);
     }
-    await audit({ orgId: o.id, actor: creator as any, action: 'demo.booked_publicly', entityType: 'learner', entityId: learnerId!, next: { slot_id: b.slot_id, paid, source: b.source ?? null }, }, db);
+    await audit({ orgId: o.id, actor: creator as any, action: 'demo.booked_publicly', entityType: 'learner', entityId: learnerId!, next: { slot_id: b.slot_id, paid: listPaid, source: b.source ?? null, promo: b.promo_code ?? null, invite: b.invite ?? null }, }, db);
     return bookingId;
   });
+  const bk = await queryOne(`SELECT status, amount_paise, discount_paise FROM demo_bookings WHERE id = $1`, [bookingId]);
+  const paid = bk!.status === 'pending_payment';
   const payUrl = paid ? await createSeatLink(bookingId) : null;   // outside the transaction: it calls Razorpay
-  ok(res, { ...confirmation, status: paid ? 'pending_payment' : 'booked', pay_url: payUrl, manage_url: manageUrl(bookingId), price: Number(slot.price_paise) / 100, title: slot.title, starts_at: slot.starts_at, ends_at: slot.ends_at, online: !!slot.meeting_url, location: slot.location, join_url: paid ? null : (slot.meeting_url ?? null) }, undefined, 201);
+  ok(res, { ...confirmation, status: paid ? 'pending_payment' : 'booked', pay_url: payUrl, manage_url: manageUrl(bookingId), price: Number(bk!.amount_paise) / 100, discount: Number(bk!.discount_paise) / 100, title: slot.title, starts_at: slot.starts_at, ends_at: slot.ends_at, online: !!slot.meeting_url, location: slot.location, join_url: paid ? null : (slot.meeting_url ?? null) }, undefined, 201);
 }));

@@ -17,7 +17,7 @@ export default function DemoManage() {
   const base = `/api/public/demo/manage/${encodeURIComponent(token)}`;
   const q = useFetch(() => api.get(base).then((r) => r.data), [token]);
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(''); const [error, setError] = useState('');
-  const [slot, setSlot] = useState(''); const [course, setCourse] = useState(''); const [call, setCall] = useState('any'); const [note, setNote] = useState('');
+  const [slot, setSlot] = useState(''); const [course, setCourse] = useState(''); const [batch, setBatch] = useState(''); const [copied, setCopied] = useState(''); const [call, setCall] = useState('any'); const [note, setNote] = useState('');
   // Back from Razorpay the webhook may take a moment: look again a few times while the seat is still waiting.
   const waiting = q.data?.booking?.status === 'pending_payment' && new URLSearchParams(window.location.search).has('razorpay_payment_id');
   useEffect(() => { if (!waiting) return; const t = setInterval(() => q.reload(), 4000); const stop = setTimeout(() => clearInterval(t), 60_000); return () => { clearInterval(t); clearTimeout(stop); }; }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -28,6 +28,11 @@ export default function DemoManage() {
   const d = q.data; const b = d?.booking; const st = b ? STATUS[b.status] ?? { text: b.status, tone: 'grey' } : null;
   const p = b ? dayParts(b.starts_at) : null;
   const wa = waLink(brand.support_phone, `Hi ${d?.organization ?? ''}, about ${d?.child_first_name ?? 'my child'}'s demo booking.`);
+  const plan = d?.plan; const share = d?.share; const ref = d?.referral;
+  const creditLeft = plan?.credit ? Math.ceil((new Date(plan.credit.until).getTime() - Date.now()) / 86_400_000) : null;
+  const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text); setCopied(what); setTimeout(() => setCopied(''), 2000); };
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const sched = (x: any) => (x?.days?.length ? `${x.days.map((n: number) => days[n]).join(', ')}${x.start ? ` · ${x.start}–${x.end ?? ''}` : ''}${x.mode ? ` · ${x.mode}` : ''}` : '');
   return (
     <div className="rkf">
       <TopBar name={d?.organization} />
@@ -71,7 +76,47 @@ export default function DemoManage() {
               : <p className="rk-note">No other times are open right now. Please call or message us if you need to change.</p>}
           </section>}
 
-          {d.next_step && <section className="rk-card">
+          {plan && <section className="rk-card">
+            <h2>{d.child_first_name}'s next step 🚀</h2>
+            <p className="rk-sub">What the trainer saw, and the course we recommend.</p>
+            {(plan.trainer_note || plan.interests.length > 0) && <div className="rk-summary" style={{ alignItems: 'flex-start' }}><img src={KIKO} alt="" /><div>{plan.interests.length > 0 && <div className="rk-chips" style={{ marginTop: 0 }}>{plan.interests.map((x: string) => <span key={x} className="rk-chip ok">loved {x === 'ai' ? 'AI' : x}</span>)}</div>}{plan.trainer_note && <div style={{ marginTop: 6, fontStyle: 'italic' }}>"{plan.trainer_note}"</div>}<div className="rk-meta">Trainer's note</div></div></div>}
+            {creditLeft != null && creditLeft >= 0 && <div className="rk-countdown" style={{ marginBottom: 14 }}><b>{creditLeft}</b><div><b style={{ fontSize: 15, color: 'var(--rk-ink)', fontFamily: 'var(--rk-sans)' }}>day{creditLeft === 1 ? '' : 's'} left</b> to enrol with your {rupee(plan.credit.amount)} adjusted in the course fee (until {whenLabel(plan.credit.until).split(' · ')[0]}).</div></div>}
+            {plan.course && <div style={{ marginBottom: 12 }}><div className="rk-meta" style={{ fontWeight: 700 }}>Recommended course</div><div className="rk-slot-title" style={{ fontSize: 20 }}>{plan.course.name}</div>{plan.course.description && <p className="rk-note" style={{ marginTop: 4 }}>{plan.course.description}</p>}</div>}
+            {plan.requested_batch_id || d.next_step?.already_requested
+              ? <div className="rk-alert ok">Thank you! A counsellor will call you to confirm {plan.batches.find((x: any) => x.id === plan.requested_batch_id)?.name ?? 'the next step'}.</div>
+              : <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void act('/next-step', { batch_id: batch || null, course_id: !batch && course ? course : null, call_time: call, note: note || null }, 'Thank you! A counsellor will call you soon.'); }}>
+                  {plan.batches.length > 0 && <><div className="rk-meta" style={{ fontWeight: 700 }}>Pick a batch that suits you</div>
+                    <div className="rk-batches">{plan.batches.map((x: any) => <button type="button" key={x.id} className="rk-batch" aria-pressed={batch === x.id} disabled={x.seats_left === 0} onClick={() => setBatch(batch === x.id ? '' : x.id)}>
+                      <b>{x.name}</b><span className="rk-meta">{x.course_name}{x.branch ? ` · ${x.branch}` : ''}</span>{sched(x.schedule) && <span className="rk-meta">🗓️ {sched(x.schedule)}</span>}{x.start_date && <span className="rk-meta">Starts {String(x.start_date).slice(0, 10)}</span>}
+                      {x.seats_left != null && <span className={`rk-chip ${x.seats_left <= 3 ? 'rk-hot' : 'seats'}`} style={{ alignSelf: 'flex-start' }}>{x.seats_left === 0 ? 'Full' : `${x.seats_left} seats left`}</span>}</button>)}</div></>}
+                  {!plan.batches.length && d.next_step?.courses?.length > 0 && <label className="rk-field"><span>Course of interest</span><select className="rk-input" value={course} onChange={(e) => setCourse(e.target.value)}><option value="">Help me choose</option>{d.next_step.courses.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+                  <label className="rk-field"><span>Best time to call</span><select className="rk-input" value={call} onChange={(e) => setCall(e.target.value)}><option value="any">Any time</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option></select></label>
+                  <label className="rk-field"><span>Anything else? <small>(optional)</small></span><textarea className="rk-input" rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+                  <button className="rk-btn primary block" disabled={busy}>{batch ? 'Reserve my seat in this batch' : 'Ask a counsellor to call me'}</button>
+                  <p className="rk-note" style={{ textAlign: 'center' }}>No payment now. A counsellor confirms the batch and fees with you.</p>
+                </form>}
+          </section>}
+
+          {share && <section className="rk-card">
+            <h2>Show off the robot 🤖</h2>
+            {share.certificate && <div className="rk-summary"><span style={{ fontSize: 34 }}>📜</span><div><b>Certificate of completion</b><div className="rk-meta">Code {share.certificate.code}</div></div><a className="rk-btn ghost sm" style={{ marginLeft: 'auto' }} href={`${base}/certificate.pdf`} target="_blank" rel="noreferrer noopener">Download</a></div>}
+            <label className="rk-toggle"><span><b>Public page for {d.child_first_name}'s robot</b><br /><span className="rk-meta">{share.has_photo ? 'Shows the robot photo, first name and workshop. Only people with the link can see it.' : 'Shows first name and workshop (the trainer has not added a robot photo yet).'}</span></span>
+              <input type="checkbox" checked={share.enabled} disabled={busy} onChange={(e) => void act('/share', { enabled: e.target.checked }, e.target.checked ? 'Your page is on. Share the link!' : 'Your page is off.')} aria-label="Public robot page" /></label>
+            {share.enabled && <div className="rk-stack" style={{ marginTop: 12 }}>
+              <a className="rk-btn wa block" href={`https://wa.me/?text=${encodeURIComponent(`${d.child_first_name} built a robot at ${d.organization}! 🤖 ${share.url}`)}`} target="_blank" rel="noreferrer noopener">Share on WhatsApp</a>
+              <div style={{ display: 'flex', gap: 8 }}><a className="rk-btn ghost sm" href={share.url} target="_blank" rel="noreferrer noopener" style={{ flex: 1 }}>Open my page</a><button type="button" className="rk-btn ghost sm" style={{ flex: 1 }} onClick={() => copy(share.url, 'share')}>{copied === 'share' ? 'Copied ✓' : 'Copy link'}</button></div>
+            </div>}
+          </section>}
+
+          {ref && <section className="rk-ref">
+            <h2>Invite friends 🎁</h2>
+            <p>{ref.friend_discount > 0 ? `Friends who book with your link get ${rupee(ref.friend_discount)} off their workshop seat.` : 'Know a child who would love this? Share your invite link.'}{ref.reward > 0 ? ` When a friend joins a course, you get ${rupee(ref.reward)} off your course fee.` : ''}</p>
+            <div className="code"><span>{ref.link}</span><button type="button" className="rk-btn sun sm" onClick={() => copy(ref.link, 'ref')}>{copied === 'ref' ? 'Copied ✓' : 'Copy'}</button></div>
+            <a className="rk-btn glass block" style={{ marginTop: 10 }} href={`https://wa.me/?text=${encodeURIComponent(`Our child loved the robot workshop at ${d.organization}! Book here${ref.friend_discount > 0 ? ` and get ${rupee(ref.friend_discount)} off` : ''}: ${ref.link}`)}`} target="_blank" rel="noreferrer noopener">Invite on WhatsApp</a>
+            <div className="stats"><span><b>{ref.invited}</b>invited</span><span><b>{ref.enrolled}</b>joined a course</span></div>
+          </section>}
+
+          {!plan && d.next_step && <section className="rk-card">
             {d.next_step.already_requested
               ? <div className="rk-alert ok">Thank you! A counsellor will call you about the next step.</div>
               : <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void act('/next-step', { course_id: course || null, call_time: call, note: note || null }, 'Thank you! A counsellor will call you soon.'); }}>
