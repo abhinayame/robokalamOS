@@ -48,6 +48,7 @@ import importRoutes from './modules/import/routes.js';
 import liveRoutes from './modules/live/routes.js';
 import admissionRoutes from './modules/admissions/routes.js';
 import demoRoutes, { publicDemo } from './modules/demo/routes.js';
+import { publicFunnel, staffFunnel } from './modules/demo/funnel.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
 import lmsManage from './modules/lms/manage.js';
@@ -117,6 +118,7 @@ export function createApp() {
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/webhooks', razorpayWebhook);
   app.use('/api/webhooks', zoomWebhook);              // public: guarded by a secret in the URL, not by a login
+  app.use('/api/public', publicFunnel);                // Phase 24: enquiries + the parent's signed self-service link (before publicDemo: /demo/manage/* must not match /demo/:slug)
   app.use('/api/public', publicDemo);                  // demo class booking page (opt-in per organization): honeypot, rate limits, no data returned about existing people
   app.use('/api/public', publicVerify);                // certificate check: only the name, course and date on the certificate
   app.use('/api/public', publicCalendar);              // personal calendar feed: the secret link is the credential
@@ -157,6 +159,7 @@ export function createApp() {
   app.use('/api/branding', brandingAdmin);
   app.use('/api/admissions', admissionRoutes);
   app.use('/api/demo', demoRoutes);
+  app.use('/api/demo', staffFunnel);                   // Phase 24: funnel numbers + journey set-up
   app.use('/api/payroll', payrollRoutes);
   app.use('/api/share', shareRoutes);
   app.use('/api/chat', chatRoutes);
