@@ -55,6 +55,7 @@ import { publicEnrol, staffEnrol } from './modules/demo/enrol.js';
 import { publicMore, staffMore } from './modules/demo/more.js';
 import { staffAds } from './modules/demo/ads.js';
 import { staffAvail } from './modules/demo/avail.js';
+import { hostDesk, staffDesk } from './modules/demo/desk.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
 import lmsManage from './modules/lms/manage.js';
@@ -168,6 +169,7 @@ export function createApp() {
   app.use('/api/live', liveRoutes);
   app.use('/api/branding', brandingAdmin);
   app.use('/api/admissions', admissionRoutes);
+  app.use('/api/demo', hostDesk);                     // Phase 28: the teacher's own demo sessions (before demoRoutes, like staffAvail)
   app.use('/api/demo', staffAvail);                   // Phase 27: recurring demo hours (before demoRoutes: teachers with demo:host have no crm:read)
   app.use('/api/demo', demoRoutes);
   app.use('/api/demo', staffFunnel);
@@ -175,7 +177,8 @@ export function createApp() {
   app.use('/api/demo', staffAfter);
   app.use('/api/demo', staffEnrol);                    // Phase 26: online enrolment plans and requests
   app.use('/api/demo', staffAds);                      // Phase 26: cost per enrolment, ad spend
-  app.use('/api/demo', staffMore);                     // Phase 26: partner schools, feedback, session roster                    // Phase 25: course plan, robot photo, certificate, call queue                   // Phase 24: funnel numbers + journey set-up
+  app.use('/api/demo', staffMore);
+  app.use('/api/demo', staffDesk);                     // Phase 28: weekly summary, capacity, WhatsApp journey, desk settings                     // Phase 26: partner schools, feedback, session roster                    // Phase 25: course plan, robot photo, certificate, call queue                   // Phase 24: funnel numbers + journey set-up
   app.use('/api/payroll', payrollRoutes);
   app.use('/api/share', shareRoutes);
   app.use('/api/chat', chatRoutes);

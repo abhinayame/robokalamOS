@@ -52,6 +52,8 @@ export async function generateSlots(ruleId?: string) {
           if (start.getTime() < Date.now() + 60 * 60_000) continue;                       // never open a slot that starts within the hour
           const end = new Date(start.getTime() + Number(r.slot_minutes) * 60_000);
           if (r.host_user_id && await queryOne(`SELECT 1 FROM demo_slots WHERE org_id = $1 AND host_user_id = $2 AND status = 'open' AND starts_at < $4 AND ends_at > $3 AND (availability_id IS NULL OR availability_id <> $5) LIMIT 1`, [r.org_id, r.host_user_id, start, end, r.id])) continue;   // the teacher is busy then
+          if (r.host_user_id && await queryOne(`SELECT 1 FROM class_sessions cs JOIN teacher_batch_memberships t ON t.batch_id = cs.batch_id AND t.teacher_user_id = $1 AND t.status = 'active'
+              WHERE cs.status IN ('scheduled','started') AND cs.starts_at < $3 AND COALESCE(cs.ends_at, DATE_ADD(cs.starts_at, INTERVAL 1 HOUR)) > $2 LIMIT 1`, [r.host_user_id, start, end])) continue;   // or teaching a class
           const res = await exec(`INSERT IGNORE INTO demo_slots (id, org_id, branch_id, course_id, title, starts_at, ends_at, capacity, meeting_url, location, host_user_id, created_by, price_paise, grade_min, grade_max, availability_id)
               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
             [newId(), r.org_id, r.branch_id, r.course_id, r.title, start, end, r.capacity, r.meeting_url, r.location, r.host_user_id, r.created_by, r.price_paise, r.grade_min, r.grade_max, r.id]);
