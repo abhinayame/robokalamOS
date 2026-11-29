@@ -282,7 +282,7 @@ describe('online payments through Razorpay payment links', () => {
   it('ignores webhooks that are unsigned or signed with the wrong secret', async () => {
     expect((await request(app).post('/api/webhooks/razorpay').send(paid('pay_x'))).status).toBe(404);
     expect((await hook(paid('pay_x'), { secret: 'wrong-secret-wrong' })).status).toBe(404);
-    expect((await query(`SELECT COUNT(*) AS n FROM payments WHERE provider = 'razorpay'`))[0].n).toBe(0);
+    expect((await query(`SELECT COUNT(*) AS n FROM payments WHERE provider = 'razorpay' AND org_id = $1`, [w.orgId]))[0].n).toBe(0);
   });
   it('records the payment once, however many times the event arrives', async () => {
     const before = money((await w.admin.get(`/api/fees/learners/${ravi.id}`)).body.data.totals.paid);
