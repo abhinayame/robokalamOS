@@ -54,7 +54,6 @@ import ProgressNotes from './pages/ProgressNotes';
 import { MyPortfolio, PortfolioReview } from './pages/PortfolioPages';
 import Demo from './pages/Demo';
 import DemoBooking from './pages/DemoBooking';
-import DemoManage from './pages/DemoManage';
 import Payroll from './pages/Payroll';
 import Certificates from './pages/Certificates';
 import MyCertificates from './pages/MyCertificates';
@@ -75,7 +74,7 @@ export default function App() {
   const loc = useLocation();
   // Pages that work without signing in (certificate check, password reset).
   if (loc.pathname === '/verify' || loc.pathname.startsWith('/verify/')) return <Routes><Route path="/verify/:code?" element={<VerifyCertificate />} /></Routes>;
-  if (loc.pathname.startsWith('/book-demo/')) return <Routes><Route path="/book-demo/manage/:token" element={<DemoManage />} /><Route path="/book-demo/:slug" element={<DemoBooking />} /></Routes>;
+  if (loc.pathname.startsWith('/book-demo/')) return <Routes><Route path="/book-demo/:slug" element={<DemoBooking />} /></Routes>;
   if (!me && !loading && loc.pathname === '/forgot-password') return <ForgotPassword />;
   if (!me && !loading && loc.pathname === '/reset-password') return <ResetPassword />;
   if (loading) return <div style={{ padding: 40 }}><Skeleton h={24} w={240} /></div>;

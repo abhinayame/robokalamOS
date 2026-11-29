@@ -24,8 +24,6 @@ const statusFor = (amountP: number, paidP: number) => (paidP >= amountP ? 'paid'
 export interface PaymentInput {
   learnerId: string; amountPaise: number; method: (typeof METHODS)[number]; provider: 'manual' | 'razorpay'; providerPaymentId?: string | null; linkId?: string | null;
   paidAt: Date; reference?: string | null; note?: string | null; requestId?: string | null; installmentIds?: string[]; allowCredit?: boolean;
-  /** Keep the whole amount as credit (e.g. a paid demo workshop) instead of paying open installments. */
-  creditOnly?: boolean;
   recordedBy: string | null; actor?: AuthUser | null; req?: Request;
 }
 
@@ -45,7 +43,7 @@ export async function applyPayment(db: Db, orgId: string, p: PaymentInput) {
 
   const ip = new Params();
   const only = p.installmentIds?.length ? `AND i.id IN ${ip.in([...new Set(p.installmentIds)])}` : '';
-  const open = p.creditOnly ? [] : await query(
+  const open = await query(
     `SELECT i.id, i.amount, i.paid_amount, i.label FROM fee_installments i JOIN learner_fees f ON f.id = i.learner_fee_id AND f.status = 'active'
       WHERE i.learner_id = ${ip.add(p.learnerId)} AND i.org_id = ${ip.add(orgId)} AND i.status IN ('pending','partial') ${only}
       ORDER BY i.due_date, i.created_at, i.id FOR UPDATE`, ip.values, db);
@@ -57,7 +55,7 @@ export async function applyPayment(db: Db, orgId: string, p: PaymentInput) {
     const amountP = toPaise(i.amount); const paidP = toPaise(i.paid_amount); const give = Math.min(left, amountP - paidP);
     if (give > 0) { allocs.push({ id: i.id, add: give, newPaid: paidP + give, amount: amountP }); left -= give; }
   }
-  if (left > 0 && !p.allowCredit && !p.creditOnly) {
+  if (left > 0 && !p.allowCredit) {
     throw badRequest(`That is ${rupees(left)} more than the learner owes${p.installmentIds?.length ? ' on the chosen installments' : ''}. Lower the amount.`, [{ field: 'amount', message: `At most ${rupees(p.amountPaise - left)}.` }]);
   }
 

@@ -10,7 +10,6 @@ import { logger } from './lib/logger.js';
 import { startCommsWorker, stopCommsWorker } from './modules/comms/worker.js';
 import { startMaintenance, stopMaintenance } from './modules/system/maintenance.js';
 import { startReminders, stopReminders } from './modules/reminders/engine.js';
-import { startDemoFunnelWorker, stopDemoFunnelWorker } from './modules/demo/funnel.js';
 import { resumeImports } from './modules/import/runner.js';
 import { preflight } from './lib/preflight.js';
 
@@ -30,7 +29,6 @@ async function main() {
 
   startCommsWorker();
   startReminders();
-  startDemoFunnelWorker();
   startEmailWorker();
   startPushWorker();
   startLmsReminders();
@@ -40,7 +38,7 @@ async function main() {
   const shutdown = (sig: string) => {
     logger.info(`${sig} received, shutting down`);
     stopCommsWorker();
-    stopReminders(); stopDemoFunnelWorker();
+    stopReminders();
     stopEmailWorker();
     stopPushWorker();
     stopLmsReminders();

@@ -8,8 +8,7 @@ import { logger } from '../../lib/logger.js';
  */
 export interface LinkInput { amountPaise: number; referenceId: string; description: string; expiresAt: Date; customer: { name: string; contact?: string | null; email?: string | null }; callbackUrl?: string | null }
 export type LinkResult = { ok: true; id: string; shortUrl: string } | { ok: false; retriable: boolean; code: string; message: string };
-export interface LinkStatus { status: string; payments: { id: string; amount: number; method: string | null; status: string }[] }
-export interface PaymentProvider { createLink(i: LinkInput): Promise<LinkResult>; cancelLink(id: string): Promise<void>; /** Optional: look a link up (used to catch payments whose webhook never arrived). */ getLink?(id: string): Promise<LinkStatus | null> }
+export interface PaymentProvider { createLink(i: LinkInput): Promise<LinkResult>; cancelLink(id: string): Promise<void> }
 
 export const isConfigured = () => !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
 export const isWebhookConfigured = () => !!env.RAZORPAY_WEBHOOK_SECRET;
@@ -34,15 +33,6 @@ class RazorpayProvider implements PaymentProvider {
     if (res.ok && j?.id && j?.short_url) return { ok: true, id: String(j.id), shortUrl: String(j.short_url) };
     logger.warn({ status: res.status }, 'Razorpay rejected a payment link');
     return { ok: false, retriable: res.status === 429 || res.status >= 500, code: `HTTP_${res.status}`, message: redact(String(j?.error?.description ?? j?.message ?? text ?? `HTTP ${res.status}`)) };
-  }
-  async getLink(id: string): Promise<LinkStatus | null> {
-    if (!isConfigured()) return null;
-    try {
-      const res = await fetch(new URL(`/v1/payment_links/${encodeURIComponent(id)}`, env.RAZORPAY_BASE_URL), { headers: { Authorization: auth() }, signal: AbortSignal.timeout(15_000) });
-      if (!res.ok) return null;
-      const j: any = await res.json();
-      return { status: String(j?.status ?? ''), payments: (Array.isArray(j?.payments) ? j.payments : []).map((p: any) => ({ id: String(p.payment_id ?? p.id ?? ''), amount: Number(p.amount) || 0, method: p.method ? String(p.method) : null, status: String(p.status ?? '') })) };
-    } catch (e) { logger.warn({ err: e }, 'could not look up a Razorpay payment link'); return null; }
   }
   async cancelLink(id: string) {
     if (!isConfigured()) return;
