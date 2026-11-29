@@ -44,12 +44,12 @@ const manage = requirePerm('crm:manage');
 
 router.get('/settings', wrap(async (req, res) => {
   const orgId = orgIdOf(req);
-  const o = await queryOne(`SELECT slug, demo_booking_enabled, demo_alert_emails, demo_hold_minutes FROM organizations WHERE id = $1`, [orgId]);
+  const o = await queryOne(`SELECT slug, demo_booking_enabled, demo_alert_emails, demo_hold_minutes, demo_default_price_paise FROM organizations WHERE id = $1`, [orgId]);
   // Automations status for the /demo page: what is connected on the server, and which demo-journey rules are on.
   const j = await queryOne(`SELECT COUNT(*) AS total, COALESCE(SUM(enabled = TRUE), 0) AS enabled, COALESCE(SUM(enabled = TRUE AND channel = 'whatsapp'), 0) AS whatsapp
       FROM reminder_rules WHERE org_id = $1 AND kind IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture','demo_feedback')`, [orgId]);
   ok(res, { enabled: !!o?.demo_booking_enabled, public_url: `${appUrl()}/book-demo/${o?.slug}`, alert_emails: o?.demo_alert_emails ?? '', hold_minutes: Number(o?.demo_hold_minutes ?? 20),
-    payments_configured: paymentsConfigured(), webhook_configured: isWebhookConfigured(), ads: adsConfigured(), email_configured: emailConfigured(), whatsapp_configured: whatsappConfigured(),
+    payments_configured: paymentsConfigured(), webhook_configured: isWebhookConfigured(), ads: adsConfigured(), default_price: Number(o?.demo_default_price_paise ?? 0) / 100, email_configured: emailConfigured(), whatsapp_configured: whatsappConfigured(),
     journey: { total: Number(j?.total ?? 0), enabled: Number(j?.enabled ?? 0), whatsapp: Number(j?.whatsapp ?? 0) } });
 }));
 router.put('/settings', manage, wrap(async (req, res) => {
@@ -225,7 +225,7 @@ async function openOrg(slug: string) {
 publicDemo.get('/demo/:slug/slots', wrap(async (req, res) => {
   const o = await openOrg(String(req.params.slug)); if (!o) throw notFound('Demo page');
   const rows = await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise / 100 AS price, s.grade_min, s.grade_max, s.capacity - ${SEATS} - ${OFFERS('s.id')} AS seats_left
-      FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 30 MINUTE) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) HAVING seats_left > 0 ORDER BY s.starts_at LIMIT 60`, [o.id]);
+      FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 30 MINUTE) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) HAVING seats_left > 0 ORDER BY s.starts_at LIMIT 400`, [o.id]);
   const full = await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise / 100 AS price, s.grade_min, s.grade_max,
         (SELECT COUNT(*) FROM demo_waitlist w WHERE w.slot_id = s.id AND w.status IN ('waiting','offered')) AS waiting, s.capacity - ${SEATS} - ${OFFERS('s.id')} AS seats_left
       FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 90 MINUTE) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) HAVING seats_left <= 0 ORDER BY s.starts_at LIMIT 20`, [o.id]);

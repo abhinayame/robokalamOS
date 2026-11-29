@@ -71,6 +71,7 @@ export default function Demo() {
             <div className="rk-actions">
               {manage && <button className="rk-btn sun sm" onClick={() => setModal(true)}>+ New workshop slot</button>}
               <Link className="rk-btn glass sm" to="/demo/calls">📞 Call queue</Link>
+              <Link className="rk-btn glass sm" to="/demo/hours">🗓️ Demo hours</Link>
               {s?.enabled && <a className="rk-btn glass sm" href={s.public_url} target="_blank" rel="noreferrer noopener">Open booking page ↗</a>}
               {s?.enabled && <button className="rk-btn glass sm" onClick={() => { navigator.clipboard?.writeText(s.public_url); toast('Booking link copied.'); }}>Copy link</button>}
             </div>
@@ -166,15 +167,15 @@ export default function Demo() {
           <EnrolSettings manage={manage} />
         </div>
       </details></section>}
-      {modal && <SlotModal onClose={() => setModal(false)} onDone={reload} />}
+      {modal && <SlotModal defaultPrice={s?.default_price ?? 299} onClose={() => setModal(false)} onDone={reload} />}
     </div>
   );
 }
 
-function SlotModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function SlotModal({ onClose, onDone, defaultPrice }: { onClose: () => void; onDone: () => void; defaultPrice: number }) {
   const toast = useToast(); const { busy, run } = useAction(); const [err, setErr] = useState('');
   const tomorrow = new Date(Date.now() + 24 * 3600_000); tomorrow.setHours(11, 0, 0, 0);
-  const [f, setF] = useState({ title: 'Build Your First Robot', starts: localInput(tomorrow), minutes: '60', capacity: '10', meeting_url: '', location: '', price: '299', grade_min: '3', grade_max: '8' });
+  const [f, setF] = useState({ title: 'Build Your First Robot', starts: localInput(tomorrow), minutes: '60', capacity: '10', meeting_url: '', location: '', price: String(defaultPrice), grade_min: '3', grade_max: '8' });
   const valid = f.title.trim().length >= 2 && Number(f.minutes) >= 15 && Number(f.capacity) >= 1 && (!f.grade_min || !f.grade_max || Number(f.grade_max) >= Number(f.grade_min));
   const grades = Array.from({ length: 12 }, (_, i) => i + 1);
   return (

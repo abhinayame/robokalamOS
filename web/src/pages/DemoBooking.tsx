@@ -72,6 +72,12 @@ export default function DemoBooking() {
   const slots: any[] = q.data?.slots ?? [];
   const full: any[] = q.data?.full ?? [];
   const waitFor = full.find((x) => x.id === waitSlot);
+  // many sessions (recurring hours): pick a day first, then a time
+  const dayKey = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).format(new Date(iso));
+  const dayMode = slots.length > 8;
+  const days = useMemo(() => { const m = new Map<string, any[]>(); for (const x of slots) { const k = dayKey(x.starts_at); m.set(k, [...(m.get(k) ?? []), x]); } return [...m.entries()]; }, [q.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [day, setDay] = useState('');
+  const activeDay = day || (slot ? dayKey(slots.find((x) => x.id === slot)?.starts_at ?? '') : '') || days[0]?.[0] || '';
   const org: string = q.data?.organization ?? brand.app_name;
   const ours = isRobokalam(org, brand.name);
   const chosen = slots.find((s) => s.id === slot);
@@ -217,7 +223,16 @@ export default function DemoBooking() {
             <div className="rk-book">
               <div>
                 <div className="rk-stepper"><span className={step > 1 ? 'done' : 'on'}><i>{step > 1 ? '✓' : 1}</i>Pick a time</span><span className="bar" /><span className={step > 2 ? 'done' : step === 2 ? 'on' : ''}><i>{step > 2 ? '✓' : 2}</i>Your details</span><span className="bar" /><span className={step === 3 ? 'on' : ''}><i>3</i>{firstPaid ? 'Pay & confirm' : 'Confirm'}</span></div>
-                <div className="rk-stack">{slots.map((s) => { const p = dayParts(s.starts_at); const few = s.seats_left <= 3; return (
+                {dayMode && <>
+                  <div className="rk-days" role="tablist" aria-label="Day">{days.map(([k, list]) => { const p = dayParts(list[0].starts_at); return (
+                    <button type="button" role="tab" key={k} aria-selected={activeDay === k} onClick={() => setDay(k)}><span>{p.wk}</span><b>{p.day}</b><span>{p.mon}</span><i>{list.length} time{list.length === 1 ? '' : 's'}</i></button>); })}</div>
+                  <div className="rk-times">{(days.find(([k]) => k === activeDay)?.[1] ?? []).map((s: any) => { const p = dayParts(s.starts_at); const few = s.seats_left <= 3; return (
+                    <button type="button" key={s.id} aria-pressed={slot === s.id} onClick={() => { setSlot(s.id); if (window.innerWidth < 900) setTimeout(goForm, 60); }}>
+                      <b>{p.time}</b><span>{new Set((days.find(([k]) => k === activeDay)?.[1] ?? []).map((y: any) => y.title)).size > 1 ? s.title : durationLabel(s) || s.title}</span><span className={few ? 'hot' : ''}>{few ? `🔥 ${s.seats_left} left` : `${s.seats_left} seats`}</span>{Number(s.price) !== Number(firstPaid?.price ?? s.price) || Number(s.price) === 0 ? <span>{Number(s.price) > 0 ? rupee(s.price) : 'Free'}</span> : null}
+                    </button>); })}</div>
+                  {(() => { const one = days.find(([k]) => k === activeDay)?.[1]?.[0]; return one ? <p className="rk-note" style={{ marginTop: 10 }}>📍 {one.online ? 'Online' : one.location || 'At our centre'}{bandOf(one) ? ` · ${bandOf(one)}` : ''}{Number(one.price) > 0 ? ` · ${rupee(one.price)} per child` : ' · Free'}</p> : null; })()}
+                </>}
+                {!dayMode && <div className="rk-stack">{slots.map((s) => { const p = dayParts(s.starts_at); const few = s.seats_left <= 3; return (
                   <button type="button" key={s.id} className="rk-ticket" aria-pressed={slot === s.id} onClick={() => { setSlot(s.id); if (window.innerWidth < 900) setTimeout(goForm, 60); }}>
                     <span className="check">✓</span>
                     <span className="stub"><span>{p.wk}</span><b>{p.day}</b><span>{p.mon}</span></span>
@@ -227,7 +242,7 @@ export default function DemoBooking() {
                       <span className="rk-chips">{bandOf(s) && <span className="rk-chip">{bandOf(s)}</span>}<span className={`rk-chip ${few ? 'rk-hot' : 'seats'}`}>{few ? `🔥 Only ${s.seats_left} left` : `${s.seats_left} seats left`}</span></span>
                     </span>
                     <span className="price">{Number(s.price) > 0 ? rupee(s.price) : 'Free'}<small>{Number(s.price) > 0 ? 'per child' : 'demo'}</small></span>
-                  </button>); })}</div>
+                  </button>); })}</div>}
                 {full.length > 0 && <><p className="rk-note" style={{ margin: '18px 0 10px', fontWeight: 700 }}>Full sessions: join the waitlist and we will hold a seat for you if one opens up</p>
                   <div className="rk-stack">{full.map((s) => { const p = dayParts(s.starts_at); return (
                     <button type="button" key={s.id} className="rk-ticket rk-full" onClick={() => joinWait(s.id)}>
