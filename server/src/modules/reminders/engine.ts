@@ -9,10 +9,8 @@ import { createPayLink } from '../fees/paylinks.js';
 import { isConfigured as paymentsConfigured } from '../fees/razorpay.js';
 import { rupees, toPaise, todayIn } from '../fees/money.js';
 import { orgInfo } from '../fees/service.js';
-import { appUrl } from '../../lib/appurl.js';
-import { manageUrl } from '../demo/funnel.js';
 
-export const KINDS = ['fee_due', 'fee_overdue', 'class_upcoming', 'absence', 'demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture'] as const;
+export const KINDS = ['fee_due', 'fee_overdue', 'class_upcoming', 'absence', 'demo_upcoming'] as const;
 export type Kind = (typeof KINDS)[number];
 const PEOPLE = ['learner_name', 'learner_first_name', 'parent_name', 'org_name', 'batch_name'];
 /** The placeholders a rule's template values may use, per kind. */
@@ -21,13 +19,7 @@ export const TOKENS: Record<Kind, string[]> = {
   fee_overdue: [...PEOPLE, 'amount_due', 'due_date', 'installment_label', 'days_overdue', 'pay_link'],
   class_upcoming: [...PEOPLE, 'class_title', 'class_date', 'class_time'],
   absence: [...PEOPLE, 'class_title', 'class_date'],
-  demo_upcoming: [...PEOPLE, 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link'],
-  // Phase 24: the automatic demo journey
-  demo_booked: [...PEOPLE, 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link'],
-  demo_followup: [...PEOPLE, 'demo_title', 'next_step_link'],
-  demo_no_show: [...PEOPLE, 'demo_title', 'manage_link', 'booking_link', 'next_demo'],
-  demo_unpaid: [...PEOPLE, 'demo_title', 'booking_link', 'next_demo'],
-  enquiry_nurture: [...PEOPLE, 'booking_link', 'next_demo'],
+  demo_upcoming: [...PEOPLE, 'demo_title', 'demo_date', 'demo_time', 'demo_where'],
 };
 export const KIND_INFO: Record<Kind, { label: string; offset_label: string; default_offset: number; description: string }> = {
   fee_due: { label: 'Fee due soon', offset_label: 'days before the due date', default_offset: 3, description: 'Tells the parent an installment is coming up. Sent once per installment.' },
@@ -35,11 +27,6 @@ export const KIND_INFO: Record<Kind, { label: string; offset_label: string; defa
   class_upcoming: { label: 'Class reminder', offset_label: 'hours before the class', default_offset: 3, description: 'Reminds each learner (or parent) of a scheduled class. Sent once per class per learner.' },
   absence: { label: 'Absence follow-up', offset_label: 'hours after the absence was marked', default_offset: 1, description: 'Tells the parent their child was marked absent. Sent once per absence.' },
   demo_upcoming: { label: 'Demo class reminder', offset_label: 'hours before the demo', default_offset: 24, description: 'Reminds the family of a booked demo class. Sent once per booking.' },
-  demo_booked: { label: 'Demo booking confirmation', offset_label: 'minutes to wait (0 = straight away)', default_offset: 0, description: 'Confirms a booked (or paid) demo seat with the change/cancel link. Sent once per booking, for bookings from the last 2 days.' },
-  demo_followup: { label: 'After the demo: next step', offset_label: 'hours after the demo ends', default_offset: 2, description: 'Thanks families who attended and links to the next-step page (course choice, call back). Sent once per booking, up to 7 days after.' },
-  demo_no_show: { label: 'Missed demo: book again', offset_label: 'hours after marking no-show', default_offset: 2, description: 'Invites a family who missed the demo to pick a new time. Sent once per booking, up to 7 days after.' },
-  demo_unpaid: { label: 'Seat not paid', offset_label: 'hours after the seat was released', default_offset: 1, description: 'When a held paid seat was released unpaid, invites the family to book again. Skipped if they booked another seat.' },
-  enquiry_nurture: { label: 'Enquiry follow-up (not booked yet)', offset_label: 'days after the enquiry', default_offset: 1, description: 'Nudges website enquiries that have not booked a demo. Add one rule per day you want (e.g. 1, 3 and 7). Stops once they book or the lead is closed.' },
 };
 
 export interface Rule {
@@ -91,39 +78,13 @@ async function candidatesFor(rule: Rule, tz: string, orgName: string, db?: Db): 
     const rows = await query(`SELECT bk.id, bk.learner_id, s.title, s.starts_at, s.location, s.meeting_url FROM demo_bookings bk JOIN demo_slots s ON s.id = bk.slot_id AND s.status = 'open'
         JOIN learners l ON l.id = bk.learner_id AND l.deleted_at IS NULL
        WHERE bk.org_id = ${p.add(o)} AND bk.status = 'booked' AND s.starts_at > NOW(3) AND s.starts_at <= DATE_ADD(NOW(3), INTERVAL ${p.add(rule.offset_value)} HOUR) ORDER BY s.starts_at, bk.id LIMIT 5000`, p.values, db);
-    return rows.map((r) => ({ key: `demo_upcoming:b:${r.id}`, learner_id: r.learner_id, ctx: { ...base, batch_name: '', demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre'), manage_link: manageUrl(r.id) } }));
+    return rows.map((r) => ({ key: `demo_upcoming:b:${r.id}`, learner_id: r.learner_id, ctx: { ...base, batch_name: '', demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre') } }));
   }
-  if (rule.kind.startsWith('demo_') || rule.kind === 'enquiry_nurture') return journeyCandidates(rule, tz, base, db);
   const p = new Params();
   const rows = await query(`SELECT a.id, a.learner_id, s.title, s.starts_at, b.name AS batch_name FROM attendance a JOIN class_sessions s ON s.id = a.session_id JOIN batches b ON b.id = s.batch_id
       JOIN learners l ON l.id = a.learner_id AND l.deleted_at IS NULL AND l.status = 'active'
      WHERE a.org_id = ${p.add(o)} AND a.status = 'absent' AND a.marked_at <= DATE_SUB(NOW(3), INTERVAL ${p.add(rule.offset_value)} HOUR) AND a.marked_at >= DATE_SUB(NOW(3), INTERVAL 48 HOUR) ORDER BY a.marked_at, a.id LIMIT 20000`, p.values, db);
   return rows.map((r) => ({ key: `absence:a:${r.id}`, learner_id: r.learner_id, ctx: { ...base, batch_name: r.batch_name, class_title: r.title || r.batch_name, class_date: dateLabel(r.starts_at, tz) } }));
-}
-
-/** Phase 24 journey kinds. Each looks back over a bounded window, so switching a rule on never mails a backlog of old families. */
-async function journeyCandidates(rule: Rule, tz: string, base: Record<string, string>, db?: Db): Promise<Candidate[]> {
-  const o = rule.org_id; const off = Number(rule.offset_value);
-  const org = await queryOne(`SELECT slug FROM organizations WHERE id = $1`, [o], db);
-  const next = await queryOne(`SELECT s.starts_at, s.title FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 30 MINUTE)
-      AND s.capacity > (SELECT COUNT(*) FROM demo_bookings x WHERE x.slot_id = s.id AND x.status IN ('pending_payment','booked','attended')) ORDER BY s.starts_at LIMIT 1`, [o], db);
-  const shared = { ...base, batch_name: '', booking_link: `${appUrl()}/book-demo/${org?.slug ?? ''}`, next_demo: next ? `${dateLabel(next.starts_at, tz)}, ${timeLabel(next.starts_at, tz)}` : 'coming soon' };
-  const demoCtx = (r: any) => ({ ...shared, demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre'), manage_link: manageUrl(r.id), next_step_link: manageUrl(r.id) });
-  const live = `NOT EXISTS (SELECT 1 FROM demo_bookings z WHERE z.learner_id = bk.learner_id AND z.id <> bk.id AND z.status IN ('pending_payment','booked','attended'))`;
-  const sel = `SELECT bk.id, bk.learner_id, s.title, s.starts_at, s.location, s.meeting_url FROM demo_bookings bk JOIN demo_slots s ON s.id = bk.slot_id JOIN learners l ON l.id = bk.learner_id AND l.deleted_at IS NULL`;
-  let rows: any[] = [];
-  if (rule.kind === 'demo_booked') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'booked' AND s.starts_at > NOW(3) AND COALESCE(bk.paid_at, bk.created_at) <= DATE_SUB(NOW(3), INTERVAL $2 MINUTE) AND COALESCE(bk.paid_at, bk.created_at) >= DATE_SUB(NOW(3), INTERVAL 2 DAY) ORDER BY bk.created_at LIMIT ${LIMIT}`, [o, off], db);
-  else if (rule.kind === 'demo_followup') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'attended' AND s.ends_at <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND s.ends_at >= DATE_SUB(NOW(3), INTERVAL 7 DAY) ORDER BY s.ends_at LIMIT ${LIMIT}`, [o, off], db);
-  else if (rule.kind === 'demo_no_show') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'no_show' AND ${live} AND COALESCE(bk.status_changed_at, s.ends_at) <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND COALESCE(bk.status_changed_at, s.ends_at) >= DATE_SUB(NOW(3), INTERVAL 7 DAY) ORDER BY bk.id LIMIT ${LIMIT}`, [o, off], db);
-  else if (rule.kind === 'demo_unpaid') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'expired' AND ${live} AND bk.status_changed_at <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND bk.status_changed_at >= DATE_SUB(NOW(3), INTERVAL 3 DAY) ORDER BY bk.id LIMIT ${LIMIT}`, [o, off], db);
-  else {
-    const leads = await query(`SELECT cl.learner_id FROM crm_leads cl JOIN learners l ON l.id = cl.learner_id AND l.deleted_at IS NULL
-        WHERE cl.org_id = $1 AND cl.enquiry_at <= DATE_SUB(NOW(3), INTERVAL $2 DAY) AND cl.enquiry_at >= DATE_SUB(NOW(3), INTERVAL $3 DAY)
-          AND cl.lead_status NOT IN ('converted','not_interested','lost','demo_scheduled','demo_attended')
-          AND NOT EXISTS (SELECT 1 FROM demo_bookings z WHERE z.learner_id = cl.learner_id AND z.status IN ('pending_payment','booked','attended')) ORDER BY cl.enquiry_at LIMIT ${LIMIT}`, [o, off, off + 2], db);
-    return leads.map((r) => ({ key: `enquiry_nurture:l:${r.learner_id}:${off}`, learner_id: r.learner_id, ctx: { ...shared } }));
-  }
-  return rows.map((r) => ({ key: `${rule.kind}:b:${r.id}`, learner_id: r.learner_id, ctx: demoCtx(r) }));
 }
 
 async function alreadyDone(ruleId: string, keys: string[], db?: Db) {
@@ -267,12 +228,8 @@ async function fallbackCreator(orgId: string, db: Db) {
 }
 
 /** Every enabled rule, once. Errors in one rule never stop the others. */
-/** Demo-funnel kinds (Phase 24). Only these run when WhatsApp is not connected, so other rules behave exactly as before. */
-export const DEMO_KINDS: readonly Kind[] = ['demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture'];
-export async function runAllRules(onlyKinds?: readonly Kind[]) {
-  const p = new Params();
-  const kindFilter = onlyKinds ? `AND r.kind IN ${p.in([...onlyKinds])}` : '';
-  const rules = await query(`SELECT r.id FROM reminder_rules r JOIN organizations o ON o.id = r.org_id AND o.status = 'active' AND o.deleted_at IS NULL WHERE r.enabled = TRUE ${kindFilter}`, p.values);
+export async function runAllRules() {
+  const rules = await query(`SELECT r.id FROM reminder_rules r JOIN organizations o ON o.id = r.org_id AND o.status = 'active' AND o.deleted_at IS NULL WHERE r.enabled = TRUE`);
   const totals = { rules: rules.length, queued: 0, campaigns: 0 };
   for (const r of rules) {
     try { const x = await runRule(r.id); totals.queued += x.queued; totals.campaigns += x.campaigns; }
@@ -284,7 +241,7 @@ export async function runAllRules(onlyKinds?: readonly Kind[]) {
 let timer: NodeJS.Timeout | null = null; let first: NodeJS.Timeout | null = null; let busy = false;
 export function startReminders() {
   if (env.COMMS_WORKER !== 'true' || env.REMINDERS !== 'true' || timer) return;
-  const pass = async () => { if (busy || (!isConfigured() && !emailConfigured())) return; busy = true; try { const t = await runAllRules(isConfigured() ? undefined : DEMO_KINDS); /* without WhatsApp: only the demo journey (e-mail), as before for everything else */ if (t.queued) logger.info(t, 'reminders queued'); } catch (e) { logger.error({ err: e }, 'reminder pass failed'); } finally { busy = false; } };
+  const pass = async () => { if (busy || !isConfigured()) return; busy = true; try { const t = await runAllRules(); if (t.queued) logger.info(t, 'reminders queued'); } catch (e) { logger.error({ err: e }, 'reminder pass failed'); } finally { busy = false; } };
   first = setTimeout(pass, 90_000); first.unref();
   timer = setInterval(pass, 5 * 60_000); timer.unref();
 }
