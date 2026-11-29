@@ -15,7 +15,8 @@ import { createFollowUp, ensureLead, logCrmActivity } from '../crm/service.js';
 import { changeStatus } from '../crm/routes.js';
 import { assertBranch, createLearner } from '../learners/service.js';
 import { createSeatLink, holdMinutesOf, manageUrl } from './funnel.js';
-import { getPaymentProvider, isConfigured as paymentsConfigured } from '../fees/razorpay.js';
+import { getPaymentProvider, isConfigured as paymentsConfigured, isWebhookConfigured } from '../fees/razorpay.js';
+import { isConfigured as whatsappConfigured } from '../comms/aisensy.js';
 import { linkParent, upsertParent } from '../parents/service.js';
 
 const BEFORE_DEMO = ['new', 'contacted', 'interested', 'follow_up', 'demo_scheduled'];
@@ -38,8 +39,14 @@ router.use(requireOrg, requirePerm('crm:read'));
 const manage = requirePerm('crm:manage');
 
 router.get('/settings', wrap(async (req, res) => {
-  const o = await queryOne(`SELECT slug, demo_booking_enabled, demo_alert_emails, demo_hold_minutes FROM organizations WHERE id = $1`, [orgIdOf(req)]);
-  ok(res, { enabled: !!o?.demo_booking_enabled, public_url: `${appUrl()}/book-demo/${o?.slug}`, alert_emails: o?.demo_alert_emails ?? '', hold_minutes: Number(o?.demo_hold_minutes ?? 20), payments_configured: paymentsConfigured(), email_configured: emailConfigured() });
+  const orgId = orgIdOf(req);
+  const o = await queryOne(`SELECT slug, demo_booking_enabled, demo_alert_emails, demo_hold_minutes FROM organizations WHERE id = $1`, [orgId]);
+  // Automations status for the /demo page: what is connected on the server, and which demo-journey rules are on.
+  const j = await queryOne(`SELECT COUNT(*) AS total, COALESCE(SUM(enabled = TRUE), 0) AS enabled, COALESCE(SUM(enabled = TRUE AND channel = 'whatsapp'), 0) AS whatsapp
+      FROM reminder_rules WHERE org_id = $1 AND kind IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture')`, [orgId]);
+  ok(res, { enabled: !!o?.demo_booking_enabled, public_url: `${appUrl()}/book-demo/${o?.slug}`, alert_emails: o?.demo_alert_emails ?? '', hold_minutes: Number(o?.demo_hold_minutes ?? 20),
+    payments_configured: paymentsConfigured(), webhook_configured: isWebhookConfigured(), email_configured: emailConfigured(), whatsapp_configured: whatsappConfigured(),
+    journey: { total: Number(j?.total ?? 0), enabled: Number(j?.enabled ?? 0), whatsapp: Number(j?.whatsapp ?? 0) } });
 }));
 router.put('/settings', manage, wrap(async (req, res) => {
   const b = parse(z.object({

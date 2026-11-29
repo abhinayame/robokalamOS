@@ -1,79 +1,134 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { Async, Field, Modal, useAction, useFetch, useToast } from '../components/ui';
 import { cap } from '../format';
-import { KIKO, KIKO_HEAD, bandOf, rupee, whenLabel } from './demoStyle';
+import { KIKO, KIKO_HEAD, bandOf, dayParts, rupee, whenLabel } from './demoStyle';
 
 const TONE: Record<string, string> = { pending_payment: 'warn', booked: '', attended: 'ok', no_show: 'warn', cancelled: 'grey', expired: 'grey' };
 const LABEL: Record<string, string> = { pending_payment: 'Awaiting payment', expired: 'Released (unpaid)' };
 const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
+const AV = ['#6d4aff', '#ff5fa2', '#2bb3ff', '#1fcf9a', '#ff9f5a', '#9b5cff'];
+const avColor = (s: string) => AV[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % AV.length];
+const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]!.toUpperCase()).join('');
+const FILTERS: [string, string][] = [['all', 'All'], ['pending_payment', 'Paying now'], ['booked', 'Booked'], ['attended', 'Attended'], ['no_show', 'Missed'], ['cancelled', 'Cancelled'], ['expired', 'Unpaid']];
+function countdown(iso: string) {
+  const ms = new Date(iso).getTime() - Date.now(); if (ms <= 0) return 'now';
+  const d = Math.floor(ms / 86_400_000), h = Math.floor((ms % 86_400_000) / 3_600_000), m = Math.floor((ms % 3_600_000) / 60_000);
+  return d ? `in ${d}d ${h}h` : h ? `in ${h}h ${m}m` : `in ${m}m`;
+}
+function SeatRing({ taken, cap: total }: { taken: number; cap: number }) {
+  const r = 40, c = 2 * Math.PI * r, p = total ? Math.min(taken / total, 1) : 0;
+  return <div className="rk-ring"><svg width="96" height="96" viewBox="0 0 96 96" aria-hidden><circle cx="48" cy="48" r={r} stroke="rgba(255,255,255,.16)" strokeWidth="9" fill="none" /><circle cx="48" cy="48" r={r} stroke="url(#rkg)" strokeWidth="9" fill="none" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - p)} /><defs><linearGradient id="rkg" x1="0" x2="1"><stop offset="0" stopColor="#ffd43b" /><stop offset="1" stopColor="#ff5fa2" /></linearGradient></defs></svg><span>{taken}/{total}<small>seats</small></span></div>;
+}
+
 export default function Demo() {
-  const { can } = useAuth(); const manage = can('crm:manage'); const comms = can('comms:manage'); const toast = useToast(); const { busy, run } = useAction();
-  const [tab, setTab] = useState<'slots' | 'bookings'>('slots'); const [modal, setModal] = useState(false);
+  const { can } = useAuth(); const manage = can('crm:manage'); const comms = can('comms:manage'); const canTest = can('system:test'); const canSystem = can('system:read'); const toast = useToast(); const { busy, run } = useAction();
+  const [tab, setTab] = useState<'slots' | 'bookings'>('bookings'); const [modal, setModal] = useState(false);
+  const [filter, setFilter] = useState('all'); const [search, setSearch] = useState('');
   const settings = useFetch(() => api.get('/api/demo/settings').then((r) => r.data), []);
   const slots = useFetch(() => api.get('/api/demo/slots').then((r) => r.data as any[]), []);
   const bookings = useFetch(() => api.get('/api/demo/bookings').then((r) => r.data as any[]), []);
   const funnel = useFetch(() => api.get('/api/demo/funnel?days=30').then((r) => r.data), []);
-  const reload = () => { slots.reload(); bookings.reload(); funnel.reload(); };
+  const mail = useFetch(() => (can('comms:read') ? api.get('/api/email/status').then((r) => r.data) : Promise.resolve(null)), []);
+  const reload = () => { slots.reload(); bookings.reload(); funnel.reload(); settings.reload(); };
   const [team, setTeam] = useState<{ alert_emails: string; hold_minutes: string } | null>(null);
+  const [testMsg, setTestMsg] = useState<{ ok: boolean; detail: string } | null>(null);
   const status = (b: any, to: string, ok: string) => run(async () => { await api.post(`/api/demo/bookings/${b.id}/status`, { status: to }); reload(); }, ok);
-  const f: any = funnel.data; const s: any = settings.data;
+  const f: any = funnel.data; const s: any = settings.data; const m: any = mail.data;
   const pct = (a: number, b: number) => (b ? `${Math.round((100 * a) / b)}%` : '—');
-  const max = f ? Math.max(f.enquiries, f.bookings, f.confirmed, f.attended, f.converted, 1) : 1;
-  const open = (slots.data ?? []).filter((x) => x.status === 'open' && new Date(x.starts_at).getTime() > Date.now()).slice(0, 6);
+  const upcoming = (slots.data ?? []).filter((x) => x.status === 'open' && new Date(x.starts_at).getTime() > Date.now());
+  const next = upcoming[0];
+  const all = bookings.data ?? [];
+  const counts: Record<string, number> = {}; for (const b of all) counts[b.status] = (counts[b.status] ?? 0) + 1;
+  const shown = all.filter((b) => (filter === 'all' || b.status === filter) && (!search || `${b.full_name} ${b.parent_name ?? ''} ${b.parent_mobile ?? ''}`.toLowerCase().includes(search.toLowerCase())));
+  const steps: [string, string, number][] = f ? [['🎯', 'Enquiries', f.enquiries], ['📝', 'Booking started', f.bookings], ['🎟️', 'Seat confirmed', f.confirmed], ['🤖', 'Attended', f.attended], ['🎓', 'Enrolled in a course', f.converted]] : [];
+  const top = Math.max(1, ...steps.map((x) => x[2]));
+  const sendTest = () => run(async () => { setTestMsg(null); const d = (await api.post('/api/system/selftest/email', {})).data; setTestMsg({ ok: !!d.ok, detail: d.detail }); mail.reload(); });
+  const health: { ic: string; bg: string; name: string; d: string; st: 'ok' | 'warn' | 'off'; label: string; act?: ReactNode }[] = s ? [
+    { ic: '✉️', bg: '#e3f5ff', name: 'E-mail (SMTP)', d: s.email_configured ? `Sending through your SMTP server${m?.last_7_days ? ` · last 7 days: ${m.last_7_days.sent ?? 0} sent${m.last_7_days.failed ? `, ${m.last_7_days.failed} failed` : ''}` : ''}` : 'SMTP_HOST and SMTP_FROM are not set on the server yet.', st: s.email_configured ? (m?.last_7_days?.failed ? 'warn' : 'ok') : 'off', label: s.email_configured ? (m?.last_7_days?.failed ? 'Check failures' : 'Connected') : 'Not set',
+      act: s.email_configured && canTest ? <button className="rk-btn ghost sm" disabled={busy} onClick={sendTest}>Send test</button> : undefined },
+    { ic: '💬', bg: '#ddf8ee', name: 'WhatsApp (AiSensy)', d: s.whatsapp_configured ? `${s.journey.whatsapp} WhatsApp journey rule${s.journey.whatsapp === 1 ? '' : 's'} on` : 'Not connected: journeys go by e-mail only.', st: s.whatsapp_configured ? 'ok' : 'off', label: s.whatsapp_configured ? 'Connected' : 'Not set' },
+    { ic: '💳', bg: '#fff6d6', name: 'Razorpay payments', d: s.payments_configured ? (s.webhook_configured ? 'Payment links and the webhook are set' : 'Keys set, but RAZORPAY_WEBHOOK_SECRET is missing: payments are confirmed by the 1-minute check only') : 'Not connected: paid slots are hidden from the booking page.', st: s.payments_configured ? (s.webhook_configured ? 'ok' : 'warn') : 'off', label: s.payments_configured ? (s.webhook_configured ? 'Connected' : 'No webhook') : 'Not set' },
+    { ic: '⚡', bg: '#f0ebff', name: 'Automatic journey', d: s.journey.total ? `${s.journey.enabled} of ${s.journey.total} demo-journey rules switched on` : 'Not set up yet: one click creates the 7 e-mail rules.', st: s.journey.enabled ? 'ok' : 'off', label: s.journey.enabled ? 'On' : 'Off',
+      act: comms ? (s.journey.total ? <Link className="rk-btn ghost sm" to="/settings/reminders">Edit</Link> : <button className="rk-btn primary sm" disabled={busy} onClick={() => run(async () => { const r = (await api.post('/api/demo/journey', {})).data; settings.reload(); toast(r.created.length ? `${r.created.length} rules created.` : 'Already set up.'); })}>Set up</button>) : undefined },
+    { ic: '🔔', bg: '#ffe8f2', name: 'Team alerts', d: s.alert_emails ? `New enquiries and payments go to ${s.alert_emails}` : 'No team inbox yet: add one under Booking page settings below.', st: s.alert_emails && s.email_configured ? 'ok' : 'off', label: s.alert_emails ? 'On' : 'Not set' },
+  ] : [];
+
   return (
     <div className="rkf-admin">
-      <div className="rk-head">
-        <div><h1><img src={KIKO_HEAD} alt="" /> ₹299 Workshops & demos</h1>
-          <p>Every family starts with a demo or the ₹299 first-robot workshop. Parents book and pay on the public page, each booking becomes a lead in the CRM, and the follow-up runs by itself.</p></div>
-        <div className="rk-actions">{s?.enabled && <a className="rk-btn ghost sm" href={s.public_url} target="_blank" rel="noreferrer noopener">Open booking page ↗</a>}{manage && <button className="rk-btn primary sm" onClick={() => setModal(true)}>+ New workshop slot</button>}</div>
-      </div>
-
-      {f && <div className="rk-tiles">
-        <div className="rk-tile sky"><div className="l">🎯 Enquiries (30d)</div><div className="v">{f.enquiries}</div><div className="s">from the website form</div></div>
-        <div className="rk-tile iris"><div className="l">🎟️ Seats booked</div><div className="v">{f.confirmed}</div><div className="s">{f.bookings} started · {f.unpaid_released} unpaid</div></div>
-        <div className="rk-tile butter"><div className="l">💳 Paid (30d)</div><div className="v">{rupee(f.revenue)}</div><div className="s">workshop fees online</div></div>
-        <div className="rk-tile"><div className="l">🤖 Attended</div><div className="v">{f.attended}</div><div className="s">{pct(f.attended, f.attended + f.no_show)} show-up · {f.no_show} missed</div></div>
-        <div className="rk-tile mint"><div className="l">🎓 Enrolled</div><div className="v">{f.converted}</div><div className="s">{pct(f.converted, f.attended)} of attendees</div></div>
-        <div className="rk-tile pink"><div className="l">⏳ Released unpaid</div><div className="v">{f.unpaid_released}</div><div className="s">get a "book again" nudge</div></div>
-      </div>}
+      <section className="rk-hq">
+        <div className="rk-hq-top">
+          <div>
+            <span className="tag">🤖 Lead engine · last 30 days</span>
+            <h1><img src={KIKO} alt="" /> ₹299 Workshops & demos</h1>
+            <p className="lead">Every family starts with the first-robot workshop. Bookings, payments, reminders and follow-ups run by themselves; this is where you watch them and step in.</p>
+            <div className="rk-actions">
+              {manage && <button className="rk-btn sun sm" onClick={() => setModal(true)}>+ New workshop slot</button>}
+              {s?.enabled && <a className="rk-btn glass sm" href={s.public_url} target="_blank" rel="noreferrer noopener">Open booking page ↗</a>}
+              {s?.enabled && <button className="rk-btn glass sm" onClick={() => { navigator.clipboard?.writeText(s.public_url); toast('Booking link copied.'); }}>Copy link</button>}
+            </div>
+          </div>
+          <div className="rk-next">
+            {next ? <><SeatRing taken={Number(next.booked)} cap={Number(next.capacity)} />
+              <div><div className="k">Next workshop · {countdown(next.starts_at)}</div><b>{whenLabel(next.starts_at)}</b><div className="m">{next.title}</div><div className="m">{next.meeting_url ? 'Online' : next.location || 'At the centre'}{Number(next.awaiting_payment) ? ` · ${next.awaiting_payment} paying now` : ''}</div></div></>
+              : <><img src={KIKO_HEAD} alt="" style={{ width: 80 }} /><div><div className="k">Next workshop</div><b>Nothing scheduled</b><div className="m">{manage ? <button className="rk-link" style={{ color: '#ffd43b', padding: 0 }} onClick={() => setModal(true)}>Create a slot</button> : 'Ask an admin to add slots.'}</div></div></>}
+          </div>
+        </div>
+        {f && <div className="rk-hq-kpis">
+          <div className="rk-glass"><div className="l">🎯 Enquiries</div><div className="v">{f.enquiries}</div><div className="s">from the website</div></div>
+          <div className="rk-glass"><div className="l">🎟️ Seats booked</div><div className="v">{f.confirmed}</div><div className="s">{f.bookings} started</div></div>
+          <div className="rk-glass hi"><div className="l">💳 Workshop fees</div><div className="v">{rupee(f.revenue)}</div><div className="s">paid online</div></div>
+          <div className="rk-glass"><div className="l">🤖 Attended</div><div className="v">{f.attended}</div><div className="s">{pct(f.attended, f.attended + f.no_show)} show-up</div></div>
+          <div className="rk-glass"><div className="l">🎓 Enrolled</div><div className="v">{f.converted}</div><div className="s">{pct(f.converted, f.attended)} of attendees</div></div>
+          <div className="rk-glass"><div className="l">⏳ Unpaid / missed</div><div className="v">{f.unpaid_released + f.no_show}</div><div className="s">{f.unpaid_released} unpaid · {f.no_show} missed</div></div>
+        </div>}
+      </section>
 
       <div className="rk-two">
-        <section className="rk-card"><h2>Pipeline</h2><p className="rk-sub" style={{ color: 'var(--rk-muted)', margin: '0 0 6px', fontSize: 13.5 }}>Last 30 days</p>
-          {f ? [['Enquiries', f.enquiries], ['Booking started', f.bookings], ['Seat confirmed', f.confirmed], ['Attended', f.attended], ['Enrolled', f.converted]].map(([l, v]) => (
-            <div className="rk-bar" key={l as string}><span>{l}</span><span className="track"><span className="fill" style={{ display: 'block', width: `${(100 * Number(v)) / max}%` }} /></span><b>{v}</b></div>)) : <p className="rk-note">Loading…</p>}
+        <section className="rk-card"><h2>Conversion funnel</h2><p style={{ color: 'var(--rk-muted)', margin: '0 0 6px', fontSize: 13.5 }}>Where families are in the last 30 days, and how many move to the next step.</p>
+          {f ? <div className="rk-flow">{steps.map(([ic, l, v], i) => <div key={l}>
+            {i > 1 && <div className="conv">{pct(v, steps[i - 1][2])} continue</div>}{i === 1 && <div className="conv" style={{ opacity: .7 }}>bookings also come straight from the link</div>}
+            <div className="row"><span className="ic">{ic}</span><div><div className="nm">{l}</div><div className="track"><div className="fill" style={{ width: `${Math.max(3, (100 * v) / top)}%` }} /></div></div><span className="val">{v}</span></div>
+          </div>)}</div> : <p className="rk-note">Loading…</p>}
         </section>
-        <section className="rk-card"><h2>Upcoming workshops</h2>
-          {open.length ? <ul className="rk-list">{open.map((x) => (
-            <li key={x.id}><span className="t">{whenLabel(x.starts_at)}</span><span style={{ color: 'var(--rk-muted)', fontSize: 13.5 }}>{x.meeting_url ? 'ONLINE' : 'OFFLINE'} · {Number(x.price) > 0 ? rupee(x.price) : 'free'} · <b style={{ color: 'var(--rk-ink)' }}>{x.booked}/{x.capacity} seats</b>{Number(x.awaiting_payment) ? ` · ${x.awaiting_payment} paying` : ''}</span></li>))}</ul>
-            : <div className="rk-empty"><img src={KIKO} alt="" />No upcoming workshops. {manage && <button className="rk-link" onClick={() => setModal(true)}>Create one</button>}</div>}
+        <section className="rk-card"><h2>Automations status</h2><p style={{ color: 'var(--rk-muted)', margin: '0 0 4px', fontSize: 13.5 }}>What is connected on the server. Keys live in the server's environment settings, never here.</p>
+          <ul className="rk-health">{health.map((h) => <li key={h.name}><span className="ic" style={{ background: h.bg }}>{h.ic}</span><div><b>{h.name}</b><span className="d">{h.d}</span></div><div className="rk-actions" style={{ alignItems: 'center' }}>{h.act}<span className={`rk-state ${h.st}`}>{h.label}</span></div></li>)}</ul>
+          {testMsg && <div className={`rk-alert ${testMsg.ok ? 'ok' : 'bad'}`} style={{ marginTop: 8 }}>{testMsg.detail}</div>}
+          {canSystem && <p style={{ margin: '8px 0 0', fontSize: 13 }}><Link to="/settings/system" style={{ color: 'var(--rk-violet)', fontWeight: 700 }}>All integrations and self-tests →</Link></p>}
         </section>
       </div>
 
-      {s && <section className="rk-card" style={{ marginBottom: 18 }}>
-        <div className="rk-head" style={{ margin: 0 }}>
-          <div><h2 style={{ margin: 0 }}>Public booking page <span className={`rk-chip ${s.enabled ? 'ok' : 'grey'}`}>{s.enabled ? 'On' : 'Off'}</span></h2>
-            <p style={{ margin: '4px 0 0', color: 'var(--rk-muted)', fontSize: 14 }}>{s.enabled ? 'Parents can book a seat (and pay online for paid slots) or ask for a call back.' : 'Switched off: the page shows nothing until you turn it on.'}</p></div>
-          {manage && <label className="rk-switch"><input type="checkbox" checked={s.enabled} disabled={busy} onChange={(e) => run(async () => { await api.put('/api/demo/settings', { enabled: e.target.checked }); settings.reload(); }, e.target.checked ? 'Booking page is on.' : 'Booking page is off.')} /> Accept online bookings</label>}
-        </div>
-        {s.enabled && <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}><input className="rk-input" style={{ flex: 1, minWidth: 220 }} readOnly value={s.public_url} aria-label="Booking page link" onFocus={(e) => e.currentTarget.select()} /><button className="rk-btn ghost sm" onClick={() => { navigator.clipboard?.writeText(s.public_url); toast('Link copied.'); }}>Copy link</button></div>}
-        {s.enabled && <p style={{ margin: '8px 0 0', color: 'var(--rk-muted)', fontSize: 13 }}>Track where families come from: add <code>?utm_source=instagram&amp;utm_campaign=…</code> or <code>?ref=school-name</code> to the link.</p>}
-        {!s.payments_configured && <div className="rk-alert info" style={{ marginTop: 12 }}>Online payments (Razorpay) are not connected, so paid slots are hidden from the public page. Free slots and call-back requests still work.</div>}
-        {manage && <div style={{ display: 'grid', gridTemplateColumns: '1fr 150px auto', gap: 10, alignItems: 'end', marginTop: 16 }}>
-          <label><span style={{ fontWeight: 700, fontSize: 13.5 }}>Team inboxes for enquiries & payments</span><input className="rk-input" value={team?.alert_emails ?? s.alert_emails} onChange={(e) => setTeam({ alert_emails: e.target.value, hold_minutes: team?.hold_minutes ?? String(s.hold_minutes) })} placeholder="admissions@robokalam.in, owner@…" /></label>
-          <label><span style={{ fontWeight: 700, fontSize: 13.5 }}>Hold a paid seat (min)</span><input className="rk-input" inputMode="numeric" value={team?.hold_minutes ?? String(s.hold_minutes)} onChange={(e) => setTeam({ alert_emails: team?.alert_emails ?? s.alert_emails, hold_minutes: e.target.value.replace(/\D/g, '') })} /></label>
-          <button className="rk-btn primary sm" disabled={busy || !team} onClick={() => run(async () => { await api.put('/api/demo/settings', { alert_emails: team!.alert_emails, hold_minutes: Number(team!.hold_minutes) }); setTeam(null); settings.reload(); }, 'Saved.')}>Save</button>
-        </div>}
-        {comms && <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', alignItems: 'center', marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--rk-line)' }}>
-          <div style={{ maxWidth: 720 }}><b className="rk-display" style={{ fontSize: 16 }}>⚡ Automatic journey</b><br /><span style={{ color: 'var(--rk-muted)', fontSize: 13.5 }}>Booking confirmation, a reminder the day before, a thank-you with the next step, a new time for no-shows, a nudge for unpaid seats, and enquiry follow-ups on days 1, 3 and 7. Created as e-mail rules you can edit; add WhatsApp versions with your approved AiSensy templates.</span></div>
-          <div className="rk-actions"><button className="rk-btn primary sm" disabled={busy} onClick={() => run(async () => { const r = (await api.post('/api/demo/journey', {})).data; toast(r.created.length ? `${r.created.length} rule(s) created${r.email_configured ? '' : '. E-mail is not configured yet, so they wait until it is.'}` : 'The journey is already set up.'); })}>Set up the journey</button><Link className="rk-btn ghost sm" to="/settings/reminders">Automatic reminders</Link></div>
-        </div>}
+      {upcoming.length > 0 && <section className="rk-card" style={{ marginBottom: 18 }}>
+        <div className="rk-toolbar"><h2 style={{ margin: 0 }}>Upcoming workshops</h2>{manage && <button className="rk-btn ghost sm" onClick={() => setModal(true)}>+ Add slot</button>}</div>
+        <div className="rk-wk">{upcoming.slice(0, 8).map((x) => { const p = dayParts(x.starts_at); const paidN = Number(x.booked) - Number(x.awaiting_payment); return (
+          <div className="rk-wkc" key={x.id}>
+            <div className="top"><span className="date"><span>{p.wk}</span><b>{p.day}</b><span>{p.mon}</span></span><div style={{ minWidth: 0 }}><div className="t">{x.title}</div><div className="m">{p.time} · {x.meeting_url ? 'Online' : x.location || 'At the centre'}</div></div></div>
+            <div className="rk-chips" style={{ marginTop: 0 }}>{Number(x.price) > 0 ? <span className="rk-chip price">{rupee(x.price)}</span> : <span className="rk-chip free">Free</span>}{bandOf(x) && <span className="rk-chip">{bandOf(x)}</span>}</div>
+            <div className="rk-seatbar" title={`${paidN} confirmed, ${x.awaiting_payment} paying`}><i className="p" style={{ width: `${(100 * paidN) / x.capacity}%` }} /><i className="h" style={{ width: `${(100 * Number(x.awaiting_payment)) / x.capacity}%` }} /></div>
+            <div className="m" style={{ display: 'flex', justifyContent: 'space-between' }}><span><b style={{ color: 'var(--rk-ink)' }}>{x.booked}</b> of {x.capacity} seats{Number(x.awaiting_payment) ? ` · ${x.awaiting_payment} paying` : ''}</span><span>{countdown(x.starts_at)}</span></div>
+          </div>); })}</div>
       </section>}
 
-      <div className="rk-tabs" role="tablist">{([['slots', 'Workshop slots'], ['bookings', 'Bookings']] as const).map(([id, l]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{l}</button>)}</div>
+      <div className="rk-tabs" role="tablist">{([['bookings', `Bookings (${all.length})`], ['slots', 'All slots']] as const).map(([id, l]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{l}</button>)}</div>
+      {tab === 'bookings' && <section className="rk-card">
+        <div className="rk-toolbar">
+          <div className="rk-filters">{FILTERS.filter(([k]) => k === 'all' || counts[k]).map(([k, l]) => <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}<span>{k === 'all' ? all.length : counts[k]}</span></button>)}</div>
+          <input className="rk-input" style={{ maxWidth: 260 }} placeholder="Search child, parent or phone" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search bookings" />
+        </div>
+        <Async q={bookings}>{() => !shown.length ? <div className="rk-empty"><img src={KIKO} alt="" />{all.length ? 'Nothing matches this filter.' : 'No bookings yet. Share the booking link to get the first one.'}</div> : (
+          <div className="table-wrap"><table className="rk-table"><thead><tr><th>Child</th><th>Parent</th><th>Workshop</th><th>Payment</th><th>Status</th><th /></tr></thead><tbody>
+            {shown.map((b) => <tr key={b.id}>
+              <td><div className="rk-who"><span className="rk-av" style={{ background: avColor(b.full_name) }}>{initials(b.full_name)}</span><div><Link to={`/learners/${b.learner_id}`} style={{ fontWeight: 700, color: 'var(--rk-violet)' }}>{b.full_name}</Link><div className="muted">{b.grade ? `Grade ${b.grade} · ` : ''}{b.booked_via === 'public' ? 'online' : 'by staff'}{b.source ? ` · ${b.source}${b.campaign ? ` / ${b.campaign}` : ''}` : ''}{b.reschedule_count ? ` · moved ${b.reschedule_count}×` : ''}</div></div></div></td>
+              <td>{b.parent_name ?? '—'}<div className="muted">{b.parent_mobile ?? ''}</div></td>
+              <td>{b.slot_title}<div className="muted">{whenLabel(b.starts_at)}</div></td>
+              <td>{Number(b.amount) > 0 ? <><b>{rupee(b.amount)}</b><div className="muted">{b.payment_status === 'paid' ? `paid ${whenLabel(b.paid_at)}` : b.payment_status === 'pending' ? 'waiting for payment' : b.payment_status === 'refunded' ? 'refunded' : 'not paid'}</div></> : <span className="muted">Free</span>}</td>
+              <td><span className={`rk-chip ${TONE[b.status] ?? 'grey'}`}>{LABEL[b.status] ?? cap(b.status)}</span></td>
+              <td><div className="rk-actions" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>{manage && b.status === 'booked' && <><button className="rk-btn ghost xs" disabled={busy} onClick={() => status(b, 'attended', 'Marked as attended.')}>✓ Attended</button><button className="rk-btn ghost xs" disabled={busy} onClick={() => status(b, 'no_show', 'Marked as no-show.')}>No-show</button><button className="rk-btn ghost xs" title="Cancel booking" aria-label="Cancel booking" disabled={busy} onClick={() => status(b, 'cancelled', 'Booking cancelled.')}>✕</button></>}{manage && b.status === 'pending_payment' && <button className="rk-btn ghost xs" disabled={busy} onClick={() => status(b, 'cancelled', 'Seat released.')}>Release seat</button>}</div></td></tr>)}
+          </tbody></table></div>)}</Async>
+      </section>}
       {tab === 'slots' && <section className="rk-card"><Async q={slots}>{(list: any[]) => !list.length ? <div className="rk-empty"><img src={KIKO} alt="" />No workshop slots yet. Create one, switch the booking page on, and share the link on WhatsApp or Instagram.</div> : (
         <ul className="rk-list">{list.map((x) => (
           <li key={x.id}>
@@ -82,16 +137,20 @@ export default function Demo() {
               <div className="rk-chips">{Number(x.price) > 0 ? <span className="rk-chip price">{rupee(x.price)}</span> : <span className="rk-chip free">Free</span>}{bandOf(x) && <span className="rk-chip">{bandOf(x)}</span>}<span className="rk-chip">{x.booked} of {x.capacity} seats</span>{Number(x.awaiting_payment) > 0 && <span className="rk-chip warn">{x.awaiting_payment} paying now</span>}{Number(x.paid) > 0 && <span className="rk-chip ok">{x.paid} paid</span>}</div></div>
             {manage && x.status === 'open' && <button className="rk-btn ghost sm" disabled={busy} onClick={() => { if (confirm(`Cancel “${x.title}”? Everyone booked on it is released and a note is added to their lead.`)) run(async () => { await api.patch(`/api/demo/slots/${x.id}`, { status: 'cancelled' }); reload(); }, 'Slot cancelled.'); }}>Cancel slot</button>}
           </li>))}</ul>)}</Async></section>}
-      {tab === 'bookings' && <section className="rk-card" style={{ padding: 8 }}><Async q={bookings}>{(list: any[]) => !list.length ? <div className="rk-empty"><img src={KIKO} alt="" />No bookings yet.</div> : (
-        <div className="table-wrap"><table className="rk-table"><thead><tr><th>Child</th><th>Parent</th><th>Workshop</th><th>Payment</th><th>Status</th><th /></tr></thead><tbody>
-          {list.map((b) => <tr key={b.id}>
-            <td><Link to={`/learners/${b.learner_id}`} style={{ fontWeight: 700, color: 'var(--rk-violet)' }}>{b.full_name}</Link><div className="muted">{b.booked_via === 'public' ? 'Booked online' : 'Booked by staff'}{b.grade ? ` · Gr ${b.grade}` : ''}{b.source ? ` · ${b.source}${b.campaign ? ` / ${b.campaign}` : ''}` : ''}{b.reschedule_count ? ` · moved ${b.reschedule_count}×` : ''}</div></td>
-            <td>{b.parent_name ?? '—'}<div className="muted">{b.parent_mobile ?? ''}</div></td>
-            <td>{b.slot_title}<div className="muted">{whenLabel(b.starts_at)}</div></td>
-            <td>{Number(b.amount) > 0 ? <>{rupee(b.amount)}<div className="muted">{b.payment_status === 'paid' ? `paid ${whenLabel(b.paid_at)}` : b.payment_status === 'pending' ? 'waiting' : b.payment_status === 'refunded' ? 'refunded' : 'not paid'}</div></> : <span className="muted">Free</span>}</td>
-            <td><span className={`rk-chip ${TONE[b.status] ?? 'grey'}`}>{LABEL[b.status] ?? cap(b.status)}</span></td>
-            <td><div className="rk-actions" style={{ justifyContent: 'flex-end' }}>{manage && b.status === 'booked' && <><button className="rk-btn ghost sm" disabled={busy} onClick={() => status(b, 'attended', 'Marked as attended.')}>Attended</button><button className="rk-btn ghost sm" disabled={busy} onClick={() => status(b, 'no_show', 'Marked as no-show.')}>No-show</button><button className="rk-btn ghost sm" disabled={busy} onClick={() => status(b, 'cancelled', 'Booking cancelled.')}>Cancel</button></>}{manage && b.status === 'pending_payment' && <button className="rk-btn ghost sm" disabled={busy} onClick={() => status(b, 'cancelled', 'Seat released.')}>Release seat</button>}</div></td></tr>)}
-        </tbody></table></div>)}</Async></section>}
+
+      {s && <section className="rk-card" style={{ marginTop: 18 }}><details className="rk-more" open={!s.enabled || undefined}>
+        <summary><div><h2 style={{ margin: 0 }}>Booking page settings <span className={`rk-chip ${s.enabled ? 'ok' : 'grey'}`}>{s.enabled ? 'Page on' : 'Page off'}</span></h2><span style={{ color: 'var(--rk-muted)', fontSize: 13.5 }}>Public link, team inboxes, seat hold time and tracking links</span></div><span className="chev">›</span></summary>
+        <div style={{ marginTop: 16 }}>
+          {manage && <label className="rk-switch"><input type="checkbox" checked={s.enabled} disabled={busy} onChange={(e) => run(async () => { await api.put('/api/demo/settings', { enabled: e.target.checked }); settings.reload(); }, e.target.checked ? 'Booking page is on.' : 'Booking page is off.')} /> Accept online bookings</label>}
+          {s.enabled && <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}><input className="rk-input" style={{ flex: 1, minWidth: 220 }} readOnly value={s.public_url} aria-label="Booking page link" onFocus={(e) => e.currentTarget.select()} /><button className="rk-btn ghost sm" onClick={() => { navigator.clipboard?.writeText(s.public_url); toast('Link copied.'); }}>Copy link</button></div>}
+          {s.enabled && <p style={{ margin: '8px 0 0', color: 'var(--rk-muted)', fontSize: 13 }}>Track where families come from: add <code>?utm_source=instagram&amp;utm_campaign=…</code> or <code>?ref=school-name</code> to the link.</p>}
+          {manage && <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 150px auto', gap: 10, alignItems: 'end', marginTop: 16 }}>
+            <label><span style={{ fontWeight: 700, fontSize: 13.5 }}>Team inboxes for enquiries & payments</span><input className="rk-input" value={team?.alert_emails ?? s.alert_emails} onChange={(e) => setTeam({ alert_emails: e.target.value, hold_minutes: team?.hold_minutes ?? String(s.hold_minutes) })} placeholder="admissions@robokalam.in, owner@…" /></label>
+            <label><span style={{ fontWeight: 700, fontSize: 13.5 }}>Hold a paid seat (min)</span><input className="rk-input" inputMode="numeric" value={team?.hold_minutes ?? String(s.hold_minutes)} onChange={(e) => setTeam({ alert_emails: team?.alert_emails ?? s.alert_emails, hold_minutes: e.target.value.replace(/\D/g, '') })} /></label>
+            <button className="rk-btn primary sm" disabled={busy || !team} onClick={() => run(async () => { await api.put('/api/demo/settings', { alert_emails: team!.alert_emails, hold_minutes: Number(team!.hold_minutes) }); setTeam(null); settings.reload(); }, 'Saved.')}>Save</button>
+          </div>}
+        </div>
+      </details></section>}
       {modal && <SlotModal onClose={() => setModal(false)} onDone={reload} />}
     </div>
   );

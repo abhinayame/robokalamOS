@@ -50,7 +50,7 @@ describe('settings and paid slots', () => {
     const r = await admin.put('/api/demo/settings', { alert_emails: 'Team@Robo.test, owner@robo.test', hold_minutes: 15 });
     expect(r.status).toBe(200); expect(r.body.data).toMatchObject({ enabled: true, hold_minutes: 15, alert_emails: 'team@robo.test, owner@robo.test' });
     const g = (await admin.get('/api/demo/settings')).body.data;
-    expect(g).toMatchObject({ enabled: true, hold_minutes: 15, payments_configured: true });
+    expect(g).toMatchObject({ enabled: true, hold_minutes: 15, payments_configured: true, webhook_configured: true, email_configured: true, journey: { total: 0, enabled: 0 } });
   });
   it('a slot can carry a price and a grade band; the public page shows them', async () => {
     expect((await admin.post('/api/demo/slots', { title: 'Bad band', starts_at: iso(48 * H), ends_at: iso(50 * H), grade_min: 8, grade_max: 3 })).status).toBe(400);
@@ -225,6 +225,7 @@ describe('the automatic journey', () => {
   it('sets up the recommended e-mail rules once, for comms managers only', async () => {
     expect((await teacher.post('/api/demo/journey', {})).status).toBe(403);
     const r = await admin.post('/api/demo/journey', {}); expect(r.status).toBe(201); expect(r.body.data.created).toHaveLength(7);
+    expect((await admin.get('/api/demo/settings')).body.data.journey).toMatchObject({ total: 7, enabled: 7, whatsapp: 0 });
     const again = await admin.post('/api/demo/journey', {}); expect(again.body.data.created).toHaveLength(0); expect(again.body.data.existing).toHaveLength(7);
     const kinds = (await admin.get('/api/reminders/meta')).body.data.kinds.map((k: any) => k.kind);
     expect(kinds).toEqual(expect.arrayContaining(['demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture']));
