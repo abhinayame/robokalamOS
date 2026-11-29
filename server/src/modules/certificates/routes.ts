@@ -110,13 +110,13 @@ router.post('/:id/revoke', manage, wrap(async (req, res) => {
   ok(res, { revoked: true });
 }));
 
-async function brandFor(orgId: string, showLogo: boolean) {
+export async function brandFor(orgId: string, showLogo: boolean) {
   const org = await queryOne(`SELECT name, brand_color, brand_logo_file_id FROM organizations WHERE id = $1`, [orgId]);
   const color = /^#[0-9a-f]{6}$/i.test(org?.brand_color ?? '') ? org!.brand_color : '#12263f';
   const logo = showLogo && org?.brand_logo_file_id ? ((await queryOne(`SELECT data FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [org.brand_logo_file_id, orgId]))?.data as Buffer | undefined) ?? null : null;
   return { name: org?.name ?? '', color, logo };
 }
-async function sendPdf(res: any, c: any, brand: { name: string; color: string; logo: Buffer | null }, filename: string) {
+export async function sendPdf(res: any, c: any, brand: { name: string; color: string; logo: Buffer | null }, filename: string) {
   const qr = await QRCode.toBuffer(`${appUrl()}/verify/${c.code}`, { margin: 1, width: 220 });
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margins: { top: 50, left: 50, right: 50, bottom: 0 }, info: { Title: `${c.title} - ${c.recipient_name}`, Author: brand.name } });
   res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="${filename}"`); res.setHeader('Cache-Control', 'private, no-store');

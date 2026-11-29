@@ -65,7 +65,7 @@ async function parentOf(learnerId: string, db?: Db) {
 }
 
 /** An org admin to act for public requests that have no slot (enquiries), so the audit trail always names a person. */
-async function actingAdmin(orgId: string, db?: Db) {
+export async function actingAdmin(orgId: string, db?: Db) {
   const u = await queryOne(`SELECT u.id, u.email, u.full_name FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id
     WHERE u.org_id = $1 AND r.code = 'org_admin' AND u.status = 'active' AND u.deleted_at IS NULL ORDER BY u.created_at LIMIT 1`, [orgId], db);
   return u as { id: string; email: string; full_name: string } | null;
@@ -147,7 +147,7 @@ export async function runDemoFunnelOnce() {
 let timer: NodeJS.Timeout | null = null; let busy = false;
 export function startDemoFunnelWorker() {
   if (env.NODE_ENV === 'test' || timer) return;
-  timer = setInterval(async () => { if (busy) return; busy = true; try { const r = await runDemoFunnelOnce(); if (r.paid || r.released) logger.info(r, 'demo seat holds processed'); } catch (e) { logger.error({ err: e }, 'demo funnel pass failed'); } finally { busy = false; } }, 60_000);
+  timer = setInterval(async () => { if (busy) return; busy = true; try { const r = await runDemoFunnelOnce(); if (r.paid || r.released) logger.info(r, 'demo seat holds processed'); const w = await (await import('./growth.js')).runWaitlistOnce(); if (w.offered) logger.info(w, 'waitlist seats offered'); } catch (e) { logger.error({ err: e }, 'demo funnel pass failed'); } finally { busy = false; } }, 60_000);
   timer.unref();
 }
 export function stopDemoFunnelWorker() { if (timer) clearInterval(timer); timer = null; }
@@ -240,7 +240,9 @@ publicFunnel.get('/demo/manage/:token', wrap(async (req, res) => {
   const courses = m.status === 'attended' ? await query(`SELECT c.id, c.name FROM courses c WHERE c.org_id = $1 AND c.deleted_at IS NULL AND c.status = 'active' ORDER BY c.name LIMIT 50`, [m.org_id]).catch(() => query(`SELECT c.id, c.name FROM courses c WHERE c.org_id = $1 ORDER BY c.name LIMIT 50`, [m.org_id])) : [];
   const asked = m.status === 'attended' ? !!(await queryOne(`SELECT 1 FROM crm_activities WHERE learner_id = $1 AND type = 'follow_up' AND description LIKE 'Asked for the next step%' LIMIT 1`, [m.learner_id])) : false;
   res.set('Cache-Control', 'no-store');
+  const extra = await (await import('./after.js')).afterBlocks({ id: m.id, org_id: m.org_id, learner_id: m.learner_id, status: m.status, payment_status: m.payment_status, amount_paise: Number(m.amount_paise), starts_at: m.starts_at });
   ok(res, {
+    ...extra,
     organization: m.org_name, slug: m.slug, child_first_name: String(m.child).split(/\s+/)[0],
     booking: { status: m.status, payment_status: m.payment_status, amount: Number(m.amount_paise) / 100, title: m.title, starts_at: m.starts_at, ends_at: m.ends_at, online: !!m.meeting_url, location: m.location,
       join_url: live && m.payment_status !== 'pending' ? m.meeting_url : null, pay_url: m.status === 'pending_payment' && m.pay_url && new Date(m.hold_expires_at).getTime() > Date.now() ? m.pay_url : null, hold_expires_at: m.status === 'pending_payment' ? m.hold_expires_at : null },
@@ -292,17 +294,21 @@ publicFunnel.post('/demo/manage/:token/cancel', limit('demo change', 10), wrap(a
 
 publicFunnel.post('/demo/manage/:token/next-step', limit('demo change', 10), wrap(async (req, res) => {
   const id = parseManageToken(String(req.params.token)); if (!id) throw notFound('Booking');
-  const b = parse(z.object({ course_id: uuid.nullish(), call_time: z.enum(['morning', 'afternoon', 'evening', 'any']).default('any'), note: z.string().trim().max(300).nullish() }), req.body);
+  const b = parse(z.object({ course_id: uuid.nullish(), batch_id: uuid.nullish(), call_time: z.enum(['morning', 'afternoon', 'evening', 'any']).default('any'), note: z.string().trim().max(300).nullish() }), req.body);
   await tx(async (db) => {
     const m = await queryOne(`SELECT b.org_id, b.learner_id, b.status, s.title FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id WHERE b.id = $1`, [id], db);
     if (!m || m.status !== 'attended') throw conflict('This is available after the demo.', 'NOT_ATTENDED');
     const course = b.course_id ? await queryOne(`SELECT id, name FROM courses WHERE id = $1 AND org_id = $2`, [b.course_id, m.org_id], db) : null;
     if (b.course_id && !course) throw badRequest('Unknown course.');
+    const batch = b.batch_id ? await queryOne(`SELECT bt.id, bt.name, bt.course_id, c.name AS course_name FROM batches bt JOIN courses c ON c.id = bt.course_id WHERE bt.id = $1 AND bt.org_id = $2 AND bt.deleted_at IS NULL AND bt.status IN ('upcoming','active')`, [b.batch_id, m.org_id], db) : null;
+    if (b.batch_id && !batch) throw badRequest('That batch is not open.');
+    if (batch) await exec(`UPDATE demo_bookings SET requested_batch_id = $2 WHERE id = $1`, [id, batch.id], db);
     await ensureLead(db, { orgId: m.org_id, learnerId: m.learner_id, actorId: null, fields: { lead_status: 'demo_attended' } });
-    await exec(`UPDATE crm_leads SET temperature = 'hot'${course ? ', interested_course_id = $2' : ''} WHERE learner_id = $1`, course ? [m.learner_id, course.id] : [m.learner_id], db);
+    const courseId = course?.id ?? batch?.course_id ?? null;
+    await exec(`UPDATE crm_leads SET temperature = 'hot'${courseId ? ', interested_course_id = $2' : ''} WHERE learner_id = $1`, courseId ? [m.learner_id, courseId] : [m.learner_id], db);
     const lead = await queryOne(`SELECT counsellor_user_id FROM crm_leads WHERE learner_id = $1`, [m.learner_id], db);
     const owner = lead?.counsellor_user_id ?? (await actingAdmin(m.org_id, db))?.id;
-    const note = `Asked for the next step after the demo: ${course ? course.name : 'help choosing a course'} · call ${b.call_time}${b.note ? ` · "${b.note}"` : ''}`;
+    const note = `Asked for the next step after the demo: ${batch ? `${batch.course_name}, batch ${batch.name}` : course ? course.name : 'help choosing a course'} · call ${b.call_time}${b.note ? ` · "${b.note}"` : ''}`;
     await logCrmActivity(db, { orgId: m.org_id, learnerId: m.learner_id, type: 'follow_up', description: note, staffId: null });
     if (owner) await createFollowUp(db, { orgId: m.org_id, learnerId: m.learner_id, assignedTo: owner, dueAt: new Date(), note: `🔥 ${note}`, actorId: owner, quiet: true });
     if (owner) await notifyUsers(db, { orgId: m.org_id, userIds: [owner], kind: 'crm.hot', title: '🔥 A family wants to continue after the demo', body: note.slice(0, 200), link: `/learners/${m.learner_id}` });

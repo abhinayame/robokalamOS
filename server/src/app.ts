@@ -49,6 +49,8 @@ import liveRoutes from './modules/live/routes.js';
 import admissionRoutes from './modules/admissions/routes.js';
 import demoRoutes, { publicDemo } from './modules/demo/routes.js';
 import { publicFunnel, staffFunnel } from './modules/demo/funnel.js';
+import { publicGrowth, staffGrowth } from './modules/demo/growth.js';
+import { publicAfter, shareHtml, staffAfter } from './modules/demo/after.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
 import lmsManage from './modules/lms/manage.js';
@@ -118,6 +120,8 @@ export function createApp() {
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/webhooks', razorpayWebhook);
   app.use('/api/webhooks', zoomWebhook);              // public: guarded by a secret in the URL, not by a login
+  app.use('/api/public', publicGrowth);                // Phase 25: price check (promo / invite) and the waitlist
+  app.use('/api/public', publicAfter);                 // Phase 25: robot share page (parent opt-in), certificate, share switch
   app.use('/api/public', publicFunnel);                // Phase 24: enquiries + the parent's signed self-service link (before publicDemo: /demo/manage/* must not match /demo/:slug)
   app.use('/api/public', publicDemo);                  // demo class booking page (opt-in per organization): honeypot, rate limits, no data returned about existing people
   app.use('/api/public', publicVerify);                // certificate check: only the name, course and date on the certificate
@@ -159,7 +163,9 @@ export function createApp() {
   app.use('/api/branding', brandingAdmin);
   app.use('/api/admissions', admissionRoutes);
   app.use('/api/demo', demoRoutes);
-  app.use('/api/demo', staffFunnel);                   // Phase 24: funnel numbers + journey set-up
+  app.use('/api/demo', staffFunnel);
+  app.use('/api/demo', staffGrowth);                   // Phase 25: promos, waitlist, referrals, growth settings
+  app.use('/api/demo', staffAfter);                    // Phase 25: course plan, robot photo, certificate, call queue                   // Phase 24: funnel numbers + journey set-up
   app.use('/api/payroll', payrollRoutes);
   app.use('/api/share', shareRoutes);
   app.use('/api/chat', chatRoutes);
@@ -190,6 +196,8 @@ export function createApp() {
   const webDist = path.resolve(here, '../../web/dist');
   if (fs.existsSync(path.join(webDist, 'index.html'))) {
     app.use(express.static(webDist, { index: false, maxAge: '1h', setHeaders: (r, p) => { if (p.includes('/assets/')) r.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); else if (/(sw\.js|offline\.html|manifest\.webmanifest)$/.test(p)) r.setHeader('Cache-Control', 'no-cache'); if (/\.webmanifest$/.test(p)) r.setHeader('Content-Type', 'application/manifest+json; charset=utf-8'); if (/sw\.js$/.test(p)) r.setHeader('Service-Worker-Allowed', '/'); } }));
+    // Phase 25: the shared robot page gets Open Graph tags so WhatsApp shows a preview
+    app.get('/robot/:token', async (req, res, next) => { try { res.set('Cache-Control', 'no-store').type('html').send(await shareHtml(fs.readFileSync(path.join(webDist, 'index.html'), 'utf8'), String(req.params.token))); } catch (e) { next(e); } });
     app.get(/^(?!\/api).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
   }
 
