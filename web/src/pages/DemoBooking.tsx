@@ -45,18 +45,26 @@ function Confetti() {
 export default function DemoBooking() {
   const { slug = '' } = useParams(); const { brand } = useBrand(); const attr = useAttribution();
   const q = useFetch(() => api.get(`/api/public/demo/${encodeURIComponent(slug)}/slots`).then((r) => r.data), [slug]);
-  const [mode, setMode] = useState<'book' | 'enquire'>('book');
+  const [mode, setMode] = useState<'book' | 'enquire' | 'wait'>('book');
+  const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const invite = (params.get('invite') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 30) || null;
+  const [promoOpen, setPromoOpen] = useState(false); const [promo, setPromo] = useState(''); const [applied, setApplied] = useState<string | null>(null);
+  const [price, setPrice] = useState<any>(null); const [inviteInfo, setInviteInfo] = useState<any>(null); const [promoErr, setPromoErr] = useState('');
+  const [waitSlot, setWaitSlot] = useState(''); const [waitPos, setWaitPos] = useState<number | null>(null);
   const [slot, setSlot] = useState(''); const [f, setF] = useState({ child_name: '', parent_name: '', mobile: '', email: '', grade: '', message: '', website: '' });
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState<any>(null); const [asked, setAsked] = useState(false);
   const bookRef = useRef<HTMLElement>(null); const formRef = useRef<HTMLDivElement>(null);
   const slots: any[] = q.data?.slots ?? [];
+  const full: any[] = q.data?.full ?? [];
+  const waitFor = full.find((x) => x.id === waitSlot);
   const org: string = q.data?.organization ?? brand.app_name;
   const ours = isRobokalam(org, brand.name);
   const chosen = slots.find((s) => s.id === slot);
-  const paid = !!chosen && Number(chosen.price) > 0;
+  const total = chosen ? (price && price.slot === chosen.id ? Number(price.total) : Number(chosen.price)) : 0;
+  const paid = !!chosen && total > 0;
   const basics = f.child_name.trim().length >= 2 && f.parent_name.trim().length >= 2 && f.mobile.replace(/\D/g, '').length >= 10 && consent;
-  const enquireMode = mode === 'enquire' || (q.data && slots.length === 0);
+  const enquireMode = mode === 'enquire' || (mode !== 'wait' && q.data && slots.length === 0);
   const next = slots[0];
   const firstPaid = slots.find((s) => Number(s.price) > 0);
   const countdown = useCountdown(next?.starts_at);
@@ -66,11 +74,29 @@ export default function DemoBooking() {
   const goBook = () => bookRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const goForm = () => (formRef.current ?? bookRef.current)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const askCall = () => { setMode('enquire'); setError(''); setTimeout(goBook, 30); };
+  const joinWait = (id: string) => { setWaitSlot(id); setMode('wait'); setError(''); setTimeout(goBook, 30); };
+  const priceUrl = (slotId: string, code?: string | null) => `/api/public/demo/${encodeURIComponent(slug)}/price?slot_id=${slotId}${code ? `&promo_code=${encodeURIComponent(code)}` : invite ? `&invite=${encodeURIComponent(invite)}` : ''}`;
+  // a seat offered from the waitlist arrives as ?slot=…: pick it for the parent
+  useEffect(() => { const want = params.get('slot'); if (want && slots.some((x) => x.id === want)) setSlot(want); }, [q.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // invite link: show who invited them and the friend discount
+  useEffect(() => { const s0 = slots.find((x) => Number(x.price) > 0) ?? slots[0]; if (!invite || !s0) return; api.get(priceUrl(s0.id)).then((r) => setInviteInfo(r.data)).catch(() => setInviteInfo(null)); }, [q.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the price for the chosen slot with the applied code (or the invite)
+  useEffect(() => { if (!chosen || Number(chosen.price) <= 0 || (!applied && !invite)) { setPrice(null); return; } api.get(priceUrl(chosen.id, applied)).then((r) => setPrice({ ...r.data, slot: chosen.id })).catch((e) => { setPrice(null); if (applied) { setPromoErr(friendly(e)); setApplied(null); } }); }, [slot, applied]); // eslint-disable-line react-hooks/exhaustive-deps
+  const applyPromo = async () => {
+    setPromoErr(''); const code = promo.trim().toUpperCase(); if (!code) return;
+    if (!chosen) { setPromoErr('Choose a time first.'); return; }
+    try { const r = (await api.get(priceUrl(chosen.id, code))).data; setPrice({ ...r, slot: chosen.id }); setApplied(code); } catch (e) { setPromoErr(friendly(e)); setApplied(null); }
+  };
+  const wait = async () => {
+    setBusy(true); setError('');
+    try { const r = (await api.post(`/api/public/demo/${encodeURIComponent(slug)}/waitlist`, { slot_id: waitSlot, child_name: f.child_name, parent_name: f.parent_name, mobile: f.mobile, email: f.email || null, grade: f.grade ? Number(f.grade) : null, website: f.website, invite })).data; setWaitPos(r.position ?? 1); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    catch (err) { setError(friendly(err)); q.reload(); } finally { setBusy(false); }
+  };
 
   const book = async () => {
     setBusy(true); setError('');
     try {
-      const r = (await api.post(`/api/public/demo/${encodeURIComponent(slug)}/book`, { ...common, slot_id: slot })).data;
+      const r = (await api.post(`/api/public/demo/${encodeURIComponent(slug)}/book`, { ...common, slot_id: slot, promo_code: applied, invite })).data;
       if (r.pay_url) { window.location.assign(r.pay_url); return; }          // paid seat: on to Razorpay; it returns to the parent's booking page
       setDone(r); window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) { setError(friendly(err)); q.reload(); } finally { setBusy(false); }
@@ -96,20 +122,20 @@ export default function DemoBooking() {
     </>
   );
 
-  if (done || asked) return (
+  if (done || asked || waitPos) return (
     <div className="rkf v3">
       {done && <Confetti />}
       <TopBar name={org} />
       <main className="rk-wrap">
         <div className="rk-ticket-ok" role="status">
-          <div className="top"><img src={KIKO} alt="" /><h1>{done ? 'Your seat is booked! 🎉' : 'Thank you! 🙌'}</h1><p style={{ margin: '6px 0 0', opacity: .9 }}>{done ? 'We will remind you before the class.' : 'A counsellor will call you soon.'}</p></div>
+          <div className="top"><img src={KIKO} alt="" /><h1>{done ? 'Your seat is booked! 🎉' : waitPos ? `You're #${waitPos} on the waitlist` : 'Thank you! 🙌'}</h1><p style={{ margin: '6px 0 0', opacity: .9 }}>{done ? 'We will remind you before the class.' : waitPos ? 'If a seat opens up, we will hold it for you and send you a link to book.' : 'A counsellor will call you soon.'}</p></div>
           <div className="perf" />
           <div className="bottom">
             {done ? <>
               <dl className="rk-kv" style={{ margin: '0 0 18px' }}><dt>Class</dt><dd>{done.title}</dd><dt>When</dt><dd>{whenLabel(done.starts_at)}</dd>{done.join_url ? <><dt>Join</dt><dd><a href={done.join_url} target="_blank" rel="noreferrer noopener">Open the class link</a></dd></> : done.location ? <><dt>Where</dt><dd>{done.location}</dd></> : null}</dl>
               {done.manage_url && <a className="rk-btn primary block" href={done.manage_url}>View, change or add to calendar</a>}
               <p className="rk-note" style={{ marginTop: 10, textAlign: 'center' }}>Keep this link: you can change or cancel your booking with it.</p>
-            </> : wa ? <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat on WhatsApp now</a> : <p className="rk-note" style={{ textAlign: 'center' }}>We have your details.</p>}
+            </> : waitPos ? <p className="rk-note" style={{ textAlign: 'center' }}>{waitFor ? `${waitFor.title} · ${whenLabel(waitFor.starts_at)}` : ''}</p> : wa ? <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat on WhatsApp now</a> : <p className="rk-note" style={{ textAlign: 'center' }}>We have your details.</p>}
           </div>
         </div>
       </main>
@@ -120,6 +146,7 @@ export default function DemoBooking() {
     <div className="rkf v3">
       {next && <div className="rk-banner">🤖 Next {Number(next.price) > 0 ? 'robot workshop' : 'demo class'} · {whenLabel(next.starts_at)} · {next.seats_left} seat{next.seats_left === 1 ? '' : 's'} left<a href="#book" onClick={(e) => { e.preventDefault(); goBook(); }}>Reserve a seat →</a></div>}
       <TopBar name={org}><div className="rk-top-cta">{brand.support_phone && <a className="rk-pill" href={`tel:${brand.support_phone.replace(/[^\d+]/g, '')}`}>📞 Call us</a>}{wa && <a className="rk-pill wa" href={wa} target="_blank" rel="noreferrer noopener">WhatsApp</a>}</div></TopBar>
+      {inviteInfo?.valid && <div className="rk-invite-banner"><div>🎁 {inviteInfo.label}{Number(inviteInfo.discount) > 0 ? ` · you get ${rupee(inviteInfo.discount)} off a paid workshop seat` : ''}</div></div>}
 
       {q.error && !q.data && <main className="rk-wrap"><div className="rk-card"><div className="rk-alert bad" role="alert">Online booking is not available right now. Please contact us directly.</div></div></main>}
       {q.loading && !q.data && !q.error && <main className="rk-wrap"><p className="rk-note">Loading the available sessions…</p></main>}
@@ -158,10 +185,20 @@ export default function DemoBooking() {
         </section>
 
         <section className="rk-section" id="book" ref={bookRef}>
-          <div className="kicker">{enquireMode ? 'Talk to us' : 'Book a seat'}</div>
-          <h2>{enquireMode ? 'Get a call back' : 'Pick a time that suits you'}</h2>
-          <p className="sub">{enquireMode ? (slots.length ? 'Leave your details and a counsellor will call you to find a good time.' : 'There are no open sessions right now. Leave your details and we will call you when the next one opens.') : 'Takes less than a minute. You can change or cancel online later.'}</p>
-          {!enquireMode ? (
+          <div className="kicker">{mode === 'wait' ? 'Waitlist' : enquireMode ? 'Talk to us' : 'Book a seat'}</div>
+          <h2>{mode === 'wait' ? 'Get the next free seat' : enquireMode ? 'Get a call back' : 'Pick a time that suits you'}</h2>
+          <p className="sub">{mode === 'wait' ? 'No payment now. If a seat opens up, we hold it for you and send you a link.' : enquireMode ? (slots.length ? 'Leave your details and a counsellor will call you to find a good time.' : 'There are no open sessions right now. Leave your details and we will call you when the next one opens.') : 'Takes less than a minute. You can change or cancel online later.'}</p>
+          {mode === 'wait' && waitFor ? (
+            <div className="rk-card" style={{ maxWidth: 620, margin: '0 auto' }}>
+              <div className="rk-summary"><img src={KIKO} alt="" /><div><b>Waitlist: {waitFor.title}</b><div className="rk-meta">{whenLabel(waitFor.starts_at)}{waitFor.waiting ? ` · ${waitFor.waiting} ahead of you` : ' · you will be first in line'}</div></div></div>
+              <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void wait(); }}>
+                {details}
+                <button className="rk-btn primary block" disabled={busy || !basics}>{busy ? 'Adding you…' : 'Join the waitlist'}</button>
+                <p className="rk-note" style={{ textAlign: 'center' }}>No payment now. If a seat opens up, we hold it for you for a few hours and send you a link.</p>
+                <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={() => { setMode('book'); setError(''); }}>Back to the open sessions</button></div>
+              </form>
+            </div>
+          ) : !enquireMode ? (
             <div className="rk-book">
               <div>
                 <div className="rk-stepper"><span className={step > 1 ? 'done' : 'on'}><i>{step > 1 ? '✓' : 1}</i>Pick a time</span><span className="bar" /><span className={step > 2 ? 'done' : step === 2 ? 'on' : ''}><i>{step > 2 ? '✓' : 2}</i>Your details</span><span className="bar" /><span className={step === 3 ? 'on' : ''}><i>3</i>{firstPaid ? 'Pay & confirm' : 'Confirm'}</span></div>
@@ -176,14 +213,27 @@ export default function DemoBooking() {
                     </span>
                     <span className="price">{Number(s.price) > 0 ? rupee(s.price) : 'Free'}<small>{Number(s.price) > 0 ? 'per child' : 'demo'}</small></span>
                   </button>); })}</div>
+                {full.length > 0 && <><p className="rk-note" style={{ margin: '18px 0 10px', fontWeight: 700 }}>Full sessions: join the waitlist and we will hold a seat for you if one opens up</p>
+                  <div className="rk-stack">{full.map((s) => { const p = dayParts(s.starts_at); return (
+                    <button type="button" key={s.id} className="rk-ticket rk-full" onClick={() => joinWait(s.id)}>
+                      <span className="stub"><span>{p.wk}</span><b>{p.day}</b><span>{p.mon}</span></span>
+                      <span className="body"><span className="rk-slot-title">{s.title}</span><span className="rk-meta" style={{ display: 'block' }}>🕒 {p.time} · {s.online ? '💻 Online' : `📍 ${s.location || 'At our centre'}`}</span>
+                        <span className="rk-chips"><span className="rk-chip grey">Full</span>{s.waiting > 0 && <span className="rk-chip">{s.waiting} waiting</span>}</span></span>
+                      <span className="price" style={{ fontSize: 15 }}>Join<br />waitlist →</span>
+                    </button>); })}</div></>}
               </div>
               <div className="rk-sticky-col" ref={formRef}>
                 <div className="rk-card">
-                  {chosen ? <div className="rk-summary"><img src={KIKO} alt="" /><div><b>{chosen.title}</b><div className="rk-meta">{whenLabel(chosen.starts_at)} · {Number(chosen.price) > 0 ? rupee(chosen.price) : 'Free'}</div></div></div>
+                  {chosen ? <div className="rk-summary"><img src={KIKO} alt="" /><div><b>{chosen.title}</b><div className="rk-meta">{whenLabel(chosen.starts_at)} · {Number(chosen.price) > 0 ? (total < Number(chosen.price) ? <><s>{rupee(chosen.price)}</s> {total > 0 ? rupee(total) : 'Free'}</> : rupee(chosen.price)) : 'Free'}</div></div></div>
                     : <div className="rk-summary"><img src={KIKO} alt="" /><div><b>Choose a time</b><div className="rk-meta">Tap a session on the {window.innerWidth < 900 ? 'list above' : 'left'} to continue.</div></div></div>}
                   <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void book(); }}>
                     {details}
-                    <button className="rk-btn primary block" disabled={busy || !slot || !basics}>{busy ? (paid ? 'Holding your seat…' : 'Booking…') : paid ? `Pay ${rupee(chosen.price)} & confirm seat` : 'Confirm my seat'}</button>
+                    {chosen && Number(chosen.price) > 0 && (applied
+                      ? <div className="rk-price-line"><span>🎟️ {applied} · {price?.label}</span><span><s>{rupee(chosen.price)}</s>{total > 0 ? rupee(total) : 'Free'} <button type="button" className="rk-link" style={{ padding: '0 0 0 6px', fontSize: 13 }} onClick={() => { setApplied(null); setPromo(''); }}>Remove</button></span></div>
+                      : price?.kind === 'invite' && price.valid && Number(price.discount) > 0 ? <div className="rk-price-line"><span>🎁 Friend discount</span><span><s>{rupee(chosen.price)}</s>{rupee(total)}</span></div>
+                      : promoOpen ? <div><div className="rk-promo"><input className="rk-input" value={promo} onChange={(e) => setPromo(e.target.value)} placeholder="Promo code" aria-label="Promo code" /><button type="button" className="rk-btn ghost sm" onClick={applyPromo}>Apply</button></div>{promoErr && <div className="rk-alert bad" style={{ marginTop: 8 }}>{promoErr}</div>}</div>
+                      : <button type="button" className="rk-link" style={{ alignSelf: 'flex-start', padding: 0 }} onClick={() => setPromoOpen(true)}>Have a promo code?</button>)}
+                    <button className="rk-btn primary block" disabled={busy || !slot || !basics}>{busy ? (paid ? 'Holding your seat…' : 'Booking…') : paid ? `Pay ${rupee(total)} & confirm seat` : 'Confirm my seat'}</button>
                     {paid && <p className="rk-note" style={{ textAlign: 'center' }}>🔒 Secure payment with Razorpay: UPI, card or net banking. Your seat is held for a few minutes while you pay. If you join a course, this amount is adjusted against the course fee.</p>}
                     <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={askCall}>Not sure yet? Get a call back</button></div>
                   </form>
@@ -192,6 +242,7 @@ export default function DemoBooking() {
             </div>
           ) : (
             <div className="rk-card" style={{ maxWidth: 620, margin: '0 auto' }}>
+              {full.length > 0 && slots.length === 0 && <div className="rk-stack" style={{ marginBottom: 16 }}><p className="rk-note" style={{ fontWeight: 700, margin: 0 }}>All sessions are full. Join a waitlist:</p>{full.map((s) => <button key={s.id} type="button" className="rk-btn ghost sm" onClick={() => joinWait(s.id)}>{whenLabel(s.starts_at)} · {s.title} →</button>)}</div>}
               <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void enquire(); }}>
                 {details}
                 <label className="rk-field"><span>Anything we should know? <small>(optional)</small></span><textarea className="rk-input" rows={3} maxLength={500} value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} /></label>
@@ -234,7 +285,7 @@ export default function DemoBooking() {
         </div></section>
 
         <p className="rk-foot" style={{ paddingBottom: 100 }}>{org}{brand.support_phone ? ` · ${brand.support_phone}` : ''}{brand.support_email ? ` · ${brand.support_email}` : ''}</p>
-        {!enquireMode && slots.length > 0 && <div className="rk-sticky"><button className="rk-btn primary block" onClick={slot ? goForm : goBook}>{slot ? 'Continue to details' : firstPaid ? `Book ${rupee(firstPaid.price)} workshop` : 'Book a free demo'}</button></div>}
+        {!enquireMode && mode !== 'wait' && slots.length > 0 && <div className="rk-sticky"><button className="rk-btn primary block" onClick={slot ? goForm : goBook}>{slot ? 'Continue to details' : firstPaid ? `Book ${rupee(firstPaid.price)} workshop` : 'Book a free demo'}</button></div>}
       </>}
     </div>
   );
