@@ -7,6 +7,7 @@ import { toPaise } from './money.js';
 import { verifySignature } from './razorpay.js';
 import { applyPayment } from './service.js';
 import { applyDemoPayment, expireDemoLink } from '../demo/funnel.js';
+import { applyEnrolPayment, expireEnrolLink } from '../demo/enrol.js';
 
 /**
  * Razorpay webhooks. Public by necessity, so a request is trusted only when X-Razorpay-Signature matches an HMAC of the exact
@@ -32,7 +33,7 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
       const link = body?.payload?.payment_link?.entity; const pay = body?.payload?.payment?.entity;
       if (event === 'payment_link.paid' && link?.id && pay?.id) {
         const l = await queryOne(`SELECT id, org_id, learner_id, installment_ids, status FROM payment_links WHERE provider = 'razorpay' AND provider_link_id = $1 FOR UPDATE`, [String(link.id)], db);
-        if (!l) outcome = (await applyDemoPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method })) ?? 'unmatched';   // a paid demo seat (Phase 24)
+        if (!l) outcome = (await applyDemoPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method })) ?? (await applyEnrolPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method })) ?? 'unmatched';   // a paid demo seat (Phase 24)
         else if (l.status === 'paid') outcome = 'duplicate';
         else {
           const sp = new Params();
@@ -44,6 +45,7 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
       } else if ((event === 'payment_link.expired' || event === 'payment_link.cancelled') && link?.id) {
         await exec(`UPDATE payment_links SET status = $2 WHERE provider = 'razorpay' AND provider_link_id = $1 AND status = 'created'`, [String(link.id), event.endsWith('expired') ? 'expired' : 'cancelled'], db);
         await expireDemoLink(db, String(link.id));
+        await expireEnrolLink(db, String(link.id));
         outcome = 'applied';
       }
       await exec(`UPDATE webhook_events SET outcome = $1 WHERE provider = 'razorpay' AND event_key = $2`, [outcome, key], db);

@@ -51,6 +51,9 @@ import demoRoutes, { publicDemo } from './modules/demo/routes.js';
 import { publicFunnel, staffFunnel } from './modules/demo/funnel.js';
 import { publicGrowth, staffGrowth } from './modules/demo/growth.js';
 import { publicAfter, shareHtml, staffAfter } from './modules/demo/after.js';
+import { publicEnrol, staffEnrol } from './modules/demo/enrol.js';
+import { publicMore, staffMore } from './modules/demo/more.js';
+import { staffAds } from './modules/demo/ads.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
 import lmsManage from './modules/lms/manage.js';
@@ -121,6 +124,8 @@ export function createApp() {
   app.use('/api/webhooks', razorpayWebhook);
   app.use('/api/webhooks', zoomWebhook);              // public: guarded by a secret in the URL, not by a login
   app.use('/api/public', publicGrowth);                // Phase 25: price check (promo / invite) and the waitlist
+  app.use('/api/public', publicEnrol);                 // Phase 26: enrol and pay online from the parent's link
+  app.use('/api/public', publicMore);                  // Phase 26: feedback, partner school banner and report
   app.use('/api/public', publicAfter);                 // Phase 25: robot share page (parent opt-in), certificate, share switch
   app.use('/api/public', publicFunnel);                // Phase 24: enquiries + the parent's signed self-service link (before publicDemo: /demo/manage/* must not match /demo/:slug)
   app.use('/api/public', publicDemo);                  // demo class booking page (opt-in per organization): honeypot, rate limits, no data returned about existing people
@@ -165,7 +170,10 @@ export function createApp() {
   app.use('/api/demo', demoRoutes);
   app.use('/api/demo', staffFunnel);
   app.use('/api/demo', staffGrowth);                   // Phase 25: promos, waitlist, referrals, growth settings
-  app.use('/api/demo', staffAfter);                    // Phase 25: course plan, robot photo, certificate, call queue                   // Phase 24: funnel numbers + journey set-up
+  app.use('/api/demo', staffAfter);
+  app.use('/api/demo', staffEnrol);                    // Phase 26: online enrolment plans and requests
+  app.use('/api/demo', staffAds);                      // Phase 26: cost per enrolment, ad spend
+  app.use('/api/demo', staffMore);                     // Phase 26: partner schools, feedback, session roster                    // Phase 25: course plan, robot photo, certificate, call queue                   // Phase 24: funnel numbers + journey set-up
   app.use('/api/payroll', payrollRoutes);
   app.use('/api/share', shareRoutes);
   app.use('/api/chat', chatRoutes);

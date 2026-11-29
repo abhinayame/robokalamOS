@@ -56,6 +56,12 @@ const schema = z.object({
   RAZORPAY_KEY_SECRET: z.preprocess(blank, z.string().optional()),
   RAZORPAY_BASE_URL: z.preprocess(blank, z.string().url().default('https://api.razorpay.com')),
   // Webhooks are accepted at /api/webhooks/razorpay only with a valid X-Razorpay-Signature made with this secret.
+  // Ad conversions (Phase 26): sent from the server, no personal data. Leave empty to switch off.
+  META_PIXEL_ID: z.preprocess(blank, z.string().regex(/^\d{5,25}$/, 'digits only').optional()),
+  META_CAPI_TOKEN: z.preprocess(blank, z.string().min(10).optional()),
+  META_TEST_EVENT_CODE: z.preprocess(blank, z.string().max(40).optional()),
+  GA4_MEASUREMENT_ID: z.preprocess(blank, z.string().regex(/^G-[A-Z0-9]{4,20}$/, 'like G-XXXXXXX').optional()),
+  GA4_API_SECRET: z.preprocess(blank, z.string().min(6).optional()),
   RAZORPAY_WEBHOOK_SECRET: z.preprocess(blank, z.string().min(8, 'must be at least 8 characters').optional()),
   // Zoom (Server-to-Server OAuth app): creates meetings and receives join/leave/recording webhooks. Backend only.
   ZOOM_ACCOUNT_ID: z.preprocess(blank, z.string().optional()),

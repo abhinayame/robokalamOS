@@ -211,3 +211,33 @@ export async function learnerLedger(orgId: string, learnerId: string, tz: string
     totals: { billed: fromPaise(billed), paid: fromPaise(paid), outstanding: fromPaise(billed - paid), overdue: fromPaise(overdue), credit: fromPaise(credit) },
   };
 }
+
+/**
+ * Phase 26: spend money the learner already paid as credit (unallocated) on their open installments, oldest due first.
+ * Only the payments named are used (e.g. the paid demo workshop), so other credit is never touched. Returns paise applied.
+ */
+export async function allocateCredit(db: Db, orgId: string, learnerId: string, paymentIds: string[], maxPaise = Number.MAX_SAFE_INTEGER): Promise<number> {
+  if (!paymentIds.length || maxPaise <= 0) return 0;
+  const pp = new Params();
+  const pays = await query(`SELECT id, unallocated_amount FROM payments WHERE org_id = ${pp.add(orgId)} AND learner_id = ${pp.add(learnerId)} AND id IN ${pp.in(paymentIds)} AND status <> 'voided' AND unallocated_amount > 0 ORDER BY paid_at, id FOR UPDATE`, pp.values, db);
+  if (!pays.length) return 0;
+  const open = await query(`SELECT i.id, i.amount, i.paid_amount FROM fee_installments i JOIN learner_fees f ON f.id = i.learner_fee_id AND f.status = 'active'
+      WHERE i.learner_id = $1 AND i.org_id = $2 AND i.status IN ('pending','partial') ORDER BY i.due_date, i.created_at, i.id FOR UPDATE`, [learnerId, orgId], db);
+  let applied = 0;
+  for (const p of pays) {
+    let avail = Math.min(toPaise(p.unallocated_amount), maxPaise - applied);
+    for (const i of open) {
+      if (avail <= 0) break;
+      const amountP = toPaise(i.amount); const paidP = toPaise(i.paid_amount); const give = Math.min(avail, amountP - paidP);
+      if (give <= 0) continue;
+      await exec(`INSERT INTO payment_allocations (org_id, payment_id, installment_id, amount) VALUES ($1,$2,$3,$4) ON DUPLICATE KEY UPDATE amount = amount + VALUES(amount)`, [orgId, p.id, i.id, fromPaise(give)], db);
+      i.paid_amount = fromPaise(paidP + give);
+      await exec(`UPDATE fee_installments SET paid_amount = $2, status = $3 WHERE id = $1`, [i.id, fromPaise(paidP + give), statusFor(amountP, paidP + give)], db);
+      avail -= give; applied += give;
+      await exec(`UPDATE payments SET unallocated_amount = unallocated_amount - $2 WHERE id = $1`, [p.id, fromPaise(give)], db);
+    }
+    if (applied >= maxPaise) break;
+  }
+  if (applied) await audit({ orgId, actor: null, action: 'payment.credit_applied', entityType: 'learner', entityId: learnerId, next: { amount: fromPaise(applied), payments: paymentIds } }, db);
+  return applied;
+}

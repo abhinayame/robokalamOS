@@ -109,6 +109,7 @@ export async function applyDemoPayment(db: Db, linkId: string, pay: { id: string
       button: { label: 'View or change my booking', url: manageUrl(b.id) } }, db);
   }
   await alertTeam(db, b.org_id, { key: `paid:${b.id}`, subject: `💰 Demo paid: ${child?.full_name ?? 'a child'} — ${b.title}`, paragraphs: [`${rupees(Number(pay.amount) || Number(b.amount_paise))} received (receipt ${payment.receipt_no}).`, `${b.title} · ${fmtWhen(b.starts_at, brand.tz)}`, `Parent: ${parent?.full_name ?? '—'} · ${parent?.mobile ?? ''}`], link: `${appUrl()}/learners/${b.learner_id}` });
+  await (await import('./ads.js')).trackAd(db, { orgId: b.org_id, eventId: `paid:${b.id}`, name: 'paid', valuePaise: Number(pay.amount) || Number(b.amount_paise), learnerId: b.learner_id, adIds: b.ad_ids });
   await audit({ orgId: b.org_id, actor: null, action: 'demo.booking_paid', entityType: 'demo_booking', entityId: b.id, next: { payment_id: payment.id, late } }, db);
   return 'demo_paid';
 }
@@ -147,7 +148,7 @@ export async function runDemoFunnelOnce() {
 let timer: NodeJS.Timeout | null = null; let busy = false;
 export function startDemoFunnelWorker() {
   if (env.NODE_ENV === 'test' || timer) return;
-  timer = setInterval(async () => { if (busy) return; busy = true; try { const r = await runDemoFunnelOnce(); if (r.paid || r.released) logger.info(r, 'demo seat holds processed'); const w = await (await import('./growth.js')).runWaitlistOnce(); if (w.offered) logger.info(w, 'waitlist seats offered'); } catch (e) { logger.error({ err: e }, 'demo funnel pass failed'); } finally { busy = false; } }, 60_000);
+  timer = setInterval(async () => { if (busy) return; busy = true; try { const r = await runDemoFunnelOnce(); if (r.paid || r.released) logger.info(r, 'demo seat holds processed'); const w = await (await import('./growth.js')).runWaitlistOnce(); if (w.offered) logger.info(w, 'waitlist seats offered'); await (await import('./enrol.js')).runEnrolOnce(); await (await import('./ads.js')).runAdEventsOnce(); } catch (e) { logger.error({ err: e }, 'demo funnel pass failed'); } finally { busy = false; } }, 60_000);
   timer.unref();
 }
 export function stopDemoFunnelWorker() { if (timer) clearInterval(timer); timer = null; }
@@ -184,6 +185,7 @@ const enquiryBody = z.object({
   mobile: z.string().trim().min(10, 'Enter a 10 digit mobile number.').max(20), email: z.string().trim().toLowerCase().email().max(160).nullish().or(z.literal('').transform(() => null)),
   grade: z.number().int().min(1).max(12).nullish(), interest: z.string().trim().max(60).nullish(), message: z.string().trim().max(500).nullish(),
   source: sourceSchema, campaign: sourceSchema, website: z.string().max(200).optional(),
+  school: z.string().trim().max(30).nullish(), ad: z.any().optional(),   // Phase 26
 });
 
 /** Find the parent's child by name or create the learner + parent (siblings share the parent). Mirrors the Phase 14 booking. */
@@ -210,6 +212,13 @@ publicFunnel.post('/demo/:slug/enquire', limit('demo enquiry', 6), wrap(async (r
     const learnerId = await findOrCreateChild(db, o.id, actor, { child_name: b.child_name, parent_name: b.parent_name, mobile, email: b.email ?? null });
     const created = await ensureLead(db, { orgId: o.id, learnerId, actorId: admin.id, fields: { lead_status: 'new', lead_source: `Enquiry: ${source}`.slice(0, 80) } });
     await exec(`UPDATE crm_leads SET enquiry_at = COALESCE(enquiry_at, NOW(3)) WHERE learner_id = $1`, [learnerId], db);
+    { // Phase 26: the partner school and the ad ids (no contact details) for conversion tracking
+      const { adIdsSchema, trackAd } = await import('./ads.js'); const { partnerByCode } = await import('./more.js');
+      const ad = adIdsSchema.safeParse(b.ad).success ? adIdsSchema.parse(b.ad) : null; const school = await partnerByCode(o.id, b.school, db);
+      const ids = ad ? { ...ad, ua: (req.get('user-agent') ?? '').slice(0, 300) || undefined } : null;
+      await exec(`UPDATE crm_leads SET ad_ids = COALESCE(ad_ids, $2), partner_id = COALESCE(partner_id, $3) WHERE learner_id = $1`, [learnerId, ids ? JSON.stringify(ids) : null, school?.id ?? null], db);
+      await trackAd(db, { orgId: o.id, eventId: `lead:${learnerId}`, name: 'lead', learnerId, adIds: ids });
+    }
     const lead = await queryOne(`SELECT counsellor_user_id, lead_status FROM crm_leads WHERE learner_id = $1`, [learnerId], db);
     if (lead && !lead.counsellor_user_id && !CLOSED_STATUSES.includes(lead.lead_status)) {
       const c = await nextCounsellor(o.id, db);
@@ -353,6 +362,7 @@ const JOURNEY: { name: string; kind: string; offset: number; subject: string; bo
   { name: 'Demo journey: thank you and next step', kind: 'demo_followup', offset: 2, subject: '{learner_first_name} built something today! Here is what comes next', body: 'Hi {parent_name}, thank you for coming to "{demo_title}". {learner_first_name} did great!\n\nSee the course path we recommend and ask us to call you: {next_step_link}' },
   { name: 'Demo journey: missed demo, book again', kind: 'demo_no_show', offset: 2, subject: 'We missed {learner_first_name} today', body: 'Hi {parent_name}, we missed {learner_first_name} at "{demo_title}". No problem: pick another time here: {manage_link}' },
   { name: 'Demo journey: seat not paid', kind: 'demo_unpaid', offset: 1, subject: '{learner_first_name}\'s seat was released', body: 'Hi {parent_name}, the seat we held for {learner_first_name} was released because the payment did not go through. You can book again here: {booking_link}' },
+  { name: 'Demo journey: how was the workshop?', kind: 'demo_feedback', offset: 3, subject: 'How was {learner_first_name}\'s workshop?', body: 'Hi {parent_name}, thank you for coming to "{demo_title}"! How was it? It takes 10 seconds: {feedback_link}' },
   { name: 'Demo journey: enquiry day 1', kind: 'enquiry_nurture', offset: 1, subject: 'A hands-on demo for {learner_first_name}', body: 'Hi {parent_name}, thank you for your interest in {org_name}. In our demo class {learner_first_name} builds and codes something real.\n\nNext session: {next_demo}. Book a seat: {booking_link}' },
   { name: 'Demo journey: enquiry day 3', kind: 'enquiry_nurture', offset: 3, subject: 'Seats are filling up', body: 'Hi {parent_name}, seats for our next demo ({next_demo}) are filling up. Reserve {learner_first_name}\'s seat: {booking_link}' },
   { name: 'Demo journey: enquiry day 7', kind: 'enquiry_nurture', offset: 7, subject: 'Come and see our lab', body: 'Hi {parent_name}, still deciding? You are welcome to visit us and see the robots. Or book the next demo for {learner_first_name}: {booking_link}' },

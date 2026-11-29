@@ -17,7 +17,7 @@ export default function DemoManage() {
   const base = `/api/public/demo/manage/${encodeURIComponent(token)}`;
   const q = useFetch(() => api.get(base).then((r) => r.data), [token]);
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(''); const [error, setError] = useState('');
-  const [slot, setSlot] = useState(''); const [course, setCourse] = useState(''); const [batch, setBatch] = useState(''); const [copied, setCopied] = useState(''); const [call, setCall] = useState('any'); const [note, setNote] = useState('');
+  const [slot, setSlot] = useState(''); const [course, setCourse] = useState(''); const [batch, setBatch] = useState(''); const [copied, setCopied] = useState(''); const [score, setScore] = useState<number | null>(null); const [fbNote, setFbNote] = useState(''); const [review, setReview] = useState<string | null>(null); const [call, setCall] = useState('any'); const [note, setNote] = useState('');
   // Back from Razorpay the webhook may take a moment: look again a few times while the seat is still waiting.
   const waiting = q.data?.booking?.status === 'pending_payment' && new URLSearchParams(window.location.search).has('razorpay_payment_id');
   useEffect(() => { if (!waiting) return; const t = setInterval(() => q.reload(), 4000); const stop = setTimeout(() => clearInterval(t), 60_000); return () => { clearInterval(t); clearTimeout(stop); }; }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -28,7 +28,23 @@ export default function DemoManage() {
   const d = q.data; const b = d?.booking; const st = b ? STATUS[b.status] ?? { text: b.status, tone: 'grey' } : null;
   const p = b ? dayParts(b.starts_at) : null;
   const wa = waLink(brand.support_phone, `Hi ${d?.organization ?? ''}, about ${d?.child_first_name ?? 'my child'}'s demo booking.`);
-  const plan = d?.plan; const share = d?.share; const ref = d?.referral;
+  const plan = d?.plan; const share = d?.share; const ref = d?.referral; const fb = d?.feedback;
+  const enrolment = plan?.enrolment; const offerFor = (id: string) => plan?.enrol?.[id] ?? null;
+  const enrol = async (batchId: string) => {
+    setBusy(true); setError(''); setMsg('');
+    try { const r = (await api.post(`${base}/enrol`, { batch_id: batchId })).data; if (r.pay_url) { window.location.assign(r.pay_url); return; } setMsg('Enrolled! Welcome aboard 🎉'); q.reload(); }
+    catch (e) { setError(friendly(e)); } finally { setBusy(false); }
+  };
+  const sendFeedback = async () => {
+    if (score == null) return; setBusy(true); setError('');
+    try { const r = (await api.post(`${base}/feedback`, { score, comment: fbNote || null })).data; setReview(r.review_url ?? null); q.reload(); }
+    catch (e) { setError(friendly(e)); } finally { setBusy(false); }
+  };
+  useEffect(() => { if (d && window.location.hash === '#feedback') document.getElementById('feedback')?.scrollIntoView({ behavior: 'smooth' }); }, [!!d]); // eslint-disable-line react-hooks/exhaustive-deps
+  const enrolBox = (id: string) => { const o = offerFor(id); if (!o) return null; return (
+    <div className="rk-enrol"><div className="rk-enrol-rows"><span>First instalment ({o.plan}{o.parts > 1 ? `, 1 of ${o.parts}` : ''})</span><b>{rupee(o.first)}</b>{o.credit > 0 && <><span>Workshop fee adjusted</span><b className="minus">− {rupee(o.credit)}</b></>}<span className="tot">Pay now</span><b className="tot">{o.pay_now > 0 ? rupee(o.pay_now) : '₹0'}</b></div>
+      <button type="button" className="rk-btn sun block" disabled={busy} onClick={() => void enrol(id)}>{o.pay_now > 0 ? `Enrol & pay ${rupee(o.pay_now)} now` : 'Enrol now (fully covered)'}</button>
+      <p className="rk-note" style={{ textAlign: 'center', margin: '8px 0 0' }}>🔒 Secure payment with Razorpay. The seat is confirmed as soon as the payment arrives.{o.parts > 1 ? ` Total course fee ${rupee(o.total)} in ${o.parts} instalments.` : ''}</p></div>); };
   const creditLeft = plan?.credit ? Math.ceil((new Date(plan.credit.until).getTime() - Date.now()) / 86_400_000) : null;
   const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text); setCopied(what); setTimeout(() => setCopied(''), 2000); };
   const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -76,24 +92,41 @@ export default function DemoManage() {
               : <p className="rk-note">No other times are open right now. Please call or message us if you need to change.</p>}
           </section>}
 
+          {fb && <section className="rk-card" id="feedback">
+            {fb.score != null ? <>
+              <h2>Thank you for your feedback! 💜</h2>
+              {(review ?? fb.review_url) ? <><p className="rk-sub">Would you share it on Google? It helps other parents find us.</p><a className="rk-btn sun block" href={review ?? fb.review_url} target="_blank" rel="noreferrer noopener">⭐ Leave a Google review</a></> : <p className="rk-sub" style={{ margin: 0 }}>We read every answer and use it to make the workshops better.</p>}
+            </> : <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void sendFeedback(); }}>
+              <h2>How was {d.child_first_name}'s workshop?</h2>
+              <p className="rk-sub" style={{ margin: 0 }}>How likely are you to recommend us to a friend? (0 = not at all, 10 = definitely)</p>
+              <div className="rk-nps">{Array.from({ length: 11 }, (_, i) => <button type="button" key={i} aria-pressed={score === i} className={i <= 6 ? 'lo' : i <= 8 ? 'mid' : 'hi'} onClick={() => setScore(i)}>{i}</button>)}</div>
+              {score != null && <label className="rk-field"><span>{score >= 9 ? 'What did your child love?' : 'What could we do better?'} <small>(optional)</small></span><textarea className="rk-input" rows={2} maxLength={500} value={fbNote} onChange={(e) => setFbNote(e.target.value)} /></label>}
+              <button className="rk-btn primary block" disabled={busy || score == null}>Send</button>
+            </form>}
+          </section>}
+
           {plan && <section className="rk-card">
             <h2>{d.child_first_name}'s next step 🚀</h2>
             <p className="rk-sub">What the trainer saw, and the course we recommend.</p>
             {(plan.trainer_note || plan.interests.length > 0) && <div className="rk-summary" style={{ alignItems: 'flex-start' }}><img src={KIKO} alt="" /><div>{plan.interests.length > 0 && <div className="rk-chips" style={{ marginTop: 0 }}>{plan.interests.map((x: string) => <span key={x} className="rk-chip ok">loved {x === 'ai' ? 'AI' : x}</span>)}</div>}{plan.trainer_note && <div style={{ marginTop: 6, fontStyle: 'italic' }}>"{plan.trainer_note}"</div>}<div className="rk-meta">Trainer's note</div></div></div>}
             {creditLeft != null && creditLeft >= 0 && <div className="rk-countdown" style={{ marginBottom: 14 }}><b>{creditLeft}</b><div><b style={{ fontSize: 15, color: 'var(--rk-ink)', fontFamily: 'var(--rk-sans)' }}>day{creditLeft === 1 ? '' : 's'} left</b> to enrol with your {rupee(plan.credit.amount)} adjusted in the course fee (until {whenLabel(plan.credit.until).split(' · ')[0]}).</div></div>}
             {plan.course && <div style={{ marginBottom: 12 }}><div className="rk-meta" style={{ fontWeight: 700 }}>Recommended course</div><div className="rk-slot-title" style={{ fontSize: 20 }}>{plan.course.name}</div>{plan.course.description && <p className="rk-note" style={{ marginTop: 4 }}>{plan.course.description}</p>}</div>}
-            {plan.requested_batch_id || d.next_step?.already_requested
-              ? <div className="rk-alert ok">Thank you! A counsellor will call you to confirm {plan.batches.find((x: any) => x.id === plan.requested_batch_id)?.name ?? 'the next step'}.</div>
+            {enrolment?.status === 'enrolled' ? <div className="rk-alert ok" style={{ fontSize: 16 }}>🎉 {d.child_first_name} is enrolled in {plan.batches.find((x: any) => x.id === enrolment.batch_id)?.name ?? 'the course'}! A counsellor will call you with the class details.</div>
+            : enrolment?.status === 'failed' ? <div className="rk-alert info">We received your payment, but that batch filled up just before. It is safe as credit; a counsellor will call you to pick another batch.</div>
+            : plan.requested_batch_id || d.next_step?.already_requested
+              ? <><div className="rk-alert ok">Thank you! A counsellor will call you to confirm {plan.batches.find((x: any) => x.id === plan.requested_batch_id)?.name ?? 'the next step'}.</div>{enrolment?.pay_url ? <a className="rk-btn sun block" style={{ marginTop: 12 }} href={enrolment.pay_url}>Finish paying to confirm your seat</a> : plan.requested_batch_id && offerFor(plan.requested_batch_id) && <div style={{ marginTop: 12 }}><div className="rk-meta" style={{ fontWeight: 700, marginBottom: 6 }}>Or confirm the seat now:</div>{enrolBox(plan.requested_batch_id)}</div>}</>
               : <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void act('/next-step', { batch_id: batch || null, course_id: !batch && course ? course : null, call_time: call, note: note || null }, 'Thank you! A counsellor will call you soon.'); }}>
                   {plan.batches.length > 0 && <><div className="rk-meta" style={{ fontWeight: 700 }}>Pick a batch that suits you</div>
                     <div className="rk-batches">{plan.batches.map((x: any) => <button type="button" key={x.id} className="rk-batch" aria-pressed={batch === x.id} disabled={x.seats_left === 0} onClick={() => setBatch(batch === x.id ? '' : x.id)}>
                       <b>{x.name}</b><span className="rk-meta">{x.course_name}{x.branch ? ` · ${x.branch}` : ''}</span>{sched(x.schedule) && <span className="rk-meta">🗓️ {sched(x.schedule)}</span>}{x.start_date && <span className="rk-meta">Starts {String(x.start_date).slice(0, 10)}</span>}
                       {x.seats_left != null && <span className={`rk-chip ${x.seats_left <= 3 ? 'rk-hot' : 'seats'}`} style={{ alignSelf: 'flex-start' }}>{x.seats_left === 0 ? 'Full' : `${x.seats_left} seats left`}</span>}</button>)}</div></>}
+                  {batch && offerFor(batch) && enrolBox(batch)}
+                  {batch && offerFor(batch) && <div className="rk-meta" style={{ textAlign: 'center', fontWeight: 700 }}>or</div>}
                   {!plan.batches.length && d.next_step?.courses?.length > 0 && <label className="rk-field"><span>Course of interest</span><select className="rk-input" value={course} onChange={(e) => setCourse(e.target.value)}><option value="">Help me choose</option>{d.next_step.courses.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
                   <label className="rk-field"><span>Best time to call</span><select className="rk-input" value={call} onChange={(e) => setCall(e.target.value)}><option value="any">Any time</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option></select></label>
                   <label className="rk-field"><span>Anything else? <small>(optional)</small></span><textarea className="rk-input" rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} /></label>
-                  <button className="rk-btn primary block" disabled={busy}>{batch ? 'Reserve my seat in this batch' : 'Ask a counsellor to call me'}</button>
-                  <p className="rk-note" style={{ textAlign: 'center' }}>No payment now. A counsellor confirms the batch and fees with you.</p>
+                  <button className={`rk-btn ${batch && offerFor(batch) ? 'ghost' : 'primary'} block`} disabled={busy}>{batch ? (offerFor(batch) ? 'Ask a counsellor to call me first' : 'Reserve my seat in this batch') : 'Ask a counsellor to call me'}</button>
+                  {!(batch && offerFor(batch)) && <p className="rk-note" style={{ textAlign: 'center' }}>No payment now. A counsellor confirms the batch and fees with you.</p>}
                 </form>}
           </section>}
 
