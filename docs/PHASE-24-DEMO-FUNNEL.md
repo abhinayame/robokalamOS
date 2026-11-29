@@ -87,3 +87,9 @@ Every rule sends once per booking or enquiry, inside its sending hours. The look
 5. Write down the refund and fee-credit policy that the cancellation follow-up refers to.
 
 Tests: `server/tests/phase24.test.ts` (22 tests).
+
+## Look and feel
+The three demo screens use the Robokalam website style: Kiko, violet-to-pink gradients, rounded cards, and the Fredoka and Nunito fonts. They are `/book-demo/<school>`, `/book-demo/manage/<token>` and the body of `/demo`.
+- Every rule lives in `web/src/demo-funnel.css` and is scoped under `.rkf` (the public pages) or `.rkf-admin` (the `/demo` page body). The OS shell (sidebar, top bar) and every other page keep their current look.
+- The fonts are self-hosted through `@fontsource` and imported only by these pages.
+- Kiko and the logo are in `web/public/brand/`. A school's own logo (Branding) is used when set.
