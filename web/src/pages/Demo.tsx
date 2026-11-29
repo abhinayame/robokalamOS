@@ -7,6 +7,7 @@ import { cap } from '../format';
 import { KIKO, KIKO_HEAD, bandOf, dayParts, rupee, whenLabel } from './demoStyle';
 import { GrowthSettings, PlanModal, PromosTab, ReferralsTab, WaitlistTab } from './DemoGrowth';
 import { EnrolSettings, EnrolmentsTab, FeedbackTab, RoiTab, SchoolsTab } from './DemoConvert';
+import { CapacityCard, DeskSettings, WeeklySummaryCard, WhatsAppJourney } from './DemoOps';
 
 const TONE: Record<string, string> = { pending_payment: 'warn', booked: '', attended: 'ok', no_show: 'warn', cancelled: 'grey', expired: 'grey' };
 const LABEL: Record<string, string> = { pending_payment: 'Awaiting payment', expired: 'Released (unpaid)' };
@@ -72,6 +73,7 @@ export default function Demo() {
               {manage && <button className="rk-btn sun sm" onClick={() => setModal(true)}>+ New workshop slot</button>}
               <Link className="rk-btn glass sm" to="/demo/calls">📞 Call queue</Link>
               <Link className="rk-btn glass sm" to="/demo/hours">🗓️ Demo hours</Link>
+              <Link className="rk-btn glass sm" to="/demo/my">👩‍🏫 Trainer desk</Link>
               {s?.enabled && <a className="rk-btn glass sm" href={s.public_url} target="_blank" rel="noreferrer noopener">Open booking page ↗</a>}
               {s?.enabled && <button className="rk-btn glass sm" onClick={() => { navigator.clipboard?.writeText(s.public_url); toast('Booking link copied.'); }}>Copy link</button>}
             </div>
@@ -106,6 +108,7 @@ export default function Demo() {
         </section>
       </div>
 
+      <div className="rk-two"><WeeklySummaryCard manage={manage} /><CapacityCard /></div>
       {upcoming.length > 0 && <section className="rk-card" style={{ marginBottom: 18 }}>
         <div className="rk-toolbar"><h2 style={{ margin: 0 }}>Upcoming workshops</h2>{manage && <button className="rk-btn ghost sm" onClick={() => setModal(true)}>+ Add slot</button>}</div>
         <div className="rk-wk">{upcoming.slice(0, 8).map((x) => { const p = dayParts(x.starts_at); const paidN = Number(x.booked) - Number(x.awaiting_payment); return (
@@ -165,6 +168,8 @@ export default function Demo() {
           </div>}
           <GrowthSettings manage={manage} />
           <EnrolSettings manage={manage} />
+          <DeskSettings manage={manage} />
+          <WhatsAppJourney comms={comms} />
         </div>
       </details></section>}
       {modal && <SlotModal defaultPrice={s?.default_price ?? 299} onClose={() => setModal(false)} onDone={reload} />}

@@ -4,6 +4,7 @@ import { api, friendly } from '../api';
 import { useAuth } from '../auth';
 import { Async, Modal, useAction, useFetch, useToast } from '../components/ui';
 import { KIKO, rupee } from './demoStyle';
+import { CapacityCard } from './DemoOps';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const ampm = (t: string) => { const [h, m] = t.split(':').map(Number); return `${((h! + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h! < 12 ? 'am' : 'pm'}`; };
@@ -24,6 +25,7 @@ export default function DemoHours() {
         <p className="lead">Set when demos can happen, e.g. "every day, 10 am to 7 pm, 1-hour sessions". The booking page fills itself with those times for the coming days and keeps them topped up. Booked sessions are never moved.</p>
         <div className="rk-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
           <button className="rk-btn sun sm" onClick={() => setEdit({})}>+ Add hours</button>
+          <Link className="rk-btn glass sm" to="/demo/my">👩‍🏫 My demo sessions</Link>
           {can('crm:read') && <Link className="rk-btn glass sm" to="/demo">← Workshops & demos</Link>}
         </div>
       </section>
@@ -35,6 +37,7 @@ export default function DemoHours() {
               <button className="rk-btn primary sm" disabled={busy || price === null} onClick={() => run(async () => { await api.put('/api/demo/default-price', { price: Number(price) || 0 }); setPrice(null); q.reload(); }, 'Default fee saved.')}>Save</button></div>
           </div>
         </section>}
+        {d.can_manage_all && <div style={{ marginBottom: 18 }}><CapacityCard /></div>}
         {!d.rules.length ? <section className="rk-card"><div className="rk-empty"><img src={KIKO} alt="" />No demo hours yet. Add your first: pick the days, the time window and how long each session is.</div></section> : (
           <div className="rk-wk">{d.rules.map((r: any) => (
             <div key={r.id} className="rk-wkc" style={{ opacity: r.active ? 1 : .55 }}>
