@@ -50,7 +50,7 @@ Ad / Google / school QR / referral  (?utm_source=…&utm_campaign=…  or  ?ref=
 | `demo_unpaid` | hours after an unpaid seat was released (≤ 3 days, skipped if rebooked) | `{booking_link}`, `{next_demo}` |
 | `enquiry_nurture` | days after the enquiry (one rule per day; stops once booked or closed) | `{booking_link}`, `{next_demo}` |
 
-Every rule sends once per booking or enquiry, inside its sending hours. The look-back windows mean that switching a rule on never mails a backlog of old families. The reminder engine now also runs when only e-mail is configured (before this, it waited for WhatsApp).
+Every rule sends once per booking or enquiry, inside its sending hours. The look-back windows mean that switching a rule on never mails a backlog of old families. When WhatsApp is not connected, the reminder engine now runs the demo-journey rules by e-mail. All other rules (fees, classes, absences) behave exactly as before.
 
 ## Payments
 - The seat's Razorpay link is created after the database transaction. If Razorpay fails, the seat is released and the parent sees "Online payment is not available right now".

@@ -6,7 +6,7 @@ import { app, buildWorld, client, login, mobile, PASSWORD, uniq, type World } fr
 import { setEmailProvider, type EmailMessage, type EmailProvider, type EmailResult } from '../src/modules/email/provider.js';
 import { runEmailWorkerOnce } from '../src/modules/email/outbox.js';
 import { setPaymentProvider, type LinkInput, type LinkResult, type LinkStatus, type PaymentProvider } from '../src/modules/fees/razorpay.js';
-import { runRule } from '../src/modules/reminders/engine.js';
+import { DEMO_KINDS, runAllRules, runRule } from '../src/modules/reminders/engine.js';
 import { manageToken, parseManageToken, runDemoFunnelOnce } from '../src/modules/demo/funnel.js';
 
 class FakeMail implements EmailProvider { sent: EmailMessage[] = []; async send(m: EmailMessage): Promise<EmailResult> { this.sent.push(m); return { ok: true, id: 'm' }; } }
@@ -40,7 +40,7 @@ beforeAll(async () => {
   const cu = `co-${uniq()}@test.dev`; counsellorId = (await admin.post('/api/users', { full_name: 'Counsellor D', email: cu, password: PASSWORD, roles: [{ role: 'counsellor' }] })).body.data.id;
   await admin.put('/api/demo/settings', { enabled: true });
 });
-afterAll(() => { setEmailProvider(null); setPaymentProvider(null); });
+afterAll(async () => { setEmailProvider(null); setPaymentProvider(null); await exec(`UPDATE reminder_rules SET enabled = FALSE WHERE org_id = $1`, [w.orgId]); });   // other test files count enabled rules across all orgs
 
 describe('settings and paid slots', () => {
   it('keeps the Phase 14 switch and adds alert inboxes and the seat hold', async () => {
@@ -250,6 +250,14 @@ describe('the automatic journey', () => {
     expect((await runRule(unpaid!.id, { dryRun: true })).candidates).toBeGreaterThanOrEqual(1);
     const follow = await queryOne(`SELECT id FROM reminder_rules WHERE org_id = $1 AND kind = 'demo_followup'`, [w.orgId]);
     expect((await runRule(follow!.id, { dryRun: true })).candidates).toBe(1);               // Diya attended
+  });
+  it('without WhatsApp, the scheduler runs only demo-journey rules (fee and class rules behave as before)', async () => {
+    const before = await query(`SELECT id, last_run_at FROM reminder_rules WHERE kind NOT IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture')`);
+    const t = await runAllRules(DEMO_KINDS);
+    const demoRules = await query(`SELECT r.id FROM reminder_rules r JOIN organizations o ON o.id = r.org_id AND o.status = 'active' WHERE r.enabled = TRUE AND r.kind IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture')`);
+    expect(t.rules).toBe(demoRules.length);
+    const after = await query(`SELECT id, last_run_at FROM reminder_rules WHERE kind NOT IN ('demo_upcoming','demo_booked','demo_followup','demo_no_show','demo_unpaid','enquiry_nurture')`);
+    expect(after).toEqual(before);                                                          // no other rule was touched
   });
   it('reports funnel numbers', async () => {
     const f = (await admin.get('/api/demo/funnel?days=30')).body.data;

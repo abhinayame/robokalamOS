@@ -267,8 +267,12 @@ async function fallbackCreator(orgId: string, db: Db) {
 }
 
 /** Every enabled rule, once. Errors in one rule never stop the others. */
-export async function runAllRules() {
-  const rules = await query(`SELECT r.id FROM reminder_rules r JOIN organizations o ON o.id = r.org_id AND o.status = 'active' AND o.deleted_at IS NULL WHERE r.enabled = TRUE`);
+/** Demo-funnel kinds (Phase 24). Only these run when WhatsApp is not connected, so other rules behave exactly as before. */
+export const DEMO_KINDS: readonly Kind[] = ['demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture'];
+export async function runAllRules(onlyKinds?: readonly Kind[]) {
+  const p = new Params();
+  const kindFilter = onlyKinds ? `AND r.kind IN ${p.in([...onlyKinds])}` : '';
+  const rules = await query(`SELECT r.id FROM reminder_rules r JOIN organizations o ON o.id = r.org_id AND o.status = 'active' AND o.deleted_at IS NULL WHERE r.enabled = TRUE ${kindFilter}`, p.values);
   const totals = { rules: rules.length, queued: 0, campaigns: 0 };
   for (const r of rules) {
     try { const x = await runRule(r.id); totals.queued += x.queued; totals.campaigns += x.campaigns; }
@@ -280,7 +284,7 @@ export async function runAllRules() {
 let timer: NodeJS.Timeout | null = null; let first: NodeJS.Timeout | null = null; let busy = false;
 export function startReminders() {
   if (env.COMMS_WORKER !== 'true' || env.REMINDERS !== 'true' || timer) return;
-  const pass = async () => { if (busy || (!isConfigured() && !emailConfigured())) return; /* e-mail-only schools get reminders too */ busy = true; try { const t = await runAllRules(); if (t.queued) logger.info(t, 'reminders queued'); } catch (e) { logger.error({ err: e }, 'reminder pass failed'); } finally { busy = false; } };
+  const pass = async () => { if (busy || (!isConfigured() && !emailConfigured())) return; busy = true; try { const t = await runAllRules(isConfigured() ? undefined : DEMO_KINDS); /* without WhatsApp: only the demo journey (e-mail), as before for everything else */ if (t.queued) logger.info(t, 'reminders queued'); } catch (e) { logger.error({ err: e }, 'reminder pass failed'); } finally { busy = false; } };
   first = setTimeout(pass, 90_000); first.unref();
   timer = setInterval(pass, 5 * 60_000); timer.unref();
 }
