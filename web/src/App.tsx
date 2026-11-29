@@ -58,6 +58,7 @@ import DemoManage from './pages/DemoManage';
 import RobotShare from './pages/RobotShare';
 import DemoCalls from './pages/DemoCalls';
 import DemoRun from './pages/DemoRun';
+import DemoHours from './pages/DemoHours';
 import PartnerReport from './pages/PartnerReport';
 import Payroll from './pages/Payroll';
 import Certificates from './pages/Certificates';
@@ -105,6 +106,7 @@ export default function App() {
         <Route path="portfolio/review" element={<Guard perm="portfolio:review"><PortfolioReview /></Guard>} />
         <Route path="demo" element={<Guard perm="crm:read"><Demo /></Guard>} />
         <Route path="demo/calls" element={<Guard perm="crm:read"><DemoCalls /></Guard>} />
+        <Route path="demo/hours" element={<Guard perm="demo:host"><DemoHours /></Guard>} />
         <Route path="demo/run/:slotId" element={<Guard perm="crm:read"><DemoRun /></Guard>} />
         <Route path="payroll" element={<Guard perm="payroll:read"><Payroll /></Guard>} />
         <Route path="certificates" element={<Guard perm="cert:read"><Certificates /></Guard>} />

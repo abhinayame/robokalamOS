@@ -54,6 +54,7 @@ import { publicAfter, shareHtml, staffAfter } from './modules/demo/after.js';
 import { publicEnrol, staffEnrol } from './modules/demo/enrol.js';
 import { publicMore, staffMore } from './modules/demo/more.js';
 import { staffAds } from './modules/demo/ads.js';
+import { staffAvail } from './modules/demo/avail.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
 import lmsManage from './modules/lms/manage.js';
@@ -167,6 +168,7 @@ export function createApp() {
   app.use('/api/live', liveRoutes);
   app.use('/api/branding', brandingAdmin);
   app.use('/api/admissions', admissionRoutes);
+  app.use('/api/demo', staffAvail);                   // Phase 27: recurring demo hours (before demoRoutes: teachers with demo:host have no crm:read)
   app.use('/api/demo', demoRoutes);
   app.use('/api/demo', staffFunnel);
   app.use('/api/demo', staffGrowth);                   // Phase 25: promos, waitlist, referrals, growth settings
