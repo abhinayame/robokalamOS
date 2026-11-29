@@ -266,3 +266,19 @@ describe('the automatic journey', () => {
     expect((await other.admin.get('/api/demo/funnel')).body.data).toMatchObject({ bookings: 0, revenue: 0 });
   });
 });
+
+describe('the live address (slug "rk": os.robokalam.in/book-demo/rk)', () => {
+  it('works with a two-letter school slug, and every link uses the app address + /book-demo/…', async () => {
+    const rk = await buildWorld('rk');
+    expect((await rk.admin.put('/api/demo/settings', { enabled: true })).status).toBe(200);
+    expect((await rk.admin.get('/api/demo/settings')).body.data.public_url).toBe('https://app.test.example/book-demo/rk');
+    const s = (await rk.admin.post('/api/demo/slots', { title: 'Build Your First Robot', starts_at: iso(30 * H), ends_at: iso(32 * H), capacity: 5, price: 299 })).body.data.id;
+    expect((await request(app).get('/api/public/demo/rk/slots')).body.data.slots).toHaveLength(1);
+    const r = await request(app).post('/api/public/demo/rk/book').send({ slot_id: s, child_name: 'Kiko Test', parent_name: 'P T', mobile: mobile() });
+    expect(r.status).toBe(201);
+    expect(r.body.data.manage_url).toMatch(/^https:\/\/app\.test\.example\/book-demo\/manage\/[0-9a-f-]{36}\.[\w-]{24}$/);
+    expect(rzp.links.at(-1)!.callbackUrl).toBe(r.body.data.manage_url);                                       // Razorpay sends parents back to that page
+    expect((await request(app).post('/api/public/demo/rk/enquire').send({ child_name: 'Rk Enq', parent_name: 'P E', mobile: mobile() })).status).toBe(201);
+    await exec(`UPDATE reminder_rules SET enabled = FALSE WHERE org_id = $1`, [rk.orgId]);
+  });
+});
