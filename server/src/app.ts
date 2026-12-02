@@ -211,6 +211,8 @@ export function createApp() {
     app.use(express.static(webDist, { index: false, maxAge: '1h', setHeaders: (r, p) => { if (p.includes('/assets/')) r.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); else if (/(sw\.js|offline\.html|manifest\.webmanifest)$/.test(p)) r.setHeader('Cache-Control', 'no-cache'); if (/\.webmanifest$/.test(p)) r.setHeader('Content-Type', 'application/manifest+json; charset=utf-8'); if (/sw\.js$/.test(p)) r.setHeader('Service-Worker-Allowed', '/'); } }));
     // Phase 25: the shared robot page gets Open Graph tags so WhatsApp shows a preview
     app.get('/robot/:token', async (req, res, next) => { try { res.set('Cache-Control', 'no-store').type('html').send(await shareHtml(fs.readFileSync(path.join(webDist, 'index.html'), 'utf8'), String(req.params.token))); } catch (e) { next(e); } });
+    // Public legal pages (terms, privacy, data deletion): plain HTML, no sign-in and no JavaScript needed, so Meta's checker and any browser can read them.
+    for (const [route, file] of [['/terms', 'terms.html'], ['/privacy', 'privacy.html'], ['/data-deletion', 'data-deletion.html']]) app.get(route, (_req, res) => res.set('Cache-Control', 'public, max-age=300').sendFile(path.join(webDist, 'legal', file)));
     app.get(/^(?!\/api).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
   }
 
