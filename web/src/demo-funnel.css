@@ -420,3 +420,9 @@
 .rk-times button[aria-pressed="true"] { border-color: var(--rk-violet); box-shadow: 0 0 0 4px rgba(109,74,255,.14); background: #faf7ff; }
 
 .rk-book > * { min-width: 0; }
+
+/* Public legal pages (/privacy, /data-deletion) */
+.rkf .rk-legal h2 { font-size: 20px; margin: 26px 0 8px; }
+.rkf .rk-legal ul, .rkf .rk-legal ol { padding-left: 20px; margin: 6px 0 12px; }
+.rkf .rk-legal li { margin: 4px 0; }
+.rkf .rk-legal a { color: var(--rk-violet); }

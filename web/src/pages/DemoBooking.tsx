@@ -314,7 +314,7 @@ export default function DemoBooking() {
           <button className="rk-btn sun" onClick={() => { if (slots.length) { setMode('book'); setTimeout(goBook, 30); } else askCall(); }}>{slots.length ? 'Reserve a seat' : 'Get a call back'} →</button>
         </div></section>
 
-        <p className="rk-foot" style={{ paddingBottom: 100 }}>{org}{brand.support_phone ? ` · ${brand.support_phone}` : ''}{brand.support_email ? ` · ${brand.support_email}` : ''}</p>
+        <p className="rk-foot" style={{ paddingBottom: 100 }}>{org}{brand.support_phone ? ` · ${brand.support_phone}` : ''}{brand.support_email ? ` · ${brand.support_email}` : ''} · <a href="/privacy">Privacy</a></p>
         {!enquireMode && mode !== 'wait' && slots.length > 0 && <div className="rk-sticky"><button className="rk-btn primary block" onClick={slot ? goForm : goBook}>{slot ? 'Continue to details' : firstPaid ? `Book ${rupee(firstPaid.price)} workshop` : 'Book a free demo'}</button></div>}
       </>}
     </div>
