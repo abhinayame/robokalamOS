@@ -149,10 +149,10 @@ staffMore.get('/slots/:id/roster', wrap(async (req, res) => {
   const id = parse(uuid, req.params.id); const orgId = orgIdOf(req);
   const s = await queryOne(`SELECT id, title, starts_at, ends_at, location, meeting_url IS NOT NULL AS online, capacity, course_id FROM demo_slots WHERE id = $1 AND org_id = $2`, [id, orgId]);
   if (!s) throw notFound('Demo slot');
-  const kids = await query(`SELECT b.id, b.status, b.grade, b.trainer_interests, b.trainer_note, b.robot_photo_id IS NOT NULL AS has_photo, b.certificate_id IS NOT NULL AS has_certificate, b.payment_status, l.id AS learner_id, l.full_name,
+  const kids = await query(`SELECT b.id, b.status, b.grade, b.trainer_interests, b.trainer_note, b.robot_photo_id IS NOT NULL AS has_photo, b.confirmed_at IS NOT NULL AS confirmed, b.certificate_id IS NOT NULL AS has_certificate, b.payment_status, l.id AS learner_id, l.full_name,
       (SELECT pa.full_name FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id WHERE lp.learner_id = l.id ORDER BY lp.is_primary DESC LIMIT 1) AS parent_name,
       (SELECT pa.mobile FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id WHERE lp.learner_id = l.id ORDER BY lp.is_primary DESC LIMIT 1) AS parent_mobile
     FROM demo_bookings b JOIN learners l ON l.id = b.learner_id WHERE b.slot_id = $1 AND b.status IN ('booked','attended','no_show') ORDER BY l.full_name`, [id]);
   const courses = await query(`SELECT id, name FROM courses WHERE org_id = $1 AND deleted_at IS NULL AND status = 'active' ORDER BY name`, [orgId]);
-  ok(res, { slot: { ...s, online: !!s.online }, courses, children: kids.map((k) => ({ ...k, interests: String(k.trainer_interests ?? '').split(',').filter(Boolean), has_photo: !!k.has_photo, has_certificate: !!k.has_certificate })) });
+  ok(res, { slot: { ...s, online: !!s.online }, courses, children: kids.map((k) => ({ ...k, interests: String(k.trainer_interests ?? '').split(',').filter(Boolean), has_photo: !!k.has_photo, has_certificate: !!k.has_certificate, confirmed: !!k.confirmed })) });
 }));

@@ -11,13 +11,13 @@ const STATUS: Record<string, { text: string; tone: string }> = {
   no_show: { text: 'Missed', tone: 'warn' }, cancelled: { text: 'Cancelled', tone: 'grey' }, expired: { text: 'Seat released (not paid)', tone: 'grey' },
 };
 
-/** Public page from the signed link in the parent's e-mail/WhatsApp: see the booking, pay, move it, cancel it, add it to a calendar, ask for the next step. */
+/** Public page from the signed link in the parent's e-mail/WhatsApp: see the booking, pay, confirm, add it to a calendar, ask for the next step. Moving or cancelling is a small link at the bottom. */
 export default function DemoManage() {
   const { token = '' } = useParams(); const { brand } = useBrand();
   const base = `/api/public/demo/manage/${encodeURIComponent(token)}`;
   const q = useFetch(() => api.get(base).then((r) => r.data), [token]);
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(''); const [error, setError] = useState('');
-  const [slot, setSlot] = useState(''); const [course, setCourse] = useState(''); const [batch, setBatch] = useState(''); const [copied, setCopied] = useState(''); const [score, setScore] = useState<number | null>(null); const [fbNote, setFbNote] = useState(''); const [review, setReview] = useState<string | null>(null); const [call, setCall] = useState('any'); const [note, setNote] = useState('');
+  const [slot, setSlot] = useState(''); const [course, setCourse] = useState(''); const [batch, setBatch] = useState(''); const [copied, setCopied] = useState(''); const [score, setScore] = useState<number | null>(null); const [fbNote, setFbNote] = useState(''); const [review, setReview] = useState<string | null>(null); const [call, setCall] = useState('any'); const [note, setNote] = useState(''); const [changeOpen, setChangeOpen] = useState(false);
   // Back from Razorpay the webhook may take a moment: look again a few times while the seat is still waiting.
   const waiting = q.data?.booking?.status === 'pending_payment' && new URLSearchParams(window.location.search).has('razorpay_payment_id');
   useEffect(() => { if (!waiting) return; const t = setInterval(() => q.reload(), 4000); const stop = setTimeout(() => clearInterval(t), 60_000); return () => { clearInterval(t); clearTimeout(stop); }; }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -49,6 +49,9 @@ export default function DemoManage() {
   const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text); setCopied(what); setTimeout(() => setCopied(''), 2000); };
   const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const sched = (x: any) => (x?.days?.length ? `${x.days.map((n: number) => days[n]).join(', ')}${x.start ? ` · ${x.start}–${x.end ?? ''}` : ''}${x.mode ? ` · ${x.mode}` : ''}` : '');
+  const moveForm = d ? <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void act('/reschedule', { slot_id: slot }, 'Done! Your booking has been moved.'); setChangeOpen(false); }}>
+    <select className="rk-input" value={slot} onChange={(e) => setSlot(e.target.value)} aria-label="New time"><option value="">Choose a time…</option>{d.slots.map((s: any) => <option key={s.id} value={s.id}>{whenLabel(s.starts_at)} · {s.title} ({s.seats_left} left)</option>)}</select>
+    <button className="rk-btn primary block" disabled={busy || !slot}>Move my booking</button></form> : null;
   return (
     <div className="rkf">
       <TopBar name={d?.organization} />
@@ -78,18 +81,18 @@ export default function DemoManage() {
                 ? <><a className="rk-btn primary block" href={b.pay_url}>Pay {rupee(b.amount)} to confirm</a><p className="rk-note" style={{ textAlign: 'center' }}>{waiting ? 'Checking your payment… this page updates by itself.' : `Your seat is held until ${whenLabel(b.hold_expires_at)}.`}</p></>
                 : <p className="rk-note">The time to pay has run out. If you already paid, it will show here in a few minutes.</p>)}
               {b.status === 'expired' && d.slug && <a className="rk-btn primary block" href={`/book-demo/${d.slug}`}>Book again</a>}
+              {b.status === 'booked' && (b.confirmed
+                ? <p className="rk-note" style={{ textAlign: 'center', margin: 0 }}>👍 You told us you are coming. See you there!</p>
+                : <button className="rk-btn primary block" disabled={busy} onClick={() => void act('/confirm', {}, 'Thank you! See you there.')}>✅ We'll be there</button>)}
               {['booked', 'attended'].includes(b.status) && <a className="rk-btn ghost block" href={`${base}/calendar.ics`}>📅 Add to my calendar</a>}
               {wa && <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat with us on WhatsApp</a>}
             </div>
           </section>
 
-          {d.can_reschedule && <section className="rk-card">
-            <h2>{b.status === 'no_show' ? 'We missed you! Pick another time' : 'Need another time?'}</h2>
-            {d.slots.length
-              ? <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void act('/reschedule', { slot_id: slot }, 'Done! Your booking has been moved.'); }}>
-                  <select className="rk-input" value={slot} onChange={(e) => setSlot(e.target.value)} aria-label="New time"><option value="">Choose a time…</option>{d.slots.map((s: any) => <option key={s.id} value={s.id}>{whenLabel(s.starts_at)} · {s.title} ({s.seats_left} left)</option>)}</select>
-                  <button className="rk-btn primary block" disabled={busy || !slot}>Move my booking</button></form>
-              : <p className="rk-note">No other times are open right now. Please call or message us if you need to change.</p>}
+          {/* After a missed session, picking another time is the point. While a booking is live it is only a small link at the bottom (below). */}
+          {d.can_reschedule && b.status === 'no_show' && <section className="rk-card">
+            <h2>We missed you! Pick another time</h2>
+            {d.slots.length ? moveForm : <p className="rk-note">No other times are open right now. Please call or message us.</p>}
           </section>}
 
           {fb && <section className="rk-card" id="feedback">
@@ -162,7 +165,12 @@ export default function DemoManage() {
                 </form>}
           </section>}
 
-          {d.can_cancel && <div style={{ textAlign: 'center' }}><button className="rk-link" disabled={busy} onClick={() => { if (confirm('Cancel this booking?')) void act('/cancel', {}, 'Your booking is cancelled. We will be in touch.'); }}>Cancel my booking</button></div>}
+          {b.status === 'booked' && (d.can_reschedule || d.can_cancel) && <div className="rk-quiet">
+            {!changeOpen
+              ? <p>Plans changed? {d.can_reschedule && d.slots.length > 0 && <><button className="rk-link" onClick={() => setChangeOpen(true)}>Pick another time</button>{d.can_cancel ? ' or ' : ''}</>}
+                  {d.can_cancel && <button className="rk-link" disabled={busy} onClick={() => { if (confirm('Cancel this booking? The seat will go to another child.')) void act('/cancel', {}, 'Your booking is cancelled. We will be in touch.'); }}>cancel</button>}</p>
+              : <div className="rk-card" style={{ textAlign: 'left' }}><h3 style={{ margin: '0 0 8px', fontSize: 16 }}>Pick another time</h3>{moveForm}<button className="rk-link" style={{ marginTop: 8 }} onClick={() => setChangeOpen(false)}>Keep my current time</button></div>}
+          </div>}
         </div>}
       </main>
     </div>

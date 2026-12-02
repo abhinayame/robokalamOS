@@ -153,8 +153,8 @@ export default function DemoBooking() {
           <div className="bottom">
             {done ? <>
               <dl className="rk-kv" style={{ margin: '0 0 18px' }}><dt>Class</dt><dd>{done.title}</dd><dt>When</dt><dd>{whenLabel(done.starts_at)}</dd>{done.join_url ? <><dt>Join</dt><dd><a href={done.join_url} target="_blank" rel="noreferrer noopener">Open the class link</a></dd></> : done.location ? <><dt>Where</dt><dd>{done.location}</dd></> : null}</dl>
-              {done.manage_url && <a className="rk-btn primary block" href={done.manage_url}>View, change or add to calendar</a>}
-              <p className="rk-note" style={{ marginTop: 10, textAlign: 'center' }}>Keep this link: you can change or cancel your booking with it.</p>
+              {done.manage_url && <a className="rk-btn primary block" href={done.manage_url}>View my booking</a>}
+              <p className="rk-note" style={{ marginTop: 10, textAlign: 'center' }}>We have sent the details to your WhatsApp. See you there!</p>
             </> : waitPos ? <p className="rk-note" style={{ textAlign: 'center' }}>{waitFor ? `${waitFor.title} · ${whenLabel(waitFor.starts_at)}` : ''}</p> : wa ? <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat on WhatsApp now</a> : <p className="rk-note" style={{ textAlign: 'center' }}>We have your details.</p>}
           </div>
         </div>
@@ -208,7 +208,7 @@ export default function DemoBooking() {
         <section className="rk-section" id="book" ref={bookRef}>
           <div className="kicker">{mode === 'wait' ? 'Waitlist' : enquireMode ? 'Talk to us' : 'Book a seat'}</div>
           <h2>{mode === 'wait' ? 'Get the next free seat' : enquireMode ? 'Get a call back' : 'Pick a time that suits you'}</h2>
-          <p className="sub">{mode === 'wait' ? 'No payment now. If a seat opens up, we hold it for you and send you a link.' : enquireMode ? (slots.length ? 'Leave your details and a counsellor will call you to find a good time.' : 'There are no open sessions right now. Leave your details and we will call you when the next one opens.') : 'Takes less than a minute. You can change or cancel online later.'}</p>
+          <p className="sub">{mode === 'wait' ? 'No payment now. If a seat opens up, we hold it for you and send you a link.' : enquireMode ? (slots.length ? 'Leave your details and a counsellor will call you to find a good time.' : 'There are no open sessions right now. Leave your details and we will call you when the next one opens.') : 'Takes less than a minute.'}</p>
           {mode === 'wait' && waitFor ? (
             <div className="rk-card" style={{ maxWidth: 620, margin: '0 auto' }}>
               <div className="rk-summary"><img src={KIKO} alt="" /><div><b>Waitlist: {waitFor.title}</b><div className="rk-meta">{whenLabel(waitFor.starts_at)}{waitFor.waiting ? ` · ${waitFor.waiting} ahead of you` : ' · you will be first in line'}</div></div></div>
@@ -302,7 +302,7 @@ export default function DemoBooking() {
           <div className="rk-faq" style={{ marginTop: 22 }}>
             <details><summary>Does my child need any experience?</summary><p>No. The session starts from the basics, and the trainer guides every step.</p></details>
             {firstPaid && <details><summary>How do I pay, and is it safe?</summary><p>You pay {rupee(firstPaid.price)} online through Razorpay with UPI, card or net banking. We hold your seat for a few minutes while you pay, and you get a receipt. If your child joins a course, the amount is adjusted against the course fee.</p></details>}
-            <details><summary>What if I need to change the time?</summary><p>After booking you get a personal link. Use it to move to another open session, cancel, or add the class to your calendar.</p></details>
+            <details><summary>What if something comes up?</summary><p>Just let us know. Your booking page also has a small link to pick another open time if you really need to.</p></details>
             <details><summary>None of the times work for us. What now?</summary><p>Tap "Get a call back" and a counsellor will call you to find a time{wa ? ', or message us on WhatsApp' : ''}.</p></details>
             <details><summary>What happens after the session?</summary><p>We share what your child built and the course path that fits their grade, and a counsellor can call you if you would like to continue.</p></details>
           </div>

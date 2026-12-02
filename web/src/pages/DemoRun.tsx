@@ -35,7 +35,7 @@ export default function DemoRun() {
           return (
             <div key={k.id} className={`rk-kid ${present ? 'done' : ''}`}>
               <div className="top"><div><div className="name">{k.full_name}</div><div style={{ color: 'var(--rk-muted)', fontSize: 13 }}>{k.grade ? `Grade ${k.grade} · ` : ''}{k.parent_name ?? ''}{k.parent_mobile ? ` · ${k.parent_mobile}` : ''}</div></div>
-                {present && <span className="rk-chip ok">✓ Present</span>}{absent && <span className="rk-chip warn">Absent</span>}</div>
+                {present && <span className="rk-chip ok">✓ Present</span>}{absent && <span className="rk-chip warn">Absent</span>}{!present && !absent && k.confirmed && <span className="rk-chip ok">👍 Confirmed coming</span>}</div>
               {manage && <div className="rk-big">
                 <button className={present ? 'on yes' : ''} disabled={!!busy || present} onClick={() => void go(k.id, () => api.post(`/api/demo/host/bookings/${k.id}/status`, { status: 'attended' }))}>✓ Present</button>
                 <button className={absent ? 'on no' : ''} disabled={!!busy || absent || present} onClick={() => void go(k.id, () => api.post(`/api/demo/host/bookings/${k.id}/status`, { status: 'no_show' }))}>✕ Absent</button>

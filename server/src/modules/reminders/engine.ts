@@ -12,7 +12,7 @@ import { orgInfo } from '../fees/service.js';
 import { appUrl } from '../../lib/appurl.js';
 import { manageUrl } from '../demo/funnel.js';
 
-export const KINDS = ['fee_due', 'fee_overdue', 'class_upcoming', 'absence', 'demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture', 'demo_feedback'] as const;
+export const KINDS = ['fee_due', 'fee_overdue', 'class_upcoming', 'absence', 'demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture', 'demo_feedback', 'demo_enrol_pending'] as const;
 export type Kind = (typeof KINDS)[number];
 const PEOPLE = ['learner_name', 'learner_first_name', 'parent_name', 'org_name', 'batch_name'];
 /** The placeholders a rule's template values may use, per kind. */
@@ -29,6 +29,7 @@ export const TOKENS: Record<Kind, string[]> = {
   demo_unpaid: [...PEOPLE, 'demo_title', 'booking_link', 'next_demo'],
   enquiry_nurture: [...PEOPLE, 'booking_link', 'next_demo'],
   demo_feedback: [...PEOPLE, 'demo_title', 'feedback_link'],
+  demo_enrol_pending: [...PEOPLE, 'course_name', 'enrol_link'],
 };
 export const KIND_INFO: Record<Kind, { label: string; offset_label: string; default_offset: number; description: string }> = {
   fee_due: { label: 'Fee due soon', offset_label: 'days before the due date', default_offset: 3, description: 'Tells the parent an installment is coming up. Sent once per installment.' },
@@ -41,6 +42,7 @@ export const KIND_INFO: Record<Kind, { label: string; offset_label: string; defa
   demo_no_show: { label: 'Missed demo: book again', offset_label: 'hours after marking no-show', default_offset: 2, description: 'Invites a family who missed the demo to pick a new time. Sent once per booking, up to 7 days after.' },
   demo_unpaid: { label: 'Seat not paid', offset_label: 'hours after the seat was released', default_offset: 1, description: 'When a held paid seat was released unpaid, invites the family to book again. Skipped if they booked another seat.' },
   demo_feedback: { label: 'Workshop feedback request', offset_label: 'hours after the workshop ends', default_offset: 3, description: 'Asks families who attended to rate the workshop (0-10). Happy families are shown your Google review link; unhappy ones alert the team. Sent once, up to 3 days after.' },
+  demo_enrol_pending: { label: 'Enrolment not finished', offset_label: 'hours after the enrolment link was made', default_offset: 3, description: 'Nudges a family who started enrolling in a course after the workshop but did not finish paying. Sent once, while the payment link is still open.' },
   enquiry_nurture: { label: 'Enquiry follow-up (not booked yet)', offset_label: 'days after the enquiry', default_offset: 1, description: 'Nudges website enquiries that have not booked a demo. Add one rule per day you want (e.g. 1, 3 and 7). Stops once they book or the lead is closed.' },
 };
 
@@ -117,6 +119,12 @@ async function journeyCandidates(rule: Rule, tz: string, base: Record<string, st
   const sel = `SELECT bk.id, bk.learner_id, s.title, s.starts_at, s.location, s.meeting_url FROM demo_bookings bk JOIN demo_slots s ON s.id = bk.slot_id JOIN learners l ON l.id = bk.learner_id AND l.deleted_at IS NULL`;
   let rows: any[] = [];
   if (rule.kind === 'demo_booked') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'booked' AND s.starts_at > NOW(3) AND COALESCE(bk.paid_at, bk.created_at) <= DATE_SUB(NOW(3), INTERVAL $2 MINUTE) AND COALESCE(bk.paid_at, bk.created_at) >= DATE_SUB(NOW(3), INTERVAL 2 DAY) ORDER BY bk.created_at LIMIT ${LIMIT}`, [o, off], db);
+  else if (rule.kind === 'demo_enrol_pending') {
+    const pend = await query(`SELECT e.id, e.learner_id, e.pay_url, COALESCE(c.name, b.name) AS course_name FROM demo_enrolments e JOIN learners l ON l.id = e.learner_id AND l.deleted_at IS NULL
+        JOIN batches b ON b.id = e.batch_id LEFT JOIN courses c ON c.id = b.course_id
+        WHERE e.org_id = $1 AND e.status = 'pending' AND e.pay_url IS NOT NULL AND e.created_at <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND e.created_at >= DATE_SUB(NOW(3), INTERVAL 3 DAY) ORDER BY e.created_at LIMIT ${LIMIT}`, [o, off], db);
+    return pend.map((r) => ({ key: `demo_enrol_pending:e:${r.id}`, learner_id: r.learner_id, ctx: { ...shared, course_name: r.course_name ?? 'the course', enrol_link: r.pay_url } }));
+  }
   else if (rule.kind === 'demo_feedback') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'attended' AND bk.feedback_at IS NULL AND s.ends_at <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND s.ends_at >= DATE_SUB(NOW(3), INTERVAL 3 DAY) ORDER BY s.ends_at LIMIT ${LIMIT}`, [o, off], db);
   else if (rule.kind === 'demo_followup') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'attended' AND s.ends_at <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND s.ends_at >= DATE_SUB(NOW(3), INTERVAL 7 DAY) ORDER BY s.ends_at LIMIT ${LIMIT}`, [o, off], db);
   else if (rule.kind === 'demo_no_show') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'no_show' AND ${live} AND COALESCE(bk.status_changed_at, s.ends_at) <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND COALESCE(bk.status_changed_at, s.ends_at) >= DATE_SUB(NOW(3), INTERVAL 7 DAY) ORDER BY bk.id LIMIT ${LIMIT}`, [o, off], db);
@@ -273,7 +281,7 @@ async function fallbackCreator(orgId: string, db: Db) {
 
 /** Every enabled rule, once. Errors in one rule never stop the others. */
 /** Demo-funnel kinds (Phase 24). Only these run when WhatsApp is not connected, so other rules behave exactly as before. */
-export const DEMO_KINDS: readonly Kind[] = ['demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture', 'demo_feedback'];
+export const DEMO_KINDS: readonly Kind[] = ['demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture', 'demo_feedback', 'demo_enrol_pending'];
 export async function runAllRules(onlyKinds?: readonly Kind[]) {
   const p = new Params();
   const kindFilter = onlyKinds ? `AND r.kind IN ${p.in([...onlyKinds])}` : '';

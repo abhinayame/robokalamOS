@@ -106,7 +106,7 @@ export async function applyDemoPayment(db: Db, linkId: string, pay: { id: string
   if (parent?.email && emailConfigured()) {
     await queueMessage({ orgId: b.org_id, orgName: brand.name, color: brand.color, to: parent.email, toName: parent.full_name, subject: `Confirmed: ${b.title}`, category: 'transactional', learnerId: b.learner_id, dedupeKey: `demo-paid:${b.id}`,
       paragraphs: [`Hi ${parent.full_name}, thank you! ${child?.full_name ?? 'Your child'}'s seat is confirmed.`, `${b.title} · ${fmtWhen(b.starts_at, brand.tz)}`, b.meeting_url ? 'The online link is on your booking page.' : (b.location ? `Where: ${b.location}` : 'We will share the details before the class.'), `Paid ${rupees(Number(pay.amount) || Number(b.amount_paise))} · receipt ${payment.receipt_no}.`],
-      button: { label: 'View or change my booking', url: manageUrl(b.id) } }, db);
+      button: { label: 'View my booking', url: manageUrl(b.id) } }, db);
   }
   await alertTeam(db, b.org_id, { key: `paid:${b.id}`, subject: `💰 Demo paid: ${child?.full_name ?? 'a child'} — ${b.title}`, paragraphs: [`${rupees(Number(pay.amount) || Number(b.amount_paise))} received (receipt ${payment.receipt_no}).`, `${b.title} · ${fmtWhen(b.starts_at, brand.tz)}`, `Parent: ${parent?.full_name ?? '—'} · ${parent?.mobile ?? ''}`], link: `${appUrl()}/learners/${b.learner_id}` });
   await (await import('./ads.js')).trackAd(db, { orgId: b.org_id, eventId: `paid:${b.id}`, name: 'paid', valuePaise: Number(pay.amount) || Number(b.amount_paise), learnerId: b.learner_id, adIds: b.ad_ids });
@@ -233,7 +233,7 @@ publicFunnel.post('/demo/:slug/enquire', limit('demo enquiry', 6), wrap(async (r
 
 /** What a parent sees on the self-service page. Only this booking, nothing about anyone else. */
 async function loadManaged(bookingId: string) {
-  return queryOne(`SELECT b.id, b.org_id, b.learner_id, b.status, b.payment_status, b.amount_paise, b.hold_expires_at, b.pay_url, b.paid_at, b.reschedule_count, b.slot_id,
+  return queryOne(`SELECT b.id, b.org_id, b.learner_id, b.status, b.payment_status, b.amount_paise, b.hold_expires_at, b.pay_url, b.paid_at, b.reschedule_count, b.slot_id, b.confirmed_at,
       s.title, s.starts_at, s.ends_at, s.meeting_url, s.location, s.price_paise, s.course_id, l.full_name AS child, o.slug, COALESCE(o.brand_app_name, o.name) AS org_name, o.timezone
     FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id JOIN learners l ON l.id = b.learner_id JOIN organizations o ON o.id = b.org_id WHERE b.id = $1`, [bookingId]);
 }
@@ -254,7 +254,7 @@ publicFunnel.get('/demo/manage/:token', wrap(async (req, res) => {
     ...extra,
     organization: m.org_name, slug: m.slug, child_first_name: String(m.child).split(/\s+/)[0],
     booking: { status: m.status, payment_status: m.payment_status, amount: Number(m.amount_paise) / 100, title: m.title, starts_at: m.starts_at, ends_at: m.ends_at, online: !!m.meeting_url, location: m.location,
-      join_url: live && m.payment_status !== 'pending' ? m.meeting_url : null, pay_url: m.status === 'pending_payment' && m.pay_url && new Date(m.hold_expires_at).getTime() > Date.now() ? m.pay_url : null, hold_expires_at: m.status === 'pending_payment' ? m.hold_expires_at : null },
+      join_url: live && m.payment_status !== 'pending' ? m.meeting_url : null, pay_url: m.status === 'pending_payment' && m.pay_url && new Date(m.hold_expires_at).getTime() > Date.now() ? m.pay_url : null, hold_expires_at: m.status === 'pending_payment' ? m.hold_expires_at : null, confirmed: !!m.confirmed_at },
     can_reschedule: canReschedule(m), can_cancel: m.status === 'booked' && new Date(m.starts_at).getTime() > Date.now(), slots: slots.map((s) => ({ ...s, online: !!s.online, seats_left: Number(s.seats_left) })),
     next_step: m.status === 'attended' ? { courses, already_requested: asked } : null,
   });
@@ -284,21 +284,42 @@ publicFunnel.post('/demo/manage/:token/reschedule', limit('demo change', 10), wr
   ok(res, out);
 }));
 
+/** The family cancels (booking page link, or "Can't make it" on WhatsApp): the seat goes back (the waitlist picks it up) and the counsellor follows up. */
+export async function cancelByParent(db: Db, id: string, via: 'page' | 'whatsapp') {
+  const m = await queryOne(`SELECT b.*, s.starts_at, s.title FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id WHERE b.id = $1 FOR UPDATE`, [id], db);
+  if (!m) throw notFound('Booking');
+  if (m.status !== 'booked' || new Date(m.starts_at).getTime() < Date.now()) throw conflict('This booking cannot be cancelled online.', 'CANNOT_CANCEL');
+  await exec(`UPDATE demo_bookings SET status = 'cancelled', status_changed_at = NOW(3) WHERE id = $1`, [id], db);
+  await logCrmActivity(db, { orgId: m.org_id, learnerId: m.learner_id, type: 'note', description: `Parent cancelled the demo "${m.title}"${via === 'whatsapp' ? ' on WhatsApp' : ''}${m.payment_status === 'paid' ? ` (paid ${rupees(Number(m.amount_paise))}: refund or keep as credit)` : ''}`, staffId: null });
+  const lead = await queryOne(`SELECT counsellor_user_id FROM crm_leads WHERE learner_id = $1 AND lead_status NOT IN ('converted','not_interested','lost')`, [m.learner_id], db);
+  if (lead?.counsellor_user_id) await createFollowUp(db, { orgId: m.org_id, learnerId: m.learner_id, assignedTo: lead.counsellor_user_id, dueAt: new Date(Date.now() + 3600_000), note: m.payment_status === 'paid' ? `Cancelled a paid demo: offer another slot, or refund ${rupees(Number(m.amount_paise))}` : 'Cancelled the demo: offer another slot', actorId: lead.counsellor_user_id, quiet: true });
+  const child = await queryOne(`SELECT full_name FROM learners WHERE id = $1`, [m.learner_id], db);
+  await alertTeam(db, m.org_id, { key: `cancel:${id}`, subject: `Demo cancelled by parent: ${child?.full_name ?? ''} — ${m.title}`, paragraphs: [m.payment_status === 'paid' ? `They paid ${rupees(Number(m.amount_paise))}. Offer another slot or refund it (Fees → Payments).` : 'Offer another slot.'], link: `${appUrl()}/learners/${m.learner_id}` });
+  await audit({ orgId: m.org_id, actor: null, action: 'demo.booking_cancelled_by_parent', entityType: 'demo_booking', entityId: id, next: { via } }, db);
+  return m;
+}
+
 publicFunnel.post('/demo/manage/:token/cancel', limit('demo change', 10), wrap(async (req, res) => {
   const id = parseManageToken(String(req.params.token)); if (!id) throw notFound('Booking');
-  await tx(async (db) => {
-    const m = await queryOne(`SELECT b.*, s.starts_at, s.title FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id WHERE b.id = $1 FOR UPDATE`, [id], db);
-    if (!m) throw notFound('Booking');
-    if (m.status !== 'booked' || new Date(m.starts_at).getTime() < Date.now()) throw conflict('This booking cannot be cancelled online.', 'CANNOT_CANCEL');
-    await exec(`UPDATE demo_bookings SET status = 'cancelled', status_changed_at = NOW(3) WHERE id = $1`, [id], db);
-    await logCrmActivity(db, { orgId: m.org_id, learnerId: m.learner_id, type: 'note', description: `Parent cancelled the demo "${m.title}"${m.payment_status === 'paid' ? ` (paid ${rupees(Number(m.amount_paise))}: refund or keep as credit)` : ''}`, staffId: null });
-    const lead = await queryOne(`SELECT counsellor_user_id FROM crm_leads WHERE learner_id = $1 AND lead_status NOT IN ('converted','not_interested','lost')`, [m.learner_id], db);
-    if (lead?.counsellor_user_id) await createFollowUp(db, { orgId: m.org_id, learnerId: m.learner_id, assignedTo: lead.counsellor_user_id, dueAt: new Date(Date.now() + 3600_000), note: m.payment_status === 'paid' ? `Cancelled a paid demo: offer another slot, or refund ${rupees(Number(m.amount_paise))}` : 'Cancelled the demo: offer another slot', actorId: lead.counsellor_user_id, quiet: true });
-    const child = await queryOne(`SELECT full_name FROM learners WHERE id = $1`, [m.learner_id], db);
-    await alertTeam(db, m.org_id, { key: `cancel:${id}`, subject: `Demo cancelled by parent: ${child?.full_name ?? ''} — ${m.title}`, paragraphs: [m.payment_status === 'paid' ? `They paid ${rupees(Number(m.amount_paise))}. Offer another slot or refund it (Fees → Payments).` : 'Offer another slot.'], link: `${appUrl()}/learners/${m.learner_id}` });
-    await audit({ orgId: m.org_id, actor: null, action: 'demo.booking_cancelled_by_parent', entityType: 'demo_booking', entityId: id }, db);
-  });
+  await tx((db) => cancelByParent(db, id, 'page'));
   ok(res, { cancelled: true });
+}));
+
+/** "We'll be there": the family confirms a live booking (page button or WhatsApp tap). Idempotent. */
+export async function confirmBooking(db: Db, id: string, via: 'page' | 'whatsapp' | 'staff') {
+  const m = await queryOne(`SELECT b.id, b.org_id, b.learner_id, b.status, b.confirmed_at, s.starts_at, s.title FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id WHERE b.id = $1 FOR UPDATE`, [id], db);
+  if (!m || m.status !== 'booked' || new Date(m.starts_at).getTime() < Date.now()) return null;
+  if (!m.confirmed_at) {
+    await exec(`UPDATE demo_bookings SET confirmed_at = NOW(3), confirm_via = $2 WHERE id = $1`, [id, via], db);
+    await logCrmActivity(db, { orgId: m.org_id, learnerId: m.learner_id, type: 'note', description: `Confirmed they are coming to "${m.title}"${via === 'whatsapp' ? ' (WhatsApp)' : via === 'page' ? ' (booking page)' : ''}`, staffId: null });
+  }
+  return m;
+}
+publicFunnel.post('/demo/manage/:token/confirm', limit('demo change', 10), wrap(async (req, res) => {
+  const id = parseManageToken(String(req.params.token)); if (!id) throw notFound('Booking');
+  const m = await tx((db) => confirmBooking(db, id, 'page'));
+  if (!m) throw conflict('This booking cannot be confirmed now.', 'CANNOT_CONFIRM');
+  ok(res, { confirmed: true });
 }));
 
 publicFunnel.post('/demo/manage/:token/next-step', limit('demo change', 10), wrap(async (req, res) => {
@@ -363,6 +384,7 @@ const JOURNEY: { name: string; kind: string; offset: number; subject: string; bo
   { name: 'Demo journey: missed demo, book again', kind: 'demo_no_show', offset: 2, subject: 'We missed {learner_first_name} today', body: 'Hi {parent_name}, we missed {learner_first_name} at "{demo_title}". No problem: pick another time here: {manage_link}' },
   { name: 'Demo journey: seat not paid', kind: 'demo_unpaid', offset: 1, subject: '{learner_first_name}\'s seat was released', body: 'Hi {parent_name}, the seat we held for {learner_first_name} was released because the payment did not go through. You can book again here: {booking_link}' },
   { name: 'Demo journey: how was the workshop?', kind: 'demo_feedback', offset: 3, subject: 'How was {learner_first_name}\'s workshop?', body: 'Hi {parent_name}, thank you for coming to "{demo_title}"! How was it? It takes 10 seconds: {feedback_link}' },
+  { name: 'Demo journey: finish enrolling', kind: 'demo_enrol_pending', offset: 3, subject: '{learner_first_name}\'s seat in {course_name} is waiting', body: 'Hi {parent_name}, you started enrolling {learner_first_name} in {course_name}. The seat is still held for you: finish here {enrol_link}\n\nReply to this e-mail if you have any questions.' },
   { name: 'Demo journey: enquiry day 1', kind: 'enquiry_nurture', offset: 1, subject: 'A hands-on demo for {learner_first_name}', body: 'Hi {parent_name}, thank you for your interest in {org_name}. In our demo class {learner_first_name} builds and codes something real.\n\nNext session: {next_demo}. Book a seat: {booking_link}' },
   { name: 'Demo journey: enquiry day 3', kind: 'enquiry_nurture', offset: 3, subject: 'Seats are filling up', body: 'Hi {parent_name}, seats for our next demo ({next_demo}) are filling up. Reserve {learner_first_name}\'s seat: {booking_link}' },
   { name: 'Demo journey: enquiry day 7', kind: 'enquiry_nurture', offset: 7, subject: 'Come and see our lab', body: 'Hi {parent_name}, still deciding? You are welcome to visit us and see the robots. Or book the next demo for {learner_first_name}: {booking_link}' },

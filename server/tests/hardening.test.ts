@@ -48,6 +48,7 @@ describe('every route says who may call it', () => {
     'modules/demo/funnel.ts: POST /demo/:slug/enquire': 'public by design (Phase 24): honeypot, 6/min per IP, 4 per phone per day; only for schools that switched the page on; returns nothing about people on file',
     'modules/demo/funnel.ts: GET /demo/manage/:token': 'public by design: HMAC-signed link for one booking; shows only that booking and the child\'s first name',
     'modules/demo/funnel.ts: POST /demo/manage/:token/reschedule': 'public by design: HMAC-signed link for one booking; same-price open slots only, at most 2 moves, row locks',
+    'modules/demo/funnel.ts: POST /demo/manage/:token/confirm': 'public by design: HMAC-signed link for one booking; only marks a future booking as confirmed',
     'modules/demo/funnel.ts: POST /demo/manage/:token/cancel': 'public by design: HMAC-signed link for one booking; only a future confirmed booking',
     'modules/demo/funnel.ts: POST /demo/manage/:token/next-step': 'public by design: HMAC-signed link for one booking; only after attending; creates a follow-up for staff',
     'modules/demo/funnel.ts: GET /demo/manage/:token/calendar.ics': 'public by design: HMAC-signed link for one booking; the event of that booking only',
