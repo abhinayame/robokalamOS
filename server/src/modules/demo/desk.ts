@@ -215,23 +215,33 @@ staffDesk.get('/capacity', wrap(async (req, res) => {
     clashes: clashes.map((c) => ({ ...c, text: `${c.host_name} has "${c.title}" at ${fmt(c.starts_at, zone, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })} but also teaches ${c.batch_name}${c.class_title ? ` (${c.class_title})` : ''} then` })) });
 }));
 
-// ------------------------------------------------------------------ WhatsApp journey (AiSensy)
-/** Ready-to-submit WhatsApp templates for the demo journey. The {{n}} placeholders map, in order, to the tokens. */
+// ------------------------------------------------------------------ WhatsApp journey (Meta Cloud API or AiSensy)
+/**
+ * Ready-to-submit WhatsApp templates for the demo journey. The {{n}} placeholders map, in order, to the tokens. Each body ends with text, not a
+ * variable, because Meta rejects templates that end on one. `template` is the suggested template name to submit (and to save here).
+ */
 export const WA_JOURNEY = [
   { key: 'booked', kind: 'demo_booked', offset: 0, label: 'Booking confirmed', use_case: 'event_reminder',
-    body: 'Hi {{1}}, {{2}}\'s seat is confirmed for "{{3}}" on {{4}} at {{5}} ({{6}}). To change or cancel: {{7}}', tokens: ['parent_name', 'learner_first_name', 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link'] },
+    template: 'demo_booking_confirmed',
+    body: 'Hi {{1}}, {{2}}\'s seat is confirmed for "{{3}}" on {{4}} at {{5}} ({{6}}). To change or cancel your booking, use this link: {{7}}. See you there!', tokens: ['parent_name', 'learner_first_name', 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link'] },
   { key: 'day_before', kind: 'demo_upcoming', offset: 24, label: 'Reminder the day before', use_case: 'event_reminder',
-    body: 'Hi {{1}}, a reminder: {{2}}\'s demo "{{3}}" is tomorrow, {{4}} at {{5}}. Need another time? {{6}}', tokens: ['parent_name', 'learner_first_name', 'demo_title', 'demo_date', 'demo_time', 'manage_link'] },
+    template: 'demo_reminder_day_before',
+    body: 'Hi {{1}}, a reminder: {{2}}\'s demo "{{3}}" is tomorrow, {{4}} at {{5}}. Need another time? Change it here: {{6}}. We look forward to seeing you!', tokens: ['parent_name', 'learner_first_name', 'demo_title', 'demo_date', 'demo_time', 'manage_link'] },
   { key: 'two_hours', kind: 'demo_upcoming', offset: 2, label: 'Reminder 2 hours before (with map)', use_case: 'event_reminder',
+    template: 'demo_reminder_2_hours',
     body: 'Hi {{1}}, see you soon! {{2}}\'s demo starts at {{3}} today. Directions: {{4}}. Please come 10 minutes early.', tokens: ['parent_name', 'learner_first_name', 'demo_time', 'map_link'] },
   { key: 'thanks', kind: 'demo_followup', offset: 2, label: 'Thank you and next step', use_case: 'follow_up',
-    body: 'Hi {{1}}, thank you for coming! {{2}} did great today. See the course we recommend and book a seat: {{3}}', tokens: ['parent_name', 'learner_first_name', 'next_step_link'] },
+    template: 'demo_thank_you_next_step',
+    body: 'Hi {{1}}, thank you for coming! {{2}} did great today. See the course we recommend and book a seat here: {{3}}. Reply to this message if you have any questions.', tokens: ['parent_name', 'learner_first_name', 'next_step_link'] },
   { key: 'missed', kind: 'demo_no_show', offset: 2, label: 'Missed the demo', use_case: 'follow_up',
-    body: 'Hi {{1}}, we missed {{2}} today. No problem: pick another time here: {{3}}', tokens: ['parent_name', 'learner_first_name', 'manage_link'] },
+    template: 'demo_missed',
+    body: 'Hi {{1}}, we missed {{2}} today. No problem, you can pick another time here: {{3}}. We hope to see you soon!', tokens: ['parent_name', 'learner_first_name', 'manage_link'] },
   { key: 'unpaid', kind: 'demo_unpaid', offset: 1, label: 'Seat not paid', use_case: 'follow_up',
-    body: 'Hi {{1}}, the seat we held for {{2}} was released because the payment did not go through. Book again here: {{3}}', tokens: ['parent_name', 'learner_first_name', 'booking_link'] },
+    template: 'demo_seat_not_paid',
+    body: 'Hi {{1}}, the seat we held for {{2}} was released because the payment did not go through. You can book again here: {{3}}. Reply here if you need any help.', tokens: ['parent_name', 'learner_first_name', 'booking_link'] },
   { key: 'feedback', kind: 'demo_feedback', offset: 3, label: 'How was the workshop?', use_case: 'follow_up',
-    body: 'Hi {{1}}, how was {{2}}\'s workshop? Tell us in 10 seconds: {{3}}', tokens: ['parent_name', 'learner_first_name', 'feedback_link'] },
+    template: 'demo_feedback',
+    body: 'Hi {{1}}, how was {{2}}\'s workshop? Tell us in 10 seconds here: {{3}}. Thank you for helping us improve!', tokens: ['parent_name', 'learner_first_name', 'feedback_link'] },
 ] as const;
 const TOKEN_LABEL: Record<string, string> = { parent_name: 'Parent name', learner_first_name: 'Child first name', demo_title: 'Session', demo_date: 'Date', demo_time: 'Time', demo_where: 'Place', manage_link: 'Booking link', map_link: 'Map link', next_step_link: 'Next-step link', booking_link: 'Booking page link', feedback_link: 'Feedback link' };
 const waRuleName = (label: string) => `Demo WhatsApp: ${label}`;
@@ -240,10 +250,10 @@ staffDesk.get('/whatsapp-journey', wrap(async (req, res) => {
   const orgId = orgIdOf(req);
   const rules = await query(`SELECT r.name, r.enabled, t.aisensy_campaign_name FROM reminder_rules r LEFT JOIN whatsapp_templates t ON t.id = r.template_id WHERE r.org_id = $1 AND r.channel = 'whatsapp' AND r.name LIKE 'Demo WhatsApp: %'`, [orgId]);
   const { isConfigured } = await import('../comms/aisensy.js');
-  ok(res, { whatsapp_configured: isConfigured(), messages: WA_JOURNEY.map((m) => { const r = rules.find((x) => x.name === waRuleName(m.label)); return { key: m.key, label: m.label, body: m.body, variables: m.tokens.map((t) => TOKEN_LABEL[t] ?? t), set_up: !!r, enabled: !!r?.enabled, campaign: r?.aisensy_campaign_name ?? null }; }) });
+  ok(res, { whatsapp_configured: isConfigured(), messages: WA_JOURNEY.map((m) => { const r = rules.find((x) => x.name === waRuleName(m.label)); return { key: m.key, label: m.label, template: m.template, body: m.body, variables: m.tokens.map((t) => TOKEN_LABEL[t] ?? t), set_up: !!r, enabled: !!r?.enabled, campaign: r?.aisensy_campaign_name ?? null }; }) });
 }));
 staffDesk.post('/whatsapp-journey', requirePerm('comms:manage'), wrap(async (req, res) => {
-  const b = parse(z.object({ items: z.array(z.object({ key: z.string(), campaign: z.string().trim().min(2).max(160).regex(/^[\w .-]+$/, 'Use the campaign name exactly as in AiSensy.') })).min(1).max(10) }), req.body);
+  const b = parse(z.object({ items: z.array(z.object({ key: z.string(), campaign: z.string().trim().min(2).max(160).regex(/^[\w .-]+$/, 'Use the template name exactly as approved (letters, digits and underscores).') })).min(1).max(10) }), req.body);
   const orgId = orgIdOf(req); const done: string[] = [];
   for (const it of b.items) {
     const m = WA_JOURNEY.find((x) => x.key === it.key); if (!m) continue;

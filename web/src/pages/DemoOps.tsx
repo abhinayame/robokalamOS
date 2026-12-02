@@ -67,19 +67,20 @@ export function WhatsAppJourney({ comms }: { comms: boolean }) {
     </div>
     {open && <div style={{ marginTop: 12 }}>
       <ol style={{ margin: '0 0 12px', paddingLeft: 18, color: 'var(--rk-ink-soft)', fontSize: 13.5 }}>
-        <li>In AiSensy, create a <b>Utility</b> template for each message below with exactly this text, and submit it for approval.</li>
-        <li>Once approved, create an <b>API campaign</b> for it in AiSensy and paste the campaign name here.</li>
-        <li>Save. The OS registers the templates and switches the WhatsApp reminders on (sent 8 am to 9 pm).</li>
+        <li>In WhatsApp Manager (or AiSensy), create a <b>Utility</b> template in <b>English</b> for each message below, with the suggested name and exactly this text, and submit it for approval.</li>
+        <li>Once it is approved, enter its name here. With AiSensy, enter the name of the API campaign you made for it instead.</li>
+        <li>Save. The OS switches that WhatsApp message on (sent 8 am to 9 pm).</li>
       </ol>
       <div style={{ display: 'grid', gap: 10 }}>{d.messages.map((m: any) => (
         <div key={m.key} className="rk-wkc" style={{ gap: 6 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}><b>{m.label}</b>{m.set_up && <span className="rk-chip ok">✓ {m.campaign}</span>}</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}><span><b>{m.label}</b> <code style={{ fontSize: 12.5, color: 'var(--rk-muted)' }}>{m.template}</code></span>{m.set_up && <span className="rk-chip ok">✓ {m.campaign}</span>}</div>
           <div style={{ fontSize: 13.5, background: '#f7f5ff', borderRadius: 12, padding: '8px 10px', fontFamily: 'ui-monospace, Menlo, monospace' }}>{m.body}</div>
           <div style={{ fontSize: 12, color: 'var(--rk-muted)' }}>{m.variables.map((v: string, i: number) => `{{${i + 1}}} ${v}`).join(' · ')}</div>
           <div style={{ display: 'flex', gap: 6 }}><button type="button" className="rk-btn ghost xs" onClick={() => { navigator.clipboard?.writeText(m.body); toast('Template text copied.'); }}>Copy text</button>
-            {comms && <input className="rk-input" style={{ height: 34, flex: 1 }} placeholder={m.campaign ?? 'AiSensy campaign name'} value={names[m.key] ?? ''} onChange={(e) => setNames({ ...names, [m.key]: e.target.value })} />}</div>
+            {comms && <input className="rk-input" style={{ height: 34, flex: 1 }} placeholder={m.campaign ?? m.template} value={names[m.key] ?? ''} onChange={(e) => setNames({ ...names, [m.key]: e.target.value })} />}</div>
         </div>))}</div>
       {err && <div className="rk-alert bad" style={{ marginTop: 10 }}>{err}</div>}
+      {comms && <button type="button" className="rk-btn ghost sm" style={{ marginTop: 10, marginRight: 8 }} onClick={() => setNames(Object.fromEntries(d.messages.filter((m: any) => !m.set_up).map((m: any) => [m.key, m.template])))}>Fill in suggested names</button>}
       {comms && <button className="rk-btn primary sm" style={{ marginTop: 10 }} disabled={busy || !Object.values(names).some((v) => v.trim())} onClick={() => run(async () => {
         setErr(''); try { const r = (await api.post('/api/demo/whatsapp-journey', { items: Object.entries(names).filter(([, v]) => v.trim()).map(([key, campaign]) => ({ key, campaign: campaign.trim() })) })).data; setNames({}); q.reload(); toast(`${r.set_up.length} WhatsApp message${r.set_up.length === 1 ? '' : 's'} switched on.`); } catch (e) { setErr(friendly(e)); throw e; } })}>Save campaign names</button>}
     </div>}
