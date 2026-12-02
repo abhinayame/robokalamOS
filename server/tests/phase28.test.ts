@@ -107,6 +107,11 @@ describe('WhatsApp journey', () => {
     const r = await admin.post('/api/demo/whatsapp-journey', { items: [{ key: 'booked', campaign: 'demo_booked_v1' }, { key: 'two_hours', campaign: 'demo_reminder_2h_v1' }] });
     expect(r.status, JSON.stringify(r.body)).toBe(200); expect(r.body.data.set_up).toHaveLength(2);
     const g = (await admin.get('/api/demo/whatsapp-journey')).body.data.messages;
+    for (const m of g) {   // Meta-ready: a valid template name, numbered variables matching the tokens, and never ending on a variable
+      expect(m.template).toMatch(/^[a-z0-9_]+$/);
+      expect(m.body.match(/\{\{\d+\}\}/g)).toHaveLength(m.variables.length);
+      expect(m.body.trim()).not.toMatch(/\}\}\W*$/);
+    }
     expect(g.find((m: any) => m.key === 'two_hours')).toMatchObject({ set_up: true, campaign: 'demo_reminder_2h_v1' }); expect(g.find((m: any) => m.key === 'thanks').set_up).toBe(false);
     const rule = await queryOne(`SELECT r.id, r.channel, r.offset_value, t.variable_names FROM reminder_rules r JOIN whatsapp_templates t ON t.id = r.template_id WHERE r.org_id = $1 AND r.name = 'Demo WhatsApp: Reminder 2 hours before (with map)'`, [w.orgId]);
     expect(rule).toMatchObject({ channel: 'whatsapp', offset_value: 2 });
