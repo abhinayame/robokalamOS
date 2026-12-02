@@ -76,6 +76,30 @@ export class MetaProvider implements WhatsAppProvider {
   }
 }
 
+/**
+ * Phase 29: a free-form reply inside the 24-hour window that opens when a person messages us (Meta Cloud API only; AiSensy has no
+ * equivalent here). Plain text, or a list of up to 10 choices. Tests swap the sender with setSessionSender.
+ */
+export type SessionMessage = { type: 'text'; text: string } | { type: 'list'; body: string; button: string; rows: { id: string; title: string; description?: string }[] };
+const metaReady = () => isMeta() && !!(env.META_WA_TOKEN && env.META_PHONE_NUMBER_ID);
+const metaSession = async (to: string, m: SessionMessage): Promise<SendResult> => {
+  if (!metaReady()) return { ok: false, retriable: false, code: 'NOT_CONFIGURED', message: 'Replies need the WhatsApp Cloud API.' };
+  const payload = m.type === 'text'
+    ? { type: 'text', text: { body: m.text.slice(0, 4000), preview_url: true } }
+    : { type: 'interactive', interactive: { type: 'list', body: { text: m.body.slice(0, 1000) }, action: { button: m.button.slice(0, 20), sections: [{ title: 'Choose one', rows: m.rows.slice(0, 10).map((r) => ({ id: r.id.slice(0, 200), title: r.title.slice(0, 24), ...(r.description ? { description: r.description.slice(0, 72) } : {}) })) }] } } };
+  try {
+    const res = await fetch(`${env.META_API_BASE}/${env.META_API_VERSION}/${env.META_PHONE_NUMBER_ID}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.META_WA_TOKEN}` }, body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: to.replace(/\D/g, ''), ...payload }), signal: AbortSignal.timeout(15_000) });
+    const j: any = await res.json().catch(() => null);
+    if (res.ok && j?.messages?.[0]?.id) return { ok: true, providerId: String(j.messages[0].id) };
+    return { ok: false, retriable: res.status >= 500, code: j?.error?.code ? `META_${j.error.code}` : `HTTP_${res.status}`, message: redact(String(j?.error?.message ?? `HTTP ${res.status}`)) };
+  } catch (e: any) { return { ok: false, retriable: true, code: 'NETWORK', message: redact(String(e?.message ?? 'Network error')) }; }
+};
+let sessionSender: (to: string, m: SessionMessage) => Promise<SendResult> = metaSession;
+export const sendSessionMessage = (to: string, m: SessionMessage) => sessionSender(to, m);
+export const sessionReplies = () => metaReady() || sessionSender !== metaSession;
+/** Tests inject a fake; production never calls this. */
+export function setSessionSender(f: ((to: string, m: SessionMessage) => Promise<SendResult>) | null) { sessionSender = f ?? metaSession; }
+
 const builtIn = (): WhatsAppProvider => (isMeta() ? new MetaProvider() : new AiSensyProvider());
 let provider: WhatsAppProvider = builtIn();
 export const getProvider = () => provider;

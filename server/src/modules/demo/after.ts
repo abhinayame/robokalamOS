@@ -1,3 +1,4 @@
+import { leadScore } from './score.js';
 import crypto from 'node:crypto';
 import express, { Router } from 'express';
 import { z } from 'zod';
@@ -255,7 +256,10 @@ staffAfter.get('/queue', wrap(async (req, res) => {
       (SELECT MIN(f.due_at) FROM follow_ups f WHERE f.learner_id = l.id AND f.status = 'open') AS follow_up_due,
       (SELECT MAX(a.occurred_at) FROM crm_activities a WHERE a.learner_id = l.id AND a.type IN ('called_parent','called_learner','whatsapp_sent')) AS last_contact,
       (SELECT MAX(a.occurred_at) FROM crm_activities a WHERE a.learner_id = l.id AND a.type = 'follow_up' AND a.description LIKE 'Asked for the next step%') AS asked_at,
-      bk.id AS booking_id, bk.status AS booking_status, bk.payment_status, bk.amount_paise, bk.trainer_interests, bk.requested_batch_id, s.title AS slot_title, s.starts_at, s.ends_at, rb.name AS requested_batch, o.demo_credit_days
+      bk.id AS booking_id, bk.status AS booking_status, bk.payment_status, bk.amount_paise, bk.trainer_interests, bk.requested_batch_id, s.title AS slot_title, s.starts_at, s.ends_at, rb.name AS requested_batch, o.demo_credit_days,
+      bk.source, bk.partner_id, bk.ad_ids IS NOT NULL AS has_ads, bk.grade, bk.feedback_score, bk.confirmed_at IS NOT NULL AS confirmed,
+      EXISTS (SELECT 1 FROM crm_activities a WHERE a.learner_id = l.id AND a.type = 'whatsapp_reply') AS replied,
+      EXISTS (SELECT 1 FROM demo_enrolments e WHERE e.learner_id = l.id AND e.status IN ('pending','failed','expired')) AS enrol_started
     FROM crm_leads cl JOIN learners l ON l.id = cl.learner_id AND l.deleted_at IS NULL JOIN organizations o ON o.id = cl.org_id LEFT JOIN users u ON u.id = cl.counsellor_user_id
     LEFT JOIN demo_bookings bk ON bk.id = (SELECT b2.id FROM demo_bookings b2 JOIN demo_slots s2 ON s2.id = b2.slot_id WHERE b2.learner_id = cl.learner_id ORDER BY s2.starts_at DESC LIMIT 1)
     LEFT JOIN demo_slots s ON s.id = bk.slot_id LEFT JOIN batches rb ON rb.id = bk.requested_batch_id
@@ -282,9 +286,12 @@ staffAfter.get('/queue', wrap(async (req, res) => {
     if (r.temperature === 'hot') add(15, 'Hot lead');
     const interests = String(r.trainer_interests ?? '').split(',').filter(Boolean);
     if (last && now - last < day) score -= 40;                                 // called in the last day: let it rest
-    return { learner_id: r.learner_id, child: r.full_name, parent_name: r.parent_name, parent_mobile: r.parent_mobile, lead_status: r.lead_status, temperature: r.temperature, counsellor: r.counsellor,
+    const fit = leadScore({ source: r.source, partner_id: r.partner_id, has_ads: !!r.has_ads, grade: r.grade == null ? null : Number(r.grade), booking_status: r.booking_status, payment_status: r.payment_status,
+      feedback_score: r.feedback_score == null ? null : Number(r.feedback_score), confirmed: !!r.confirmed, asked_next_step: !!r.asked_at, replied: !!r.replied, enrol_started: !!r.enrol_started, temperature: r.temperature });
+    if (fit.hot) score += 10;                                                  // a likely family edges ahead of an equally urgent one
+    return { lead_score: fit.score, hot: fit.hot, signals: fit.signals, booking_id: r.booking_id ?? null, learner_id: r.learner_id, child: r.full_name, parent_name: r.parent_name, parent_mobile: r.parent_mobile, lead_status: r.lead_status, temperature: r.temperature, counsellor: r.counsellor,
       score, reasons: why, script: SCRIPTS[script], workshop: r.slot_title ? { title: r.slot_title, starts_at: r.starts_at, status: r.booking_status } : null, interests, last_contact: r.last_contact, follow_up_due: r.follow_up_due };
-  }).filter((r) => r.score > 0).sort((a, b) => b.score - a.score).slice(0, 100);
+  }).filter((r) => r.score > 0).sort((a, b) => b.score - a.score || b.lead_score - a.lead_score).slice(0, 100);
   ok(res, out);
 }));
 

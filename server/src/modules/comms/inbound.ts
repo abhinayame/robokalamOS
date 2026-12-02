@@ -5,7 +5,7 @@ import { changeStatus } from '../crm/routes.js';
 import { createFollowUp, logCrmActivity } from '../crm/service.js';
 
 export type Intent = 'stop' | 'start' | 'interested' | 'other';
-export interface InboundMessage { providerId: string; phone: string; text: string }
+export interface InboundMessage { providerId: string; phone: string; text: string; replyId?: string | null; name?: string | null }
 
 /** Plain keywords only: a message is a STOP only when that is all it says, so "please don't stop the class" is never an opt-out. */
 export function classify(text: string): Intent {
@@ -29,13 +29,22 @@ async function who(e164: string, db: Db): Promise<Match[]> {
  * is logged on the lead (if there is one) and shown in the Replies tab. A repeat of the same provider message is ignored.
  */
 export async function processInbound(messages: InboundMessage[]) {
-  const out = { received: messages.length, duplicate: 0, opted_out: 0, opted_in: 0, lead_updates: 0, logged: 0 };
+  const out = { received: messages.length, duplicate: 0, opted_out: 0, opted_in: 0, lead_updates: 0, logged: 0, demo: 0, replied: 0 };
   for (const m of messages) {
     const digits = m.phone.replace(/\D/g, ''); if (digits.length < 10) { out.logged++; continue; }
     const e164 = `+${digits}`; const intent = classify(m.text); const key = `meta-in:${m.providerId}`.slice(0, 190);
+    const fresh = await tx(async (db) => {
+      try { await exec(`INSERT INTO webhook_events (provider, event_key, payload, outcome) VALUES ('meta',$1,$2,'inbound')`, [key, JSON.stringify({ phone: e164.replace(/\d(?=\d{4})/g, '•'), intent })], db); return true; }
+      catch (e: any) { if (e?.errno === 1062) { out.duplicate++; return false; } throw e; }
+    });
+    if (!fresh) continue;
+    // Phase 29: button taps ("We'll be there" / "Can't make it"), booking inside WhatsApp and AI answers. STOP / START always keep their meaning.
+    if (intent !== 'stop' && intent !== 'start') {
+      const demo = await (await import('../demo/chat.js')).handleDemoInbound({ phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null });
+      if (demo.replied) out.replied++;
+      if (demo.handled) { out.demo++; continue; }
+    }
     await tx(async (db) => {
-      try { await exec(`INSERT INTO webhook_events (provider, event_key, payload, outcome) VALUES ('meta',$1,$2,'inbound')`, [key, JSON.stringify({ phone: e164.replace(/\d(?=\d{4})/g, '•'), intent })], db); }
-      catch (e: any) { if (e?.errno === 1062) { out.duplicate++; return; } throw e; }
       const people = await who(e164, db); const orgs = [...new Set(people.map((p) => p.org_id))];
       const body = m.text.slice(0, 1000);
       const log = async (orgId: string | null, learnerId: string | null, outcome: string) => exec(`INSERT INTO whatsapp_inbound (id, org_id, phone, learner_id, provider_message_id, body, intent, outcome) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [newId(), orgId, e164, learnerId, m.providerId, body, intent, outcome], db);
@@ -74,7 +83,9 @@ export function parseMetaInbound(body: any): InboundMessage[] {
   for (const e of Array.isArray(body?.entry) ? body.entry : []) for (const c of Array.isArray(e?.changes) ? e.changes : []) for (const m of Array.isArray(c?.value?.messages) ? c.value.messages : []) {
     if (!m?.from) continue;
     const text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? '[media]';
-    out.push({ providerId: String(m.id ?? createHash('sha256').update(JSON.stringify(m)).digest('hex')), phone: String(m.from), text: String(text) });
+    const replyId = m.interactive?.list_reply?.id ?? m.interactive?.button_reply?.id ?? m.button?.payload ?? null;
+    const name = (Array.isArray(c?.value?.contacts) ? c.value.contacts : []).find((x: any) => String(x?.wa_id) === String(m.from))?.profile?.name ?? null;
+    out.push({ providerId: String(m.id ?? createHash('sha256').update(JSON.stringify(m)).digest('hex')), phone: String(m.from), text: String(text), replyId: replyId ? String(replyId) : null, name: name ? String(name).slice(0, 80) : null });
   }
   return out;
 }

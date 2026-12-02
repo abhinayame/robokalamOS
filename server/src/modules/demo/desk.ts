@@ -55,13 +55,13 @@ hostDesk.get('/host/slots/:id/roster', wrap(async (req, res) => {
   const s = await queryOne(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.capacity, s.course_id, s.host_user_id, o.demo_share_phone_with_host FROM demo_slots s JOIN organizations o ON o.id = s.org_id WHERE s.id = $1 AND s.org_id = $2`, [id, orgId]);
   if (!s || (!isStaff(req) && s.host_user_id !== req.user!.id)) throw notFound('Demo slot');
   const phones = isStaff(req) || !!s.demo_share_phone_with_host;
-  const kids = await query(`SELECT b.id, b.status, b.grade, b.trainer_interests, b.trainer_note, b.robot_photo_id IS NOT NULL AS has_photo, b.certificate_id IS NOT NULL AS has_certificate, b.payment_status, l.id AS learner_id, l.full_name,
+  const kids = await query(`SELECT b.id, b.status, b.grade, b.trainer_interests, b.trainer_note, b.robot_photo_id IS NOT NULL AS has_photo, b.confirmed_at IS NOT NULL AS confirmed, b.certificate_id IS NOT NULL AS has_certificate, b.payment_status, l.id AS learner_id, l.full_name,
       (SELECT pa.full_name FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id WHERE lp.learner_id = l.id ORDER BY lp.is_primary DESC LIMIT 1) AS parent_name,
       (SELECT pa.mobile FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id WHERE lp.learner_id = l.id ORDER BY lp.is_primary DESC LIMIT 1) AS parent_mobile
     FROM demo_bookings b JOIN learners l ON l.id = b.learner_id WHERE b.slot_id = $1 AND b.status IN ('booked','attended','no_show') ORDER BY l.full_name`, [id]);
   const courses = await query(`SELECT id, name FROM courses WHERE org_id = $1 AND deleted_at IS NULL AND status = 'active' ORDER BY name`, [orgId]);
   ok(res, { slot: { id: s.id, title: s.title, starts_at: s.starts_at, ends_at: s.ends_at, location: s.location, online: !!s.online, capacity: s.capacity, course_id: s.course_id }, courses, can_manage: isManager(req) || s.host_user_id === req.user!.id,
-    children: kids.map((k) => ({ ...k, learner_id: isStaff(req) ? k.learner_id : undefined, parent_name: phones ? k.parent_name : null, parent_mobile: phones ? k.parent_mobile : null, interests: String(k.trainer_interests ?? '').split(',').filter(Boolean), has_photo: !!k.has_photo, has_certificate: !!k.has_certificate })) });
+    children: kids.map((k) => ({ ...k, learner_id: isStaff(req) ? k.learner_id : undefined, parent_name: phones ? k.parent_name : null, parent_mobile: phones ? k.parent_mobile : null, interests: String(k.trainer_interests ?? '').split(',').filter(Boolean), has_photo: !!k.has_photo, has_certificate: !!k.has_certificate, confirmed: !!k.confirmed })) });
 }));
 hostDesk.post('/host/bookings/:id/status', limit('demo host', 120), wrap(async (req, res) => {
   const id = parse(uuid, req.params.id); await ownBooking(req, id, true);
@@ -222,11 +222,10 @@ staffDesk.get('/capacity', wrap(async (req, res) => {
  */
 export const WA_JOURNEY = [
   { key: 'booked', kind: 'demo_booked', offset: 0, label: 'Booking confirmed', use_case: 'event_reminder',
-    template: 'demo_booking_confirmed',
-    body: 'Hi {{1}}, {{2}}\'s seat is confirmed for "{{3}}" on {{4}} at {{5}} ({{6}}). To change or cancel your booking, use this link: {{7}}. See you there!', tokens: ['parent_name', 'learner_first_name', 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link'] },
-  { key: 'day_before', kind: 'demo_upcoming', offset: 24, label: 'Reminder the day before', use_case: 'event_reminder',
-    template: 'demo_reminder_day_before',
-    body: 'Hi {{1}}, a reminder: {{2}}\'s demo "{{3}}" is tomorrow, {{4}} at {{5}}. Need another time? Change it here: {{6}}. We look forward to seeing you!', tokens: ['parent_name', 'learner_first_name', 'demo_title', 'demo_date', 'demo_time', 'manage_link'] },
+    template: 'demo_booking_confirmed_v2',
+    body: 'Hi {{1}}, {{2}}\'s seat is confirmed for "{{3}}" on {{4}} at {{5}} ({{6}}). Your booking details: {{7}}. See you there!', tokens: ['parent_name', 'learner_first_name', 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link'] },
+  { key: 'day_before', kind: 'demo_upcoming', offset: 24, label: 'Reminder the day before', use_case: 'event_reminder', template: 'demo_reminder_confirm', buttons: ["Yes, we'll be there", "Can't make it"],
+    body: 'Hi {{1}}, a reminder: {{2}}\'s workshop "{{3}}" is tomorrow, {{4}} at {{5}}. Please tap a button below to let us know you are coming. See you there!', tokens: ['parent_name', 'learner_first_name', 'demo_title', 'demo_date', 'demo_time'] },
   { key: 'two_hours', kind: 'demo_upcoming', offset: 2, label: 'Reminder 2 hours before (with map)', use_case: 'event_reminder',
     template: 'demo_reminder_2_hours',
     body: 'Hi {{1}}, see you soon! {{2}}\'s demo starts at {{3}} today. Directions: {{4}}. Please come 10 minutes early.', tokens: ['parent_name', 'learner_first_name', 'demo_time', 'map_link'] },
@@ -242,15 +241,17 @@ export const WA_JOURNEY = [
   { key: 'feedback', kind: 'demo_feedback', offset: 3, label: 'How was the workshop?', use_case: 'follow_up',
     template: 'demo_feedback',
     body: 'Hi {{1}}, how was {{2}}\'s workshop? Tell us in 10 seconds here: {{3}}. Thank you for helping us improve!', tokens: ['parent_name', 'learner_first_name', 'feedback_link'] },
+  { key: 'enrol', kind: 'demo_enrol_pending', offset: 3, label: 'Finish enrolling', use_case: 'follow_up', template: 'demo_enrol_reminder',
+    body: 'Hi {{1}}, {{2}}\'s seat in {{3}} is waiting. You can finish enrolling here: {{4}}. Reply here if you have any questions.', tokens: ['parent_name', 'learner_first_name', 'course_name', 'enrol_link'] },
 ] as const;
-const TOKEN_LABEL: Record<string, string> = { parent_name: 'Parent name', learner_first_name: 'Child first name', demo_title: 'Session', demo_date: 'Date', demo_time: 'Time', demo_where: 'Place', manage_link: 'Booking link', map_link: 'Map link', next_step_link: 'Next-step link', booking_link: 'Booking page link', feedback_link: 'Feedback link' };
+const TOKEN_LABEL: Record<string, string> = { parent_name: 'Parent name', learner_first_name: 'Child first name', demo_title: 'Session', demo_date: 'Date', demo_time: 'Time', demo_where: 'Place', manage_link: 'Booking link', map_link: 'Map link', next_step_link: 'Next-step link', booking_link: 'Booking page link', feedback_link: 'Feedback link', course_name: 'Course', enrol_link: 'Enrolment payment link' };
 const waRuleName = (label: string) => `Demo WhatsApp: ${label}`;
 
 staffDesk.get('/whatsapp-journey', wrap(async (req, res) => {
   const orgId = orgIdOf(req);
   const rules = await query(`SELECT r.name, r.enabled, t.aisensy_campaign_name FROM reminder_rules r LEFT JOIN whatsapp_templates t ON t.id = r.template_id WHERE r.org_id = $1 AND r.channel = 'whatsapp' AND r.name LIKE 'Demo WhatsApp: %'`, [orgId]);
   const { isConfigured } = await import('../comms/aisensy.js');
-  ok(res, { whatsapp_configured: isConfigured(), messages: WA_JOURNEY.map((m) => { const r = rules.find((x) => x.name === waRuleName(m.label)); return { key: m.key, label: m.label, template: m.template, body: m.body, variables: m.tokens.map((t) => TOKEN_LABEL[t] ?? t), set_up: !!r, enabled: !!r?.enabled, campaign: r?.aisensy_campaign_name ?? null }; }) });
+  ok(res, { whatsapp_configured: isConfigured(), messages: WA_JOURNEY.map((m) => { const r = rules.find((x) => x.name === waRuleName(m.label)); return { key: m.key, label: m.label, template: m.template, buttons: (m as any).buttons ?? [], body: m.body, variables: m.tokens.map((t) => TOKEN_LABEL[t] ?? t), set_up: !!r, enabled: !!r?.enabled, campaign: r?.aisensy_campaign_name ?? null, update: !!r && r.aisensy_campaign_name !== m.template }; }) });
 }));
 staffDesk.post('/whatsapp-journey', requirePerm('comms:manage'), wrap(async (req, res) => {
   const b = parse(z.object({ items: z.array(z.object({ key: z.string(), campaign: z.string().trim().min(2).max(160).regex(/^[\w .-]+$/, 'Use the template name exactly as approved (letters, digits and underscores).') })).min(1).max(10) }), req.body);

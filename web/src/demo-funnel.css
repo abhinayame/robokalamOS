@@ -421,3 +421,10 @@
 
 .rk-book > * { min-width: 0; }
 
+
+/* Phase 29: changing or cancelling a live booking is available but quiet */
+.rk-quiet { text-align: center; color: var(--rk-muted); font-size: 13.5px; }
+.rk-quiet p { margin: 4px 0; }
+.rk-quiet .rk-link { color: var(--rk-muted); font-weight: 600; padding: 2px; font-size: 13.5px; }
+.rkf-admin .rk-draft { margin-top: 10px; padding: 10px; border-radius: 16px; background: #f7f5ff; border: 1px solid var(--rk-line); }
+.rkf-admin .rk-draft textarea { height: auto; border-radius: 12px; padding: 8px 12px; }

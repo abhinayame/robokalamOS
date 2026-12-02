@@ -125,7 +125,7 @@ router.get('/bookings', wrap(async (req, res) => {
   const q = parse(z.object({ slot_id: uuid.optional(), status: z.enum(['pending_payment', 'booked', 'attended', 'no_show', 'cancelled', 'expired']).optional() }), req.query);
   const p = new Params(); const w = [`b.org_id = ${p.add(orgIdOf(req))}`];
   if (q.slot_id) w.push(`b.slot_id = ${p.add(q.slot_id)}`); if (q.status) w.push(`b.status = ${p.add(q.status)}`);
-  ok(res, await query(`SELECT b.id, b.status, b.booked_via, b.created_at, b.slot_id, b.payment_status, b.amount_paise / 100 AS amount, b.paid_at, b.hold_expires_at, b.grade, b.source, b.campaign, b.reschedule_count, s.title AS slot_title, s.starts_at, l.id AS learner_id, l.full_name, l.learner_code,
+  ok(res, await query(`SELECT b.id, b.status, b.booked_via, b.created_at, b.slot_id, b.payment_status, b.amount_paise / 100 AS amount, b.paid_at, b.hold_expires_at, b.grade, b.source, b.campaign, b.reschedule_count, b.confirmed_at IS NOT NULL AS confirmed, s.title AS slot_title, s.starts_at, l.id AS learner_id, l.full_name, l.learner_code,
       (SELECT pa.full_name FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id WHERE lp.learner_id = l.id ORDER BY lp.is_primary DESC LIMIT 1) AS parent_name,
       (SELECT pa.mobile FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id WHERE lp.learner_id = l.id ORDER BY lp.is_primary DESC LIMIT 1) AS parent_mobile
     FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id JOIN learners l ON l.id = b.learner_id WHERE ${w.join(' AND ')} ORDER BY s.starts_at DESC, b.created_at LIMIT 300`, p.values));
@@ -255,6 +255,12 @@ publicDemo.post('/demo/:slug/book', limit('demo booking', 6), wrap(async (req, r
   const b = parse(publicBody, req.body);
   const confirmation = { booked: true };
   if (b.website) return void ok(res, confirmation, undefined, 201);            // a bot: look successful, do nothing
+  ok(res, await publicBook(o, b, req.get('user-agent') ?? null), undefined, 201);
+}));
+
+type PublicBody = z.infer<typeof publicBody>;
+/** The public booking, shared by the booking page and booking inside WhatsApp (Phase 29): same checks, seat hold, payment link and journey. */
+export async function publicBook(o: { id: string; name: string; brand_app_name: string | null; brand_color: string | null }, b: PublicBody, userAgent: string | null) {
   const mobile = normalizeMobile(b.mobile);
   if (!mobile) throw badRequest('Enter a valid 10 digit mobile number.', [{ field: 'mobile', message: 'Invalid mobile number.' }]);
   const recent = await queryOne(`SELECT COUNT(*) AS n FROM demo_bookings bk JOIN learner_parents lp ON lp.learner_id = bk.learner_id JOIN parents pa ON pa.id = lp.parent_id WHERE bk.org_id = $1 AND bk.booked_via = 'public' AND pa.mobile = $2 AND bk.created_at > DATE_SUB(NOW(3), INTERVAL 1 DAY)`, [o.id, mobile]);
@@ -286,12 +292,12 @@ publicDemo.post('/demo/:slug/book', limit('demo booking', 6), wrap(async (req, r
     const refDisc = !promo && ref && ref.learner_id !== learnerId ? Number((await queryOne(`SELECT demo_referral_discount FROM organizations WHERE id = $1`, [o.id], db))!.demo_referral_discount) : 0;
     const net = Number(slot.price_paise) - Math.min(Number(slot.price_paise), promo ? discountFor(promo, Number(slot.price_paise)) : refDisc);
     if (net > 0 && !paymentsConfigured()) throw conflict('Online payment is not available for this session right now. Please call us to book.', 'PAYMENTS_OFF');
-    const bookingId = await book(db, o.id, b.slot_id, learnerId!, 'public', null, { grade: b.grade ?? null, source: b.source ?? (school ? `school:${school.code}`.toLowerCase() : ref ? 'referral' : null), campaign: b.campaign ?? (ref ? `invite:${b.invite}`.slice(0, 120) : null), promo, discountPaise: refDisc, partnerId: school?.id ?? null, adIds: b.ad ?? null, userAgent: req.get('user-agent') ?? null });
+    const bookingId = await book(db, o.id, b.slot_id, learnerId!, 'public', null, { grade: b.grade ?? null, source: b.source ?? (school ? `school:${school.code}`.toLowerCase() : ref ? 'referral' : null), campaign: b.campaign ?? (ref ? `invite:${b.invite}`.slice(0, 120) : null), promo, discountPaise: refDisc, partnerId: school?.id ?? null, adIds: b.ad ?? null, userAgent });
     await recordReferral(db, o.id, learnerId!, ref);
     if (school) await exec(`UPDATE crm_leads SET partner_id = COALESCE(partner_id, $2) WHERE learner_id = $1`, [learnerId, school.id], db);
     if (net === 0 && b.email && emailConfigured()) {
       await queueMessage({ orgId: o.id, orgName: o.brand_app_name || o.name, color: o.brand_color ?? undefined, to: b.email, toName: b.parent_name, subject: `Your demo class is booked: ${slot.title}`, category: 'transactional', learnerId,
-        paragraphs: [`Hi ${b.parent_name}, ${b.child_name}'s demo class is booked.`, `${slot.title} · ${new Date(slot.starts_at).toUTCString().replace(' GMT', ' UTC')}`, slot.meeting_url ? `Join online: ${slot.meeting_url}` : (slot.location ? `Where: ${slot.location}` : 'We will share the details before the class.'), 'If you cannot come, change or cancel it with the button below, or call us.'], button: { label: 'View or change my booking', url: manageUrl(bookingId) }, dedupeKey: `demo:${b.slot_id}:${learnerId}` }, db);
+        paragraphs: [`Hi ${b.parent_name}, ${b.child_name}'s demo class is booked.`, `${slot.title} · ${new Date(slot.starts_at).toUTCString().replace(' GMT', ' UTC')}`, slot.meeting_url ? `Join online: ${slot.meeting_url}` : (slot.location ? `Where: ${slot.location}` : 'We will share the details before the class.'), 'Please arrive 10 minutes early. See you there!'], button: { label: 'View my booking', url: manageUrl(bookingId) }, dedupeKey: `demo:${b.slot_id}:${learnerId}` }, db);
     }
     await audit({ orgId: o.id, actor: creator as any, action: 'demo.booked_publicly', entityType: 'learner', entityId: learnerId!, next: { slot_id: b.slot_id, paid: listPaid, source: b.source ?? null, promo: b.promo_code ?? null, invite: b.invite ?? null }, }, db);
     return bookingId;
@@ -299,5 +305,5 @@ publicDemo.post('/demo/:slug/book', limit('demo booking', 6), wrap(async (req, r
   const bk = await queryOne(`SELECT status, amount_paise, discount_paise FROM demo_bookings WHERE id = $1`, [bookingId]);
   const paid = bk!.status === 'pending_payment';
   const payUrl = paid ? await createSeatLink(bookingId) : null;   // outside the transaction: it calls Razorpay
-  ok(res, { ...confirmation, status: paid ? 'pending_payment' : 'booked', pay_url: payUrl, manage_url: manageUrl(bookingId), price: Number(bk!.amount_paise) / 100, discount: Number(bk!.discount_paise) / 100, title: slot.title, starts_at: slot.starts_at, ends_at: slot.ends_at, online: !!slot.meeting_url, location: slot.location, join_url: paid ? null : (slot.meeting_url ?? null) }, undefined, 201);
-}));
+  return { booked: true, status: paid ? 'pending_payment' : 'booked', pay_url: payUrl, manage_url: manageUrl(bookingId), price: Number(bk!.amount_paise) / 100, discount: Number(bk!.discount_paise) / 100, title: slot.title, starts_at: slot.starts_at, ends_at: slot.ends_at, online: !!slot.meeting_url, location: slot.location, join_url: paid ? null : (slot.meeting_url ?? null) };
+}

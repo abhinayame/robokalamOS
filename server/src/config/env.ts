@@ -63,6 +63,9 @@ const schema = z.object({
   GA4_MEASUREMENT_ID: z.preprocess(blank, z.string().regex(/^G-[A-Z0-9]{4,20}$/, 'like G-XXXXXXX').optional()),
   GA4_API_SECRET: z.preprocess(blank, z.string().min(6).optional()),
   RAZORPAY_WEBHOOK_SECRET: z.preprocess(blank, z.string().min(8, 'must be at least 8 characters').optional()),
+  // AI counsellor (Phase 29): Claude drafts follow-ups and, if switched on per organization, answers parents' WhatsApp questions. Backend only.
+  ANTHROPIC_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
+  AI_MODEL: z.preprocess(blank, z.string().regex(/^[a-z0-9.-]{3,60}$/).default('claude-opus-5-5')),
   // Zoom (Server-to-Server OAuth app): creates meetings and receives join/leave/recording webhooks. Backend only.
   ZOOM_ACCOUNT_ID: z.preprocess(blank, z.string().optional()),
   ZOOM_CLIENT_ID: z.preprocess(blank, z.string().optional()),
