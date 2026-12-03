@@ -1,111 +1,299 @@
 import { exec, query, queryOne, tx } from '../../db/pool.js';
+import { env } from '../../config/env.js';
+import { appUrl } from '../../lib/appurl.js';
 import { AppError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
-import { sendSessionMessage, type SessionMessage } from '../comms/aisensy.js';
+import { notifyUsers } from '../../lib/notify.js';
+import { sendSessionMessage, type SendResult, type SessionMessage } from '../comms/aisensy.js';
 import { alertTeam, publicEnquiry } from '../demo/funnel.js';
-import { definitionSchema, run, triggers, type Action, type Definition, type Out, type State } from './engine.js';
+import { progressUrl } from '../demo/growtokens.js';
+import { createPayLink } from '../fees/paylinks.js';
+import { isConfigured as paymentsConfigured } from '../fees/razorpay.js';
+import { definitionSchema, run, triggers, type Action, type Definition, type Result, type State } from './engine.js';
+import { channelOf, isSocial, sendMessenger } from './messenger.js';
 
 /**
- * Phase 31: running the bots on real WhatsApp messages, the conversation log and the hand-over to people.
- * Called from the demo WhatsApp handler (after STOP/START and the confirm buttons), so bots never get in the way of opt-outs.
+ * Phase 31 / 32: running bots on real messages (WhatsApp, Instagram, Facebook), the conversation log, the team inbox (assignment, alerts)
+ * and the hand-over to people. Called after STOP/START and the confirm buttons, so bots never get in the way of opt-outs.
  */
 export interface Incoming { phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: unknown }
-interface Org { id: string; name: string; brand_app_name?: string | null; slug?: string }
+interface Org { id: string; name: string; brand_app_name?: string | null; slug?: string; timezone?: string; demo_ai_facts?: string | null }
 
-const summary = (m: SessionMessage) => m.type === 'text' ? m.text : m.type === 'buttons' ? `${m.body}\n[${m.buttons.map((b) => b.title).join(' | ')}]` : `${m.body}\n[${m.rows.map((r) => r.title).join(' | ')}]`;
-/** Every reply the business sends in a chat is logged for the team inbox (the organization is the one this number last wrote to). */
+const summary = (m: SessionMessage) => m.type === 'text' ? m.text : m.type === 'media' ? `[${m.kind}] ${m.caption ?? m.url}` : m.type === 'buttons' ? `${m.body}\n[${m.buttons.map((b) => b.title).join(' | ')}]` : `${m.body}\n[${m.rows.map((r) => r.title).join(' | ')}]`;
+/** Every reply the business sends in a chat is logged for the team inbox (the organization is the one this person last wrote to). */
 export async function logOut(phone: string, m: SessionMessage, opts: { flowId?: string | null; userId?: string | null; orgId?: string } = {}) {
   const org = opts.orgId ?? (await queryOne(`SELECT org_id FROM wa_contacts WHERE phone = $1 ORDER BY last_in_at DESC LIMIT 1`, [phone]))?.org_id;
   if (org) await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, flow_id, by_user_id) VALUES ($1,$2,'out',$3,$4,$5)`, [org, phone, summary(m).slice(0, 4000), opts.flowId ?? null, opts.userId ?? null]).catch(() => undefined);
 }
-export async function send(phone: string, m: SessionMessage, opts: { flowId?: string | null; userId?: string | null; orgId?: string } = {}) {
-  const r = await sendSessionMessage(phone, m);
-  if (!r.ok) logger.warn({ code: r.code }, 'WhatsApp reply not sent');
+export async function send(phone: string, m: SessionMessage, opts: { flowId?: string | null; userId?: string | null; orgId?: string } = {}): Promise<SendResult> {
+  const r = isSocial(phone) ? await sendMessenger(phone, m) : await sendSessionMessage(phone, m);
+  if (!r.ok) logger.warn({ code: r.code }, 'reply not sent');
   await logOut(phone, m, opts);
   return r;
 }
 
-/** Note the person and their message. Returns whether this is the first time they ever wrote, and whether a person has taken over. */
+// ------------------------------------------------------------------ people, assignment, alerts
+const pushTo = async (userIds: string[], title: string, body: string, url: string) => {
+  try { const { pushToUser } = await import('../push/service.js'); for (const u of userIds) await pushToUser(u, { title, body, url }).catch(() => undefined); } catch { /* push is optional */ }
+};
+/** Team members who handle chats (crm:manage), the one with the fewest open chats first. */
+async function nextAgent(orgId: string): Promise<string | null> {
+  const r = await queryOne(`SELECT u.id, (SELECT COUNT(*) FROM wa_contacts c WHERE c.org_id = $1 AND c.assigned_to = u.id AND c.last_in_at > DATE_SUB(NOW(3), INTERVAL 7 DAY)) AS open_chats
+      FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id AND p.code = 'crm:manage'
+     WHERE u.org_id = $1 AND u.status = 'active' AND u.deleted_at IS NULL GROUP BY u.id ORDER BY open_chats, u.created_at LIMIT 1`, [orgId]).catch(() => null);
+  return r?.id ?? null;
+}
+async function counsellorFor(orgId: string, phone: string): Promise<string | null> {
+  if (isSocial(phone)) return null;
+  const r = await queryOne(`SELECT cl.counsellor_user_id FROM crm_leads cl JOIN learner_parents lp ON lp.learner_id = cl.learner_id JOIN parents pa ON pa.id = lp.parent_id
+      WHERE cl.org_id = $1 AND pa.mobile = $2 AND cl.counsellor_user_id IS NOT NULL ORDER BY cl.updated_at DESC LIMIT 1`, [orgId, phone]);
+  return r?.counsellor_user_id ?? null;
+}
+export async function assign(orgId: string, phone: string, userId: string | null, opts: { why?: string; notify?: boolean } = {}) {
+  await exec(`UPDATE wa_contacts SET assigned_to = $3 WHERE org_id = $1 AND phone = $2`, [orgId, phone, userId]);
+  if (userId && opts.notify !== false) {
+    const c = await queryOne(`SELECT name FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
+    const who = c?.name ?? phone; const title = `💬 Chat assigned to you: ${who}`;
+    await tx((db) => notifyUsers(db, { orgId, userIds: [userId], kind: 'inbox.assigned', title, body: opts.why ?? null, link: `/bots/inbox?c=${encodeURIComponent(phone)}` })).catch(() => undefined);
+    await pushTo([userId], title, opts.why ?? 'Open the WhatsApp inbox', `/bots/inbox?c=${encodeURIComponent(phone)}`);
+  }
+}
+
+/** Note the person and their message. Returns whether this is the first time they wrote, and whether a person has taken over. */
 export async function noteIncoming(orgId: string, m: Incoming) {
   const name = m.name ? String(m.name).slice(0, 80) : null;
-  const r: any = await exec(`INSERT INTO wa_contacts (org_id, phone, name, last_in_at, unread) VALUES ($1,$2,$3,NOW(3),1)
-      ON DUPLICATE KEY UPDATE name = COALESCE(VALUES(name), name), last_in_at = NOW(3), unread = unread + 1`, [orgId, m.phone, name]);
+  const r: any = await exec(`INSERT INTO wa_contacts (org_id, phone, name, last_in_at, unread, channel) VALUES ($1,$2,$3,NOW(3),1,$4)
+      ON DUPLICATE KEY UPDATE name = COALESCE(VALUES(name), name), last_in_at = NOW(3), unread = unread + 1`, [orgId, m.phone, name, channelOf(m.phone)]);
   await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body) VALUES ($1,$2,'in',$3)`, [orgId, m.phone, String(m.text).slice(0, 4000)]);
-  const c = await queryOne(`SELECT paused_until > NOW(3) AS paused FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, m.phone]);
-  return { first: Number(r?.affectedRows ?? 0) === 1, paused: !!c?.paused };
+  const first = Number(r?.affectedRows ?? 0) === 1;
+  const c = await queryOne(`SELECT c.paused_until > NOW(3) AS paused, c.assigned_to, o.inbox_auto_assign FROM wa_contacts c JOIN organizations o ON o.id = c.org_id WHERE c.org_id = $1 AND c.phone = $2`, [orgId, m.phone]);
+  if (first && c && !c.assigned_to && c.inbox_auto_assign) { const a = (await counsellorFor(orgId, m.phone)) ?? (await nextAgent(orgId)); if (a) await assign(orgId, m.phone, a, { why: 'New chat' }); }
+  else if (c?.assigned_to && c.paused) await pushTo([c.assigned_to], `💬 ${name ?? m.phone}`, String(m.text).slice(0, 120), `/bots/inbox?c=${encodeURIComponent(m.phone)}`);   // they are waiting for a person
+  return { first, paused: !!c?.paused };
 }
 
-interface FlowRow { id: string; name: string; trigger_type: string; keywords: string[]; match_mode: string; definition: Definition; priority: number }
+// ------------------------------------------------------------------ flows
+interface FlowRow { id: string; name: string; trigger_type: string; keywords: string[]; match_mode: string; definition: Definition; priority: number; active?: boolean }
+const parseFlow = (r: any): FlowRow | null => {
+  const d = definitionSchema.safeParse(typeof r.definition === 'string' ? JSON.parse(r.definition) : r.definition);
+  return d.success ? { ...r, keywords: typeof r.keywords === 'string' ? JSON.parse(r.keywords || '[]') : r.keywords ?? [], definition: d.data } : null;   // a broken flow is skipped, never half-run
+};
 async function activeFlows(orgId: string): Promise<FlowRow[]> {
   const rows = await query(`SELECT id, name, trigger_type, keywords, match_mode, definition, priority FROM wa_flows WHERE org_id = $1 AND active = TRUE ORDER BY priority DESC, created_at`, [orgId]);
-  const out: FlowRow[] = [];
-  for (const r of rows) {
-    const d = definitionSchema.safeParse(typeof r.definition === 'string' ? JSON.parse(r.definition) : r.definition);
-    if (!d.success) continue;                                                       // a broken flow is skipped, never half-run
-    out.push({ ...r, keywords: typeof r.keywords === 'string' ? JSON.parse(r.keywords || '[]') : r.keywords ?? [], definition: d.data });
+  return rows.map(parseFlow).filter(Boolean) as FlowRow[];
+}
+const event = (orgId: string, flowId: string | null, phone: string, kind: string, step: string | null = null, detail: string | null = null) =>
+  exec(`INSERT INTO wa_flow_events (org_id, flow_id, step_id, phone, kind, detail) VALUES ($1,$2,$3,$4,$5,$6)`, [orgId, flowId, step, phone, kind, detail ? detail.slice(0, 300) : null]).catch(() => undefined);
+export const logUnmatched = (orgId: string, phone: string, text: string) => event(orgId, null, phone, 'unmatched', null, text);
+
+/** Office hours, and whether this number belongs to a family the school already knows (for condition steps). */
+async function baseVars(o: Org, phone: string, name?: string | null) {
+  const org = await queryOne(`SELECT timezone, office_days, office_open, office_close FROM organizations WHERE id = $1`, [o.id]);
+  const tz = org?.timezone || 'Asia/Kolkata';
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  const wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts.find((p) => p.type === 'weekday')!.value) + 1;
+  const hm = `${parts.find((p) => p.type === 'hour')!.value}:${parts.find((p) => p.type === 'minute')!.value}`;
+  const office = String(org?.office_days ?? '1,2,3,4,5,6').split(',').includes(String(wd)) && hm >= String(org?.office_open ?? '09:00') && hm < String(org?.office_close ?? '19:00');
+  const known = isSocial(phone) ? null : await queryOne(`SELECT 1 AS x FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id
+      JOIN learner_batch_memberships m ON m.learner_id = l.id AND m.status = 'active' WHERE l.org_id = $1 AND pa.mobile = $2 AND l.deleted_at IS NULL LIMIT 1`, [o.id, phone]);
+  return { name: String(name ?? '').split(/\s+/)[0] || 'there', phone, org: o.brand_app_name || o.name, _known: known ? '1' : '0', _office: office ? '1' : '0' };
+}
+
+async function saveSession(o: Org, phone: string, flowId: string, st: State | null, resumeAt: Date | null) {
+  if (!st) return exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [phone]);
+  return exec(`INSERT INTO wa_flow_sessions (phone, org_id, flow_id, step_id, vars, tries, resume_at, enter_step) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+      ON DUPLICATE KEY UPDATE org_id = VALUES(org_id), flow_id = VALUES(flow_id), step_id = VALUES(step_id), vars = VALUES(vars), tries = VALUES(tries), resume_at = VALUES(resume_at), enter_step = VALUES(enter_step), updated_at = NOW(3)`,
+    [phone, o.id, flowId, st.step, JSON.stringify(st.vars), st.tries, resumeAt, !!st.enter]);
+}
+
+/** Run one flow from a state; keeps going through actions that answer straight away (fees, AI …); a wait stores when to carry on. */
+async function execute(o: Org, phone: string, flow: FlowRow, state: State | null, input: { text: string; replyId?: string | null }, base: Record<string, string>, depth = 0): Promise<void> {
+  if (depth > 5) return;                                                         // jump loops stop here
+  if (!state) { await event(o.id, flow.id, phone, 'start'); await exec(`UPDATE wa_flows SET runs = runs + 1 WHERE id = $1`, [flow.id]); }
+  let res: Result = run(flow.definition, state, input, base);
+  for (let loop = 0; loop < 10; loop++) {
+    for (const s of res.visited) await event(o.id, flow.id, phone, 'step', s);
+    for (const m of res.out) await send(phone, m as SessionMessage, { flowId: flow.id, orgId: o.id });
+    let stop = false;
+    for (const a of res.actions) { await event(o.id, flow.id, phone, 'action', a.step ?? null, a.action); if (await doAction(o, phone, flow, a, depth)) stop = true; }
+    if (stop) { await saveSession(o, phone, flow.id, null, null); return; }
+    if (typeof res.resume === 'number' && res.state) { await saveSession(o, phone, flow.id, res.state, new Date(Date.now() + res.resume * 1000)); return; }
+    if (res.resume === 'now' && res.state) { res = run(flow.definition, res.state, input, base); continue; }
+    if (!res.state && !res.actions.some((a) => a.action === 'handoff' || a.action === 'booking' || a.action === 'jump')) await event(o.id, flow.id, phone, 'finish');
+    await saveSession(o, phone, flow.id, res.state, null);
+    return;
   }
-  return out;
-}
-const toSession = (o: Out): SessionMessage => o;
-
-async function execute(o: Org, phone: string, flow: FlowRow, state: State | null, input: { text: string; replyId?: string | null }, base: Record<string, string>) {
-  const res = run(flow.definition, state, input, base);
-  for (const m of res.out) await send(phone, toSession(m), { flowId: flow.id, orgId: o.id });
-  if (res.state) await exec(`INSERT INTO wa_flow_sessions (phone, org_id, flow_id, step_id, vars, tries) VALUES ($1,$2,$3,$4,$5,$6)
-      ON DUPLICATE KEY UPDATE org_id = VALUES(org_id), flow_id = VALUES(flow_id), step_id = VALUES(step_id), vars = VALUES(vars), tries = VALUES(tries), updated_at = NOW(3)`,
-    [phone, o.id, flow.id, res.state.step, JSON.stringify(res.state.vars), res.state.tries]);
-  else await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [phone]);
-  for (const a of res.actions) await doAction(o, phone, flow, a);
+  await saveSession(o, phone, flow.id, null, null);
 }
 
-async function doAction(o: Org, phone: string, flow: FlowRow, a: Action) {
+/** Carries out one action. Returns true when the chat is now someone else's (a person, the booking, another bot). */
+async function doAction(o: Org, phone: string, flow: FlowRow, a: Action, depth: number): Promise<boolean> {
   try {
-    if (a.action === 'booking') await (await import('../demo/chat.js')).startBooking(phone, o);
-    else if (a.action === 'handoff') await handOff(o, phone, `${flow.name}${a.vars.message ? `: "${a.vars.message}"` : ''}`);
-    else if (a.action === 'enquiry') {
-      const g = Number(a.vars.grade);
-      const extra = Object.entries(a.vars).filter(([k]) => !['name', 'phone', 'org', 'child_name', 'grade', 'parent_name', 'email', 'interest', 'message'].includes(k)).map(([k, v]) => `${k.replace(/_choice$/, '').replace(/_/g, ' ')}: ${v}`).join(' · ');
-      await publicEnquiry(o as any, {
-        child_name: (a.vars.child_name || 'Child').slice(0, 80), parent_name: (a.vars.parent_name || a.vars.name || 'Parent').replace(/[^\p{L} .'-]/gu, '').trim().slice(0, 80) || 'Parent',
-        mobile: phone, email: a.vars.email || null, grade: g >= 1 && g <= 12 ? g : null, interest: (a.vars.interest || a.vars.interest_choice || '').slice(0, 60) || null,
-        message: [a.vars.message, extra].filter(Boolean).join(' · ').slice(0, 500) || null, source: 'WhatsApp bot', campaign: flow.name.replace(/[^\w .:/@-]/g, '').slice(0, 80) || null,
-      } as any);
+    switch (a.action) {
+      case 'booking':
+        if (isSocial(phone)) await send(phone, { type: 'text', text: `Pick a time and book here: ${appUrl()}/book-demo/${o.slug ?? (await queryOne(`SELECT slug FROM organizations WHERE id = $1`, [o.id]))?.slug ?? ''}` }, { flowId: flow.id, orgId: o.id });
+        else await (await import('../demo/chat.js')).startBooking(phone, o);
+        return true;
+      case 'handoff': await handOff(o, phone, `${flow.name}${a.vars.last_message ? `: "${a.vars.last_message}"` : ''}`); return true;
+      case 'jump': {
+        const r = await queryOne(`SELECT id, name, trigger_type, keywords, match_mode, definition, priority FROM wa_flows WHERE id = $1 AND org_id = $2 AND active = TRUE`, [String(a.params?.flow_id ?? ''), o.id]);
+        const f = r ? parseFlow(r) : null; if (!f) return true;
+        await saveSession(o, phone, flow.id, null, null);
+        await execute(o, phone, f, null, { text: a.vars.last_message ?? '' }, a.vars, depth + 1); return true;
+      }
+      case 'enquiry': await enquiry(o, phone, flow, a.vars); return false;
+      case 'crm': await updateCrm(o, phone, a.params ?? {}, flow.name); return false;
+      case 'ai': {
+        const full = await queryOne(`SELECT id, name, brand_app_name, slug, timezone, demo_ai_facts FROM organizations WHERE id = $1`, [o.id]);
+        const out = full ? await (await import('../demo/chat.js')).askAi(full, String(a.params?.question ?? a.vars.last_message ?? '')) : null;
+        if (!out?.reply) { await send(phone, { type: 'text', text: 'Thanks! Our team will get back to you shortly.' }, { flowId: flow.id, orgId: o.id }); return false; }
+        await send(phone, { type: 'text', text: out.reply.trim().slice(0, 1500) }, { flowId: flow.id, orgId: o.id });
+        if (out.handoff) { await handOff(o, phone, `AI step in ${flow.name}`); return true; }
+        return false;
+      }
+      default: await selfService(o, phone, flow, a.action); return false;
     }
   } catch (e) {
     if (e instanceof AppError) logger.info({ code: e.code }, `bot action ${a.action} skipped`);
     else logger.error({ err: e }, `bot action ${a.action} failed`);
+    return false;
   }
+}
+
+async function enquiry(o: Org, phone: string, flow: FlowRow, vars: Record<string, string>) {
+  const mobile = isSocial(phone) ? vars.mobile || vars.phone_number || '' : phone;
+  if (!mobile || isSocial(mobile)) { logger.info('bot enquiry skipped: no mobile number collected'); return; }
+  const g = Number(vars.grade);
+  const extra = Object.entries(vars).filter(([k]) => !k.startsWith('_') && !['name', 'phone', 'org', 'child_name', 'grade', 'parent_name', 'email', 'interest', 'message', 'mobile', 'last_message'].includes(k)).map(([k, v]) => `${k.replace(/_choice$/, '').replace(/_/g, ' ')}: ${v}`).join(' · ');
+  await publicEnquiry(o as any, {
+    child_name: (vars.child_name || 'Child').slice(0, 80), parent_name: (vars.parent_name || vars.name || 'Parent').replace(/[^\p{L} .'-]/gu, '').trim().slice(0, 80) || 'Parent',
+    mobile, email: vars.email || null, grade: g >= 1 && g <= 12 ? g : null, interest: (vars.interest || vars.interest_choice || '').slice(0, 60) || null,
+    message: [vars.message, extra].filter(Boolean).join(' · ').slice(0, 500) || null, source: isSocial(phone) ? `${channelOf(phone)} bot` : 'WhatsApp bot', campaign: flow.name.replace(/[^\w .:/@-]/g, '').slice(0, 80) || null,
+  } as any);
+}
+
+/** The families this number belongs to (enrolled children first). */
+const childrenOf = (orgId: string, phone: string) => query(`SELECT DISTINCT l.id, l.full_name FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id
+    WHERE l.org_id = $1 AND pa.mobile = $2 AND l.deleted_at IS NULL AND l.status = 'active' ORDER BY l.full_name LIMIT 5`, [orgId, phone]);
+async function updateCrm(o: Org, phone: string, p: Record<string, unknown>, flowName: string) {
+  if (isSocial(phone)) return;
+  const kids = await childrenOf(o.id, phone);
+  await tx(async (db) => {
+    const { changeStatus } = await import('../crm/routes.js'); const { logCrmActivity } = await import('../crm/service.js');
+    for (const k of kids) {
+      const lead = await queryOne(`SELECT lead_status FROM crm_leads WHERE learner_id = $1`, [k.id], db); if (!lead) continue;
+      if (p.status && p.status !== lead.lead_status) await changeStatus(db, { orgId: o.id, learnerId: k.id, to: String(p.status), actorId: null }).catch(() => undefined);
+      if (p.hot) await exec(`UPDATE crm_leads SET temperature = 'hot' WHERE learner_id = $1`, [k.id], db);
+      await logCrmActivity(db, { orgId: o.id, learnerId: k.id, type: 'note', description: `WhatsApp bot "${flowName}"${p.note ? `: ${p.note}` : ''}${p.status ? ` · status ${p.status}` : ''}${p.hot ? ' · marked hot' : ''}`.slice(0, 500), staffId: null });
+    }
+  });
+}
+
+const money = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+/** Parent self-service: answers only about the children registered to this number. */
+async function selfService(o: Org, phone: string, flow: FlowRow, what: string) {
+  const reply = (text: string) => send(phone, { type: 'text', text }, { flowId: flow.id, orgId: o.id });
+  if (isSocial(phone)) { await reply('This works on WhatsApp from the number you registered with us.'); return; }
+  const kids = await childrenOf(o.id, phone);
+  if (!kids.length) { await reply("I couldn't find a child registered with this number. Please message us from the number you registered with, or reply \"talk to us\"."); return; }
+  const tz = (await queryOne(`SELECT timezone FROM organizations WHERE id = $1`, [o.id]))?.timezone || 'Asia/Kolkata';
+  const when = (d: unknown) => new Intl.DateTimeFormat('en-IN', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(String(d)));
+  const lines: string[] = [];
+  for (const k of kids) {
+    const first = String(k.full_name).split(/\s+/)[0];
+    if (what === 'fees') {
+      const due = await query(`SELECT id, label, amount - paid_amount AS left_amount, due_date, due_date < CURDATE() AS overdue FROM fee_installments WHERE learner_id = $1 AND org_id = $2 AND status IN ('pending','partial') AND due_date <= DATE_ADD(CURDATE(), INTERVAL 30 DAY) ORDER BY due_date`, [k.id, o.id]);
+      if (!due.length) { lines.push(`✅ ${first}: no fees due right now.`); continue; }
+      const total = due.reduce((s: number, d: any) => s + Number(d.left_amount), 0); const late = due.filter((d: any) => d.overdue).reduce((s: number, d: any) => s + Number(d.left_amount), 0);
+      let link = '';
+      if (paymentsConfigured()) { try { link = (await createPayLink({ orgId: o.id, userId: null }, k.id, due.map((d: any) => d.id))).short_url; } catch { /* the amount is still shown */ } }
+      lines.push(`💰 ${first}: ${money(total)} due${late ? ` (${money(late)} overdue)` : ''}, next on ${new Date(String(due[0].due_date)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}.${link ? ` Pay here: ${link}` : ''}`);
+    } else if (what === 'next_class') {
+      const c = await queryOne(`SELECT s.title, s.starts_at, s.meeting_url, b.name AS batch FROM class_sessions s JOIN learner_batch_memberships m ON m.batch_id = s.batch_id AND m.learner_id = $1 AND m.status = 'active' JOIN batches b ON b.id = s.batch_id
+          WHERE s.org_id = $2 AND s.starts_at > NOW(3) AND s.status <> 'cancelled' ORDER BY s.starts_at LIMIT 1`, [k.id, o.id]);
+      lines.push(c ? `📅 ${first}: ${c.title || c.batch} on ${when(c.starts_at)}${c.meeting_url ? `. Join: ${c.meeting_url}` : ''}` : `📅 ${first}: no class scheduled yet.`);
+    } else if (what === 'attendance') {
+      const a = await queryOne(`SELECT SUM(status IN ('present','late')) AS present, COUNT(*) AS total FROM attendance WHERE learner_id = $1 AND org_id = $2 AND marked_at > DATE_SUB(NOW(3), INTERVAL 30 DAY)`, [k.id, o.id]);
+      lines.push(Number(a?.total) ? `✅ ${first}: came to ${Number(a!.present)} of ${Number(a!.total)} classes in the last 30 days.` : `✅ ${first}: no classes marked in the last 30 days.`);
+    } else if (what === 'progress') {
+      const h = await queryOne(`SELECT id, note FROM learner_highlights WHERE learner_id = $1 AND org_id = $2 AND status = 'ready' ORDER BY week_start DESC LIMIT 1`, [k.id, o.id]);
+      lines.push(h ? `✨ ${first}: ${String(h.note).slice(0, 300)}\nSee the photo: ${progressUrl(h.id)}` : `✨ ${first}: no progress note yet this term.`);
+    }
+  }
+  await reply(lines.join('\n\n'));
 }
 
 /** A person takes over: the bots stay quiet for this number for 24 hours (or until someone resumes them), and the team is told. */
 export async function handOff(o: Org, phone: string, why: string) {
   await exec(`UPDATE wa_contacts SET paused_until = DATE_ADD(NOW(3), INTERVAL 24 HOUR) WHERE org_id = $1 AND phone = $2`, [o.id, phone]);
   await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [phone]);
-  const c = await queryOne(`SELECT name FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [o.id, phone]);
-  await tx((db) => alertTeam(db, o.id, { key: `handoff:${phone}:${new Date().toISOString().slice(0, 13)}`, subject: `🙋 WhatsApp: ${c?.name ?? phone} wants to talk to a person`, paragraphs: [`Number: ${phone}`, `From: ${why}`, 'Reply in Robokalam OS → WhatsApp inbox (bots are paused for this number for 24 hours).'] })).catch(() => undefined);
+  const c = await queryOne(`SELECT name, assigned_to FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [o.id, phone]);
+  const owner = c?.assigned_to ?? (await counsellorFor(o.id, phone)) ?? (await nextAgent(o.id));
+  if (owner) await assign(o.id, phone, owner, { why: `Wants to talk to a person (${why})` });
+  await tx((db) => alertTeam(db, o.id, { key: `handoff:${phone}:${new Date().toISOString().slice(0, 13)}`, subject: `🙋 ${channelOf(phone) === 'whatsapp' ? 'WhatsApp' : channelOf(phone) === 'instagram' ? 'Instagram' : 'Facebook'}: ${c?.name ?? phone} wants to talk to a person`, paragraphs: [`From: ${phone}`, `Context: ${why}`, 'Reply in Robokalam OS → WhatsApp inbox (bots are paused for this chat for 24 hours).'] })).catch(() => undefined);
 }
 
 /**
- * Bots for one incoming message. `stage` 'main' continues a conversation or starts a flow whose trigger matches; 'fallback' runs the
- * fallback flow (when nothing else answered). Returns true when a bot replied.
+ * Bots for one incoming message. 'main' continues a conversation or starts a flow whose trigger matches; 'fallback' runs the fallback flow
+ * (when nothing else answered). Returns true when a bot replied.
  */
 export async function botsHandle(o: Org, m: Incoming, ctx: { first: boolean }, stage: 'main' | 'fallback'): Promise<boolean> {
   const flows = await activeFlows(o.id); if (!flows.length) return false;
-  const base = { name: String(m.name ?? '').split(/\s+/)[0] || 'there', phone: m.phone, org: o.brand_app_name || o.name };
+  const base = await baseVars(o, m.phone, m.name);
   const input = { text: m.text, replyId: m.replyId ?? null };
   if (stage === 'fallback') {
     const f = flows.find((x) => x.trigger_type === 'fallback'); if (!f) return false;
-    await exec(`UPDATE wa_flows SET runs = runs + 1 WHERE id = $1`, [f.id]);
     await execute(o, m.phone, f, null, input, base); return true;
   }
   const msg = { text: m.text, firstMessage: ctx.first, fromAd: !!m.adRef };
-  const starting = !m.replyId ? flows.find((f) => f.trigger_type !== 'fallback' && triggers(f, msg)) : undefined;
-  const sess = await queryOne(`SELECT flow_id, step_id, vars, tries FROM wa_flow_sessions WHERE phone = $1 AND org_id = $2 AND updated_at > DATE_SUB(NOW(3), INTERVAL 24 HOUR)`, [m.phone, o.id]);
-  const inFlow = sess ? flows.find((f) => f.id === sess.flow_id) : undefined;
-  // a keyword that starts a bot (e.g. "menu") wins over an open question; otherwise the open conversation continues
+  const starting = !m.replyId?.startsWith('opt:') ? flows.find((f) => f.trigger_type !== 'fallback' && triggers(f, msg)) : undefined;
+  const sess = await queryOne(`SELECT flow_id, step_id, vars, tries, resume_at, enter_step FROM wa_flow_sessions WHERE phone = $1 AND org_id = $2 AND updated_at > DATE_SUB(NOW(3), INTERVAL 24 HOUR)`, [m.phone, o.id]);
+  const inFlow = sess && !sess.resume_at ? flows.find((f) => f.id === sess.flow_id) : undefined;       // a bot that is only waiting a few minutes does not take the message
   if (inFlow && !(starting && starting.trigger_type === 'keyword' && starting.id !== inFlow.id)) {
-    await execute(o, m.phone, inFlow, { step: sess!.step_id, vars: JSON.parse(String(sess!.vars || '{}')), tries: Number(sess!.tries) }, input, base); return true;
+    await execute(o, m.phone, inFlow, { step: sess!.step_id, vars: { ...JSON.parse(String(sess!.vars || '{}')), ...base }, tries: Number(sess!.tries) }, input, base); return true;
   }
-  if (starting) { await exec(`UPDATE wa_flows SET runs = runs + 1 WHERE id = $1`, [starting.id]); await execute(o, m.phone, starting, null, input, base); return true; }
+  if (starting) { await execute(o, m.phone, starting, null, input, base); return true; }
   return false;
+}
+
+/** The worker: carries on bots whose wait step is over. Runs every minute. */
+export async function runBotWaitsOnce() {
+  const due = await query(`SELECT s.phone, s.org_id, s.flow_id, s.step_id, s.vars, o.name, o.brand_app_name, o.slug, o.timezone, c.name AS contact_name, c.paused_until > NOW(3) AS paused
+      FROM wa_flow_sessions s JOIN organizations o ON o.id = s.org_id LEFT JOIN wa_contacts c ON c.org_id = s.org_id AND c.phone = s.phone
+     WHERE s.resume_at IS NOT NULL AND s.resume_at <= NOW(3) ORDER BY s.resume_at LIMIT 100`);
+  let n = 0;
+  for (const d of due) {
+    await exec(`UPDATE wa_flow_sessions SET resume_at = NULL WHERE phone = $1 AND resume_at IS NOT NULL`, [d.phone]);
+    if (d.paused) { await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [d.phone]); continue; }
+    const r = await queryOne(`SELECT id, name, trigger_type, keywords, match_mode, definition, priority FROM wa_flows WHERE id = $1 AND active = TRUE`, [d.flow_id]);
+    const f = r ? parseFlow(r) : null; if (!f) { await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [d.phone]); continue; }
+    // the 24-hour window must still be open for a free-form message
+    const open = await queryOne(`SELECT last_in_at > DATE_SUB(NOW(3), INTERVAL 24 HOUR) AS open FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [d.org_id, d.phone]);
+    if (!open?.open) { await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [d.phone]); continue; }
+    const o = { id: d.org_id, name: d.name, brand_app_name: d.brand_app_name, slug: d.slug, timezone: d.timezone };
+    const base = await baseVars(o, d.phone, d.contact_name);
+    await execute(o, d.phone, f, { step: d.step_id, vars: { ...JSON.parse(String(d.vars || '{}')), ...base }, tries: 0, enter: true }, { text: '' }, base).catch((e) => logger.error({ err: e }, 'bot wait resume failed'));
+    n++;
+  }
+  return { resumed: n };
+}
+
+/** Instagram / Facebook messages: same bots, same inbox. The school is the one that has bots switched on. */
+export async function handleSocial(msgs: { who: string; mid: string; text: string; replyId: string | null }[], opts: { orgId?: string } = {}) {
+  const out = { received: msgs.length, duplicate: 0, replied: 0 };
+  const pinned = opts.orgId ? ['id', opts.orgId] : env.META_PAGE_ORG ? ['slug', env.META_PAGE_ORG] : null;
+  const o = pinned ? await queryOne(`SELECT id, name, brand_app_name, slug, timezone FROM organizations WHERE ${pinned[0]} = $1 AND deleted_at IS NULL`, [pinned[1]]) : (await queryOne(`SELECT o.id, o.name, o.brand_app_name, o.slug, o.timezone FROM organizations o WHERE o.status = 'active' AND o.deleted_at IS NULL AND EXISTS (SELECT 1 FROM wa_flows f WHERE f.org_id = o.id AND f.active = TRUE) ORDER BY o.created_at LIMIT 1`)
+    ?? await queryOne(`SELECT id, name, brand_app_name, slug, timezone FROM organizations WHERE status = 'active' AND deleted_at IS NULL AND demo_booking_enabled = TRUE ORDER BY created_at LIMIT 1`));
+  if (!o) return out;
+  for (const m of msgs) {
+    try { await exec(`INSERT INTO webhook_events (provider, event_key, payload, outcome) VALUES ('meta',$1,'{}','social')`, [`social:${m.mid}`.slice(0, 190)]); }
+    catch (e: any) { if (e?.errno === 1062) { out.duplicate++; continue; } throw e; }
+    const inc = { phone: m.who, text: m.text, replyId: m.replyId, name: null };
+    const note = await noteIncoming(o.id, inc);
+    if (note.paused) continue;
+    let replied = await botsHandle(o, inc, { first: note.first }, 'main');
+    if (!replied) { await logUnmatched(o.id, m.who, m.text); replied = await botsHandle(o, inc, { first: note.first }, 'fallback'); }
+    if (replied) out.replied++;
+  }
+  return out;
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, friendly } from '../api';
 import { useAuth } from '../auth';
@@ -21,10 +21,11 @@ export default function Bots() {
       <section className="rk-hq" style={{ paddingBottom: 22 }}>
         <span className="tag">🤖 WhatsApp bots</span>
         <h1><img src={KIKO} alt="" /> Bot builder</h1>
-        <p className="lead">Build automatic WhatsApp replies without code: menus with buttons, questions that save answers, and steps that book a workshop, save an enquiry or hand over to your team. Try every bot in the simulator before switching it on.</p>
+        <p className="lead">Build automatic WhatsApp, Instagram and Facebook replies without code: menus, questions that save answers, conditions, images and PDFs, waits, AI answers, and steps that book a workshop, save an enquiry, show parents their fees or attendance, or hand over to your team. Try every bot in the simulator before switching it on.</p>
         <div className="rk-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {build && <button className="rk-btn sun sm" disabled={!!busy} onClick={() => void create()}>+ Blank bot</button>}
-          <Link className="rk-btn glass sm" to="/bots/inbox">💬 WhatsApp inbox</Link>
+          <Link className="rk-btn glass sm" to="/bots/inbox">💬 Team inbox</Link>
+          <Link className="rk-btn glass sm" to="/bots/broadcasts">📣 Broadcasts</Link>
         </div>
       </section>
       {err && <div className="rk-alert bad" style={{ marginBottom: 12 }}>{err}</div>}
@@ -48,6 +49,10 @@ export default function Bots() {
               </div>
             </div>))}</div>)}
       </>}</Async>
+      <div className="rk-botgrid" style={{ marginTop: 20, gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))' }}>
+        <Unmatched />
+        <InboxSettings build={build} />
+      </div>
       {build && <>
         <h2 className="rk-display" style={{ margin: '24px 0 4px' }}>Start from a template</h2>
         <p style={{ margin: '0 0 12px', color: 'var(--rk-muted)', fontSize: 13.5 }}>Each template is copied into your bots, switched off. Fill in anything marked [Edit: …], test it, then switch it on.</p>
@@ -62,4 +67,36 @@ export default function Bots() {
       </>}
     </div>
   );
+}
+
+/** Messages no bot understood: the best list of keywords and answers to add next. */
+function Unmatched() {
+  const [days, setDays] = useState(30);
+  const q = useFetch(() => api.get(`/api/bots/unmatched?days=${days}`).then((r) => r.data as { text: string; count: number; last_at: string }[]), [days]);
+  return <section className="rk-card">
+    <div className="rk-toolbar" style={{ margin: '0 0 6px' }}><h2 style={{ margin: 0 }}>🤷 Messages no bot understood</h2>
+      <select className="rk-input rk-sm" style={{ width: 120 }} value={days} onChange={(e) => setDays(Number(e.target.value))}><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option></select></div>
+    <p className="rk-hint" style={{ marginBottom: 8 }}>Add the common ones as keywords to a bot (or to the AI assistant's facts) so they get an answer next time.</p>
+    <Async q={q}>{(rows) => !rows.length ? <p className="rk-hint">Nothing yet. 🎉</p> : <div style={{ display: 'grid', gap: 4, maxHeight: 300, overflowY: 'auto' }}>{rows.map((r) => (
+      <div key={r.text} style={{ display: 'flex', gap: 8, justifyContent: 'space-between', fontSize: 13.5, padding: '4px 0', borderBottom: '1px solid var(--rk-line)' }}><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>“{r.text}”</span><b style={{ flex: 'none' }}>×{r.count}</b></div>))}</div>}</Async>
+  </section>;
+}
+
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+/** Office hours (used by the "within office hours" condition) and automatic assignment of new chats. */
+function InboxSettings({ build }: { build: boolean }) {
+  const q = useFetch(() => api.get('/api/bots/inbox-settings').then((r) => r.data), []); const toast = useToast();
+  const [s, setS] = useState<any>(null); const [err, setErr] = useState('');
+  useEffect(() => { if (q.data) setS(q.data); }, [q.data]);
+  if (!s) return <section className="rk-card"><p className="rk-hint">Loading…</p></section>;
+  const save = async () => { setErr(''); try { await api.put('/api/bots/inbox-settings', { office_days: s.office_days, office_open: s.office_open, office_close: s.office_close, auto_assign: s.auto_assign }); toast('Saved.'); } catch (e) { setErr(friendly(e)); } };
+  return <section className="rk-card">
+    <h2 style={{ margin: '0 0 6px' }}>🕘 Office hours and inbox</h2>
+    <div className="rk-chips" style={{ marginTop: 0 }}>{DAYS.map((d, i) => <button key={d} disabled={!build} className={`rk-chip ${s.office_days.includes(i + 1) ? 'ok' : 'grey'}`} onClick={() => setS({ ...s, office_days: s.office_days.includes(i + 1) ? s.office_days.filter((x: number) => x !== i + 1) : [...s.office_days, i + 1] })}>{d}</button>)}</div>
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}><span className="rk-mini">From</span><input className="rk-input rk-sm" style={{ width: 110 }} type="time" disabled={!build} value={s.office_open} onChange={(e) => setS({ ...s, office_open: e.target.value })} /><span className="rk-mini">to</span><input className="rk-input rk-sm" style={{ width: 110 }} type="time" disabled={!build} value={s.office_close} onChange={(e) => setS({ ...s, office_close: e.target.value })} /></div>
+    <label className="rk-mini" style={{ marginTop: 10 }}><input type="checkbox" disabled={!build} checked={s.auto_assign} onChange={(e) => setS({ ...s, auto_assign: e.target.checked })} /> Assign each new chat to the team member with the fewest open chats</label>
+    <p className="rk-hint" style={{ marginTop: 6 }}>Bots can use “Within office hours” to say when the team will reply. Instagram / Facebook: {s.messenger ? '✅ connected' : 'not connected (needs META_PAGE_TOKEN on the server)'}.</p>
+    {err && <div className="rk-alert bad" style={{ marginTop: 8 }}>{err}</div>}
+    {build && <button className="rk-btn primary xs" style={{ marginTop: 10 }} onClick={() => void save()}>Save</button>}
+  </section>;
 }

@@ -80,12 +80,15 @@ export class MetaProvider implements WhatsAppProvider {
  * Phase 29: a free-form reply inside the 24-hour window that opens when a person messages us (Meta Cloud API only; AiSensy has no
  * equivalent here). Plain text, or a list of up to 10 choices. Tests swap the sender with setSessionSender.
  */
-export type SessionMessage = { type: 'text'; text: string } | { type: 'list'; body: string; button: string; rows: { id: string; title: string; description?: string }[] } | { type: 'buttons'; body: string; buttons: { id: string; title: string }[] };
+export type SessionMessage = { type: 'text'; text: string } | { type: 'list'; body: string; button: string; rows: { id: string; title: string; description?: string }[] } | { type: 'buttons'; body: string; buttons: { id: string; title: string }[] }
+  | { type: 'media'; kind: 'image' | 'document' | 'video'; url: string; caption?: string; filename?: string };
 const metaReady = () => isMeta() && !!(env.META_WA_TOKEN && env.META_PHONE_NUMBER_ID);
 const metaSession = async (to: string, m: SessionMessage): Promise<SendResult> => {
   if (!metaReady()) return { ok: false, retriable: false, code: 'NOT_CONFIGURED', message: 'Replies need the WhatsApp Cloud API.' };
   const payload = m.type === 'text'
     ? { type: 'text', text: { body: m.text.slice(0, 4000), preview_url: true } }
+    : m.type === 'media'
+    ? { type: m.kind, [m.kind]: { link: m.url, ...(m.caption ? { caption: m.caption.slice(0, 1024) } : {}), ...(m.kind === 'document' && m.filename ? { filename: m.filename.slice(0, 120) } : {}) } }
     : m.type === 'buttons'
     ? { type: 'interactive', interactive: { type: 'button', body: { text: m.body.slice(0, 1024) }, action: { buttons: m.buttons.slice(0, 3).map((b) => ({ type: 'reply', reply: { id: b.id.slice(0, 256), title: b.title.slice(0, 20) } })) } } }
     : { type: 'interactive', interactive: { type: 'list', body: { text: m.body.slice(0, 1000) }, action: { button: m.button.slice(0, 20), sections: [{ title: 'Choose one', rows: m.rows.slice(0, 10).map((r) => ({ id: r.id.slice(0, 200), title: r.title.slice(0, 24), ...(r.description ? { description: r.description.slice(0, 72) } : {}) })) }] } } };

@@ -501,3 +501,34 @@
 .rkf-admin .rk-h.out { right: -14px !important; } .rkf-admin .rk-h.out.linked { background: var(--rk-violet) !important; }
 .rkf-admin .rk-h.in { background: #1fcf9a !important; left: -8px !important; }
 .rkf-admin .react-flow__edge.selected .react-flow__edge-path { stroke: #ff5fa2 !important; }
+
+/* Phase 32: new step types, stats overlay, simulator context */
+.rkf-admin .rk-flow { position: relative; }
+.rkf-admin .rk-flowstats { position: absolute; z-index: 5; top: 10px; left: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 6px 10px; border-radius: 14px; background: rgba(255,255,255,.92); border: 1px solid var(--rk-line); font-size: 12.5px; pointer-events: auto; width: fit-content; max-width: calc(100% - 20px); }
+.rkf-admin .rk-node-count { font-size: 10.5px; font-weight: 800; color: #4b2fd6; background: #fff; border: 1px solid #d9d1ff; border-radius: 999px; padding: 2px 7px; }
+.rkf-admin .rk-node.t-condition .rk-node-head { background: #fff7d1; } .rkf-admin .rk-node.t-media .rk-node-head { background: #e0f7fb; }
+.rkf-admin .rk-node.t-wait .rk-node-head { background: #eef0f4; } .rkf-admin .rk-node.t-jump .rk-node-head { background: #e7ecff; }
+.rkf-admin .rk-node.t-crm .rk-node-head { background: #ffece6; } .rkf-admin .rk-node.t-ai .rk-node-head { background: #f3e8ff; }
+.rkf-admin .rk-node-opt.rule { background: #f0fbf6; border-color: #c6efdd; color: #0b7a55; text-align: left; font-size: 12px; }
+.rkf-admin .rk-node.t-condition .rk-node-opts { padding-top: 8px; }
+.rkf-admin .rk-node.t-condition .rk-node-opt.next { margin: 0; color: #a15c00; background: #fff8ec; border-color: #ffe2b3; text-align: left; }
+.rkf-admin .rk-rule { padding: 8px; border-radius: 12px; border: 1px solid var(--rk-line); background: #fcfbff; }
+.rkf-admin .rk-sim-ctx { display: flex; gap: 12px; padding: 6px 12px; background: #e6f2ef; font-size: 12px; color: #234; }
+.rkf-admin .rk-sim-ctx label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+
+/* Phase 32: team inbox */
+.rkf-admin .rk-inbox.with-side { grid-template-columns: 320px minmax(0, 1fr) 280px; }
+@media (max-width: 1200px) { .rkf-admin .rk-inbox.with-side { grid-template-columns: 300px minmax(0, 1fr); } .rkf-admin .rk-inbox-side { grid-column: 1 / -1; } }
+@media (max-width: 900px) { .rkf-admin .rk-inbox.with-side { grid-template-columns: minmax(0, 1fr); } }
+.rkf-admin .rk-inbox-side { display: grid; gap: 12px; align-content: start; max-height: calc(100vh - 160px); overflow-y: auto; }
+.rkf-admin .rk-inbox-side h3 { margin: 0 0 6px; font-size: 14px; }
+.rkf-admin .rk-note-item { padding: 8px 10px; border-radius: 12px; background: #fff8d6; font-size: 13px; white-space: pre-wrap; }
+.rkf-admin .rk-note-item .meta { font-size: 11px; color: #8a7a3a; margin-top: 3px; }
+.rkf-admin .rk-bub.internal { align-self: center; background: #fff8d6; }
+.rkf-admin .rk-qr-pop { position: absolute; bottom: 58px; left: 8px; right: 8px; max-height: 220px; overflow-y: auto; background: #fff; border: 1px solid var(--rk-line); border-radius: 14px; box-shadow: var(--rk-shadow); z-index: 5; }
+.rkf-admin .rk-qr-pop button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 12px; font: inherit; font-size: 13.5px; cursor: pointer; }
+.rkf-admin .rk-qr-pop button:hover, .rkf-admin .rk-qr-pop button.on { background: var(--rk-iris-soft); }
+.rkf-admin .rk-chan { font-size: 13px; }
+.rkf-admin .rk-labels { display: flex; gap: 4px; flex-wrap: wrap; }
+.rkf-admin .rk-chip.label { background: #eef0ff; color: #4b2fd6; }
+.rkf-admin .rk-botcard.seg { min-height: 0; gap: 4px; padding: 12px 14px; }

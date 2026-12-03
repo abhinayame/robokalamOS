@@ -148,7 +148,7 @@ export async function runDemoFunnelOnce() {
 let timer: NodeJS.Timeout | null = null; let busy = false;
 export function startDemoFunnelWorker() {
   if (env.NODE_ENV === 'test' || timer) return;
-  timer = setInterval(async () => { if (busy) return; busy = true; try { const r = await runDemoFunnelOnce(); if (r.paid || r.released) logger.info(r, 'demo seat holds processed'); const w = await (await import('./growth.js')).runWaitlistOnce(); if (w.offered) logger.info(w, 'waitlist seats offered'); await (await import('./enrol.js')).runEnrolOnce(); await (await import('./ads.js')).runAdEventsOnce(); const n = await (await import('./avail.js')).runAvailabilityOnce(); if (n) logger.info({ opened: n }, 'demo hours: slots opened'); await (await import('./desk.js')).runDigestsOnce(); } catch (e) { logger.error({ err: e }, 'demo funnel pass failed'); } finally { busy = false; } }, 60_000);
+  timer = setInterval(async () => { if (busy) return; busy = true; try { const r = await runDemoFunnelOnce(); if (r.paid || r.released) logger.info(r, 'demo seat holds processed'); const w = await (await import('./growth.js')).runWaitlistOnce(); if (w.offered) logger.info(w, 'waitlist seats offered'); await (await import('./enrol.js')).runEnrolOnce(); await (await import('./ads.js')).runAdEventsOnce(); const n = await (await import('./avail.js')).runAvailabilityOnce(); if (n) logger.info({ opened: n }, 'demo hours: slots opened'); await (await import('./desk.js')).runDigestsOnce(); await (await import('../bots/runtime.js')).runBotWaitsOnce(); } catch (e) { logger.error({ err: e }, 'demo funnel pass failed'); } finally { busy = false; } }, 60_000);
   timer.unref();
 }
 export function stopDemoFunnelWorker() { if (timer) clearInterval(timer); timer = null; }

@@ -31,7 +31,7 @@ const GROUPS: Group[] = [
   { label: 'My learning', items: [{ to: '/learn', label: 'My courses', icon: '📚', roles: ['learner', 'teacher', 'counsellor', 'accountant', 'org_admin', 'branch_admin', 'super_admin'] }, { to: '/catalog', label: 'Course catalog', icon: '🔎', perm: 'lms:learn' }, { to: '/timetable', label: 'Timetable', icon: '🗓️' }, { to: '/classes', label: 'My Classes', icon: '📅', roles: ['learner', 'parent'] }, { to: '/my-certificates', label: 'My certificates', icon: '🎓', roles: ['learner', 'parent'] }, { to: '/my-report', label: 'Progress report', icon: '📊', roles: ['learner', 'parent'] }, { to: '/my-portfolio', label: 'My projects', icon: '🤖', roles: ['learner', 'parent'] }] },
   { label: 'Certificates', items: [{ to: '/question-bank', label: 'Question bank', icon: '❓', perm: 'qbank:manage' }, { to: '/courses', label: 'Courses (LMS)', icon: '📚', perm: 'lms:read' }, { to: '/certificates', label: 'Certificates', icon: '🎓', perm: 'cert:read' }] },
   { label: 'Finance', items: [{ to: '/fees', label: 'Fees', icon: '💰', perm: 'fee:read' }, { to: '/my-fees', label: 'My fees', icon: '🧾', roles: ['learner', 'parent'] }] },
-  { label: 'CRM', items: [{ to: '/crm', label: 'Leads', icon: '🎯', perm: 'crm:read', end: true }, { to: '/crm/follow-ups', label: 'Follow-ups', icon: '🔁', perm: 'crm:read' }, { to: '/demo', label: 'Demo classes', icon: '🎈', perm: 'crm:read', end: true }, { to: '/demo/keep', label: 'Keep families', icon: '🔁', perm: 'crm:read' }, { to: '/bots/inbox', label: 'WhatsApp inbox', icon: '💬', perm: 'crm:read' }, { to: '/bots', label: 'WhatsApp bots', icon: '🤖', perm: 'crm:read', end: true }, { to: '/demo/my', label: 'My demo sessions', icon: '👩‍🏫', perm: 'demo:host' }, { to: '/demo/hours', label: 'Demo hours', icon: '🗓️', perm: 'demo:host' }] },
+  { label: 'CRM', items: [{ to: '/crm', label: 'Leads', icon: '🎯', perm: 'crm:read', end: true }, { to: '/crm/follow-ups', label: 'Follow-ups', icon: '🔁', perm: 'crm:read' }, { to: '/demo', label: 'Demo classes', icon: '🎈', perm: 'crm:read', end: true }, { to: '/demo/keep', label: 'Keep families', icon: '🔁', perm: 'crm:read' }, { to: '/bots/inbox', label: 'Team inbox', icon: '💬', perm: 'crm:read' }, { to: '/bots', label: 'WhatsApp bots', icon: '🤖', perm: 'crm:read', end: true }, { to: '/bots/broadcasts', label: 'Broadcasts', icon: '📣', perm: 'comms:read' }, { to: '/demo/my', label: 'My demo sessions', icon: '👩‍🏫', perm: 'demo:host' }, { to: '/demo/hours', label: 'Demo hours', icon: '🗓️', perm: 'demo:host' }] },
   { label: 'Communication', items: [{ to: '/communication', label: 'Communication', icon: '💬', perm: 'comms:announce' }] },
   { label: 'Insights', items: [{ to: '/analytics', label: 'Compare batches', icon: '📈', perm: 'report:read' }, { to: '/reports', label: 'Reports', icon: '🧾', perm: 'report:read' }] },
   { label: 'People', items: [{ to: '/teachers', label: 'Teachers', icon: '🎓', perm: 'teacher:read' }, { to: '/payroll', label: 'Teacher pay', icon: '💼', perm: 'payroll:read' }] },
@@ -53,6 +53,9 @@ export default function Layout(): ReactNode {
   const { brand } = useBrand();
   const inst = useInstall();
   const [open, setOpen] = useState(false);
+  // desktop: the menu can shrink to an icon rail for more room (bot builder, inbox …); remembered per browser
+  const [mini, setMini] = useState(() => { try { return localStorage.getItem('rk-nav-mini') === '1'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem('rk-nav-mini', mini ? '1' : '0'); } catch { /* private mode */ } }, [mini]);
   const loc = useLocation();
   const nav = useNavigate();
   const [orgs, setOrgs] = useState<any[]>([]);
@@ -72,21 +75,22 @@ export default function Layout(): ReactNode {
   const cols = bottom.length + 1;
 
   return (
-    <div className="app">
+    <div className={`app ${mini ? 'nav-mini' : ''}`}>
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
       <aside className={`sidebar ${open ? 'open' : ''}`} aria-label="Main navigation">
-        <div className="brand"><BrandMark /><div><b>{brand.app_name}</b><span>{brand.default ? 'Learner OS' : (brand.tagline ?? 'Learner OS')}</span></div></div>
+        <div className="brand"><BrandMark /><div className="nav-text"><b>{brand.app_name}</b><span>{brand.default ? 'Learner OS' : (brand.tagline ?? 'Learner OS')}</span></div>
+          <button className="nav-collapse" onClick={() => setMini(!mini)} aria-label={mini ? 'Expand the menu' : 'Collapse the menu'} title={mini ? 'Expand the menu' : 'Collapse the menu'} aria-expanded={!mini}>{mini ? '»' : '«'}</button></div>
         {groups.map((g) => (
           <nav key={g.label} className="nav-group" aria-label={g.label}>
             <div className="nav-label">{g.label}</div>
             {g.items.map((i) => {
               const [path, search] = i.to.split('?');
               const active = i.end ? loc.pathname === path && (loc.search === (search ? `?${search}` : '')) : search ? loc.pathname === path && loc.search === `?${search}` : (loc.pathname === path || loc.pathname.startsWith(`${path}/`)) && !(path === '/batches' && loc.search);
-              return <NavLink key={i.to} to={i.to} className={`nav-link ${active ? 'active' : ''}`}><span className="nav-ico" aria-hidden><Icon name={iconFor(i.icon)} size={19} /></span>{i.label}</NavLink>;
+              return <NavLink key={i.to} to={i.to} title={mini ? i.label : undefined} aria-label={mini ? i.label : undefined} className={`nav-link ${active ? 'active' : ''}`}><span className="nav-ico" aria-hidden><Icon name={iconFor(i.icon)} size={19} /></span><span className="nav-text">{i.label}</span></NavLink>;
             })}
           </nav>
         ))}
-        <div className="nav-group"><NavLink to="/account" className="nav-link"><span className="nav-ico" aria-hidden><Icon name="gear" size={19} /></span>My account</NavLink></div>
+        <div className="nav-group"><NavLink to="/account" className="nav-link" title={mini ? 'My account' : undefined}><span className="nav-ico" aria-hidden><Icon name="gear" size={19} /></span><span className="nav-text">My account</span></NavLink></div>
       </aside>
       <div className="main">
         {offline && <div className="offline-bar" role="status">You’re offline. Changes can’t be saved until your connection returns.</div>}

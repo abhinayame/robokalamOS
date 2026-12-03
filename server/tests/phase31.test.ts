@@ -53,6 +53,8 @@ describe('the bot engine', () => {
     r = run(def, r.state, { text: 'Aarav' }); expect(r.out[0]).toMatchObject({ text: 'Which grade is Aarav in? (1 to 12)' });
     r = run(def, r.state, { text: 'class 5' }); r = run(def, r.state, { text: 'Robotics' }); r = run(def, r.state, { text: 'Evening' });
     expect(r.actions[0]).toMatchObject({ action: 'enquiry', vars: { child_name: 'Aarav', grade: '5', interest_choice: 'Robotics', time_choice: 'Evening' } });
+    expect(r.resume).toBe('now'); expect(r.state).toMatchObject({ step: 'thanks', enter: true });     // the enquiry is saved first, then the thank-you
+    r = run(def, r.state, { text: '' });
     expect(r.out.at(-1)).toMatchObject({ text: expect.stringContaining('call you in the Evening about Robotics for Aarav') });
   });
   it('keeps where each step sits on the canvas', () => {

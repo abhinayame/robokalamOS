@@ -9,15 +9,25 @@ import { TRIGGER_LABEL } from './Bots';
 
 type Opt = { label: string; next: string | null };
 type Pos = { x: number; y: number };
-type Step = { id: string; type: 'message' | 'buttons' | 'list' | 'question' | 'action' | 'end'; name?: string | null; text?: string | null; next?: string | null; options?: Opt[]; button?: string; save_as?: string; kind?: string; action?: string; pos?: Pos | null };
+type Rule = { when: string; var?: string | null; value?: string | null; from?: number | null; to?: number | null; next: string | null };
+type Step = { id: string; type: 'message' | 'buttons' | 'list' | 'question' | 'action' | 'end' | 'condition' | 'media' | 'wait' | 'jump' | 'crm' | 'ai'; name?: string | null; text?: string | null; next?: string | null; options?: Opt[]; button?: string; save_as?: string; kind?: string; action?: string; pos?: Pos | null;
+  rules?: Rule[]; else_next?: string | null; url?: string; caption?: string | null; filename?: string | null; seconds?: number; flow_id?: string; status?: string | null; hot?: boolean | null; note?: string | null };
 const TYPES: [Step['type'], string, string, string][] = [
   ['message', '💬', 'Message', 'Send a text'], ['buttons', '🔘', 'Buttons', 'Up to 3 choices'], ['list', '📋', 'List', 'Up to 10 choices'],
-  ['question', '❓', 'Question', 'Ask and save the answer'], ['action', '⚡', 'Action', 'Book, save enquiry, hand over'], ['end', '🏁', 'End', 'Finish the chat']];
+  ['question', '❓', 'Question', 'Ask and save the answer'], ['condition', '🔀', 'Condition', 'Branch: answer, hours, parent'], ['media', '🖼', 'Media', 'Image, PDF or video'],
+  ['action', '⚡', 'Action', 'Book, enquiry, fees, hand over'], ['ai', '🤖', 'AI answer', 'Answer from your facts'], ['crm', '🏷', 'Update CRM', 'Status, hot lead, note'],
+  ['wait', '⏱', 'Wait', 'Pause, then carry on'], ['jump', '↪', 'Go to bot', 'Continue in another bot'], ['end', '🏁', 'End', 'Finish the chat']];
 const ICON: Record<string, string> = Object.fromEntries(TYPES.map(([t, i]) => [t, i]));
 const LABEL: Record<string, string> = Object.fromEntries(TYPES.map(([t, , l]) => [t, l]));
-const ACTIONS: [string, string][] = [['booking', '📅 Start workshop booking'], ['enquiry', '🗂 Save enquiry in the CRM'], ['handoff', '🙋 Hand over to the team']];
-const KINDS: [string, string][] = [['text', 'Any text'], ['name', 'A name'], ['grade', 'A grade (1-12)'], ['number', 'A number'], ['email', 'An e-mail']];
-const linksNext = (s: Step) => s.type === 'message' || s.type === 'question' || (s.type === 'action' && s.action !== 'booking');
+const ACTIONS: [string, string][] = [['booking', '📅 Start workshop booking'], ['enquiry', '🗂 Save enquiry in the CRM'], ['handoff', '🙋 Hand over to the team'],
+  ['fees', '💰 Parent: fees due + pay link'], ['next_class', '📅 Parent: next class'], ['attendance', '✅ Parent: attendance'], ['progress', '✨ Parent: latest progress note']];
+const CONDS: [string, string][] = [['known_parent', 'Is an enrolled family'], ['new_contact', 'Is a new contact'], ['office_hours', 'Within office hours'], ['after_hours', 'Outside office hours'], ['answer_is', 'An answer is…'], ['answer_contains', 'An answer contains…'], ['grade_between', 'Grade is between…']];
+const STATUSES = ['new', 'contacted', 'interested', 'follow_up', 'demo_scheduled', 'demo_attended', 'converted', 'not_interested', 'lost'];
+const condNeedsVar = (w: string) => ['answer_is', 'answer_contains', 'grade_between'].includes(w);
+const waitLabel = (sec = 0) => sec % 86400 === 0 ? `${sec / 86400} day${sec === 86400 ? '' : 's'}` : sec % 3600 === 0 ? `${sec / 3600} hour${sec === 3600 ? '' : 's'}` : sec % 60 === 0 ? `${sec / 60} minute${sec === 60 ? '' : 's'}` : `${sec} seconds`;
+const targets = (s: Step) => [s.next, ...(s.options ?? []).map((o) => o.next), ...(s.rules ?? []).map((r) => r.next), s.else_next];
+const KINDS: [string, string][] = [['text', 'Any text'], ['name', 'A name'], ['grade', 'A grade (1-12)'], ['number', 'A number'], ['email', 'An e-mail'], ['phone', 'A mobile number']];
+const linksNext = (s: Step) => ['message', 'question', 'media', 'wait', 'crm', 'ai'].includes(s.type) || (s.type === 'action' && s.action !== 'booking' && s.action !== 'handoff');
 
 function newStep(type: Step['type'], steps: Step[], pos?: Pos): Step {
   let n = steps.length + 1; while (steps.some((s) => s.id === `${type}_${n}`)) n++;
@@ -27,15 +37,22 @@ function newStep(type: Step['type'], steps: Step[], pos?: Pos): Step {
   if (type === 'list') return { id, type, name: 'List', text: 'Pick one:', button: 'Choose', options: [{ label: 'Option 1', next: null }, { label: 'Option 2', next: null }], pos: p };
   if (type === 'question') return { id, type, name: 'Question', text: "What is your child's name?", save_as: `answer_${n}`, kind: 'text', next: null, pos: p };
   if (type === 'action') return { id, type, name: 'Action', action: 'handoff', text: 'A counsellor will reply here shortly.', next: null, pos: p };
+  if (type === 'condition') return { id, type, name: 'Condition', rules: [{ when: 'office_hours', next: null }], else_next: null, pos: p };
+  if (type === 'media') return { id, type, name: 'Media', kind: 'image', url: 'https://', caption: null, next: null, pos: p };
+  if (type === 'wait') return { id, type, name: 'Wait', seconds: 600, next: null, pos: p };
+  if (type === 'jump') return { id, type, name: 'Go to bot', flow_id: '', pos: p };
+  if (type === 'crm') return { id, type, name: 'Update CRM', status: 'interested', hot: false, note: null, next: null, pos: p };
+  if (type === 'ai') return { id, type, name: 'AI answer', text: null, next: null, pos: p };
   return { id, type, name: 'End', text: 'Thank you!', pos: p };
 }
 /** Steps without a saved position are laid out left to right by how far they are from the start. */
 function autoLayout(steps: Step[]): Record<string, Pos> {
   const out: Record<string, Pos> = {}; if (!steps.length) return out;
   const by = new Map(steps.map((s) => [s.id, s])); const depth = new Map<string, number>([[steps[0]!.id, 0]]); const queue = [steps[0]!.id];
-  while (queue.length) { const id = queue.shift()!; const s = by.get(id)!; const d = depth.get(id)!; for (const t of [s.next, ...(s.options ?? []).map((o) => o.next)]) if (t && by.has(t) && !depth.has(t)) { depth.set(t, d + 1); queue.push(t); } }
+  while (queue.length) { const id = queue.shift()!; const s = by.get(id)!; const d = depth.get(id)!; for (const t of targets(s)) if (t && by.has(t) && !depth.has(t)) { depth.set(t, d + 1); queue.push(t); } }
   const maxD = Math.max(0, ...depth.values()); const rows: Record<number, number> = {};
-  for (const s of steps) { const d = depth.get(s.id) ?? maxD + 1; rows[d] = (rows[d] ?? 0) + 1; out[s.id] = { x: d * 340, y: (rows[d]! - 1) * 230 }; }
+  const tall = (s: Step) => 110 + 34 * ((s.options?.length ?? 0) + (s.rules?.length ?? 0) + (s.type === 'condition' ? 1 : 0)) + (s.text && s.text.length > 80 ? 40 : 0);   // a rough height, so steps do not overlap
+  for (const s of steps) { const d = depth.get(s.id) ?? maxD + 1; const y = rows[d] ?? 0; out[s.id] = { x: d * 340, y }; rows[d] = y + tall(s) + 40; }
   return out;
 }
 
@@ -48,6 +65,8 @@ export default function BotEditor() {
   const [showTrigger, setShowTrigger] = useState(false);
   useEffect(() => { if (q.data) { setF(q.data); setDirty(false); } }, [q.data]);
   useEffect(() => { try { localStorage.setItem('rk-bot-view', view); } catch { /* private mode */ } }, [view]);
+  const fl = useFetch(() => api.get('/api/bots/flows').then((r) => (r.data.flows as any[]).filter((x) => x.id !== id).map((x) => ({ id: x.id as string, name: x.name as string }))), [id]);
+  const flows = fl.data ?? [];
   if (!f) return <div className="rkf-admin"><div className="rk-card"><p className="rk-note">{q.error ? friendly(q.error) : 'Loading…'}</p></div></div>;
   const steps: Step[] = f.definition.steps;
   const set = (patch: any) => { setF((cur: any) => ({ ...cur, ...patch })); setDirty(true); };
@@ -76,8 +95,8 @@ export default function BotEditor() {
       {err && <div className="rk-alert bad" style={{ marginBottom: 10 }}>{err}</div>}
       {showTrigger && <TriggerCard f={f} set={set} build={build} />}
       {view === 'canvas'
-        ? <ReactFlowProvider><Canvas steps={steps} setSteps={setSteps} build={build} vars={vars} definition={f.definition} /></ReactFlowProvider>
-        : <div className="rk-botedit"><ListView steps={steps} setSteps={setSteps} build={build} vars={vars} /><Simulator definition={f.definition} /></div>}
+        ? <ReactFlowProvider><Canvas steps={steps} setSteps={setSteps} build={build} vars={vars} definition={f.definition} flows={flows} flowId={id} /></ReactFlowProvider>
+        : <div className="rk-botedit"><ListView steps={steps} setSteps={setSteps} build={build} vars={vars} flows={flows} /><Simulator definition={f.definition} /></div>}
     </div>
   );
 }
@@ -97,7 +116,7 @@ function TriggerCard({ f, set, build }: { f: any; set: (p: any) => void; build: 
 }
 
 /** The fields of one step (used by the list view and by the side panel of the canvas). */
-function StepFields({ s, steps, upd, build, links = true }: { s: Step; steps: Step[]; upd: (p: Partial<Step>) => void; build: boolean; links?: boolean }) {
+function StepFields({ s, steps, upd, build, links = true, flows = [] }: { s: Step; steps: Step[]; upd: (p: Partial<Step>) => void; build: boolean; links?: boolean; flows?: { id: string; name: string }[] }) {
   const nextSel = (value: string | null | undefined, onChange: (v: string | null) => void) => (
     <select className="rk-input rk-sm" value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} disabled={!build} aria-label="Then go to">
       <option value="">🏁 End the chat here</option>
@@ -105,8 +124,43 @@ function StepFields({ s, steps, upd, build, links = true }: { s: Step; steps: St
     </select>);
   return <div style={{ display: 'grid', gap: 8 }}>
     {s.type === 'action' && <select className="rk-input rk-sm" value={s.action} disabled={!build} onChange={(e) => upd({ action: e.target.value })}>{ACTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
-    {(s.type !== 'action' || s.action !== 'booking') && <textarea className="rk-input" rows={s.type === 'message' ? 4 : 3} value={s.text ?? ''} disabled={!build} placeholder={s.type === 'end' || s.type === 'action' ? 'Message (optional)' : 'Message'} onChange={(e) => upd({ text: e.target.value })} />}
-    {s.type === 'action' && <p className="rk-hint">{s.action === 'booking' ? "Shows the open workshop times as a list; the parent picks one, types the child's name and grade, and gets the payment link." : s.action === 'enquiry' ? 'Saves a CRM enquiry with the answers (child_name, grade, interest, email; other answers as notes) and alerts the team.' : 'Pauses all bots for this number for 24 hours and e-mails your team. Reply from the WhatsApp inbox.'}</p>}
+    {['message', 'buttons', 'list', 'question', 'end', 'ai'].includes(s.type) || (s.type === 'action' && s.action !== 'booking') ? <textarea className="rk-input" rows={s.type === 'message' ? 4 : 3} value={s.text ?? ''} disabled={!build} placeholder={s.type === 'ai' ? 'Question to answer (leave empty to answer their last message)' : s.type === 'end' || s.type === 'action' ? 'Message (optional)' : 'Message'} onChange={(e) => upd({ text: e.target.value })} /> : null}
+    {s.type === 'ai' && <p className="rk-hint">Answers from the facts in Booking page settings → WhatsApp assistant (needs the AI key). If it is unsure, it hands over to your team.</p>}
+    {s.type === 'media' && <div style={{ display: 'grid', gap: 6 }}>
+      <select className="rk-input rk-sm" value={s.kind} disabled={!build} onChange={(e) => upd({ kind: e.target.value })}><option value="image">🖼 Image</option><option value="document">📄 Document (PDF)</option><option value="video">🎬 Video</option></select>
+      <input className="rk-input rk-sm" value={s.url ?? ''} disabled={!build} placeholder="https://… (a public link to the file)" onChange={(e) => upd({ url: e.target.value })} />
+      {s.kind === 'document' && <input className="rk-input rk-sm" value={s.filename ?? ''} disabled={!build} placeholder="File name shown, e.g. Robokalam-brochure.pdf" onChange={(e) => upd({ filename: e.target.value || null })} />}
+      <input className="rk-input rk-sm" value={s.caption ?? ''} disabled={!build} placeholder="Caption (optional)" onChange={(e) => upd({ caption: e.target.value || null })} />
+      <p className="rk-hint">Tip: upload the file to your website or Google Drive (shared as "anyone with the link") and paste the direct link.</p></div>}
+    {s.type === 'wait' && <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+      <span className="rk-mini">Wait</span><input className="rk-input rk-sm" style={{ width: 80 }} inputMode="numeric" disabled={!build} value={Math.round((s.seconds ?? 600) / (s.seconds! % 86400 === 0 ? 86400 : s.seconds! % 3600 === 0 ? 3600 : 60))}
+        onChange={(e) => { const n = Math.max(1, Number(e.target.value.replace(/\D/g, '')) || 1); const unit = s.seconds! % 86400 === 0 ? 86400 : s.seconds! % 3600 === 0 ? 3600 : 60; upd({ seconds: Math.min(7 * 86400, n * unit) }); }} />
+      <select className="rk-input rk-sm" style={{ width: 120 }} disabled={!build} value={s.seconds! % 86400 === 0 ? 86400 : s.seconds! % 3600 === 0 ? 3600 : 60} onChange={(e) => { const unit = Number(e.target.value); upd({ seconds: Math.min(7 * 86400, Math.max(1, Math.round((s.seconds ?? 600) / 60)) * unit) }); }}>
+        <option value={60}>minutes</option><option value={3600}>hours</option><option value={86400}>days</option></select>
+      <p className="rk-hint" style={{ width: '100%' }}>Then carries on by itself. It stops if the person has not written for 24 hours (WhatsApp only allows free replies within 24 hours of their last message).</p></div>}
+    {s.type === 'jump' && <select className="rk-input rk-sm" value={s.flow_id ?? ''} disabled={!build} onChange={(e) => upd({ flow_id: e.target.value })}><option value="">Choose a bot…</option>{flows.map((f) => <option key={f.id} value={f.id}>↪ {f.name}</option>)}</select>}
+    {s.type === 'jump' && <p className="rk-hint">The chat continues from the start of that bot (it must be switched on).</p>}
+    {s.type === 'crm' && <div style={{ display: 'grid', gap: 6 }}>
+      <label className="rk-mini">Lead status <select className="rk-input rk-sm" value={s.status ?? ''} disabled={!build} onChange={(e) => upd({ status: e.target.value || null })}><option value="">No change</option>{STATUSES.map((x) => <option key={x} value={x}>{x.replace(/_/g, ' ')}</option>)}</select></label>
+      <label className="rk-mini"><input type="checkbox" checked={!!s.hot} disabled={!build} onChange={(e) => upd({ hot: e.target.checked })} /> Mark as hot lead</label>
+      <input className="rk-input rk-sm" value={s.note ?? ''} disabled={!build} placeholder="Note for the timeline (optional, e.g. Interested in {interest_choice})" onChange={(e) => upd({ note: e.target.value || null })} />
+      <p className="rk-hint">Updates the CRM records of the children registered to this WhatsApp number.</p></div>}
+    {s.type === 'condition' && <div style={{ display: 'grid', gap: 6 }}>
+      {(s.rules ?? []).map((r, k) => { const setR = (p: Partial<Rule>) => upd({ rules: s.rules!.map((x, j) => (j === k ? { ...x, ...p } : x)) }); return <div key={k} className="rk-rule">
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><b style={{ fontSize: 12.5 }}>{k === 0 ? 'If' : 'Else if'}</b>
+          <select className="rk-input rk-sm" style={{ flex: 1, minWidth: 150 }} value={r.when} disabled={!build} onChange={(e) => setR({ when: e.target.value })}>{CONDS.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</select>
+          {build && s.rules!.length > 1 && <button className="rk-x" onClick={() => upd({ rules: s.rules!.filter((_, j) => j !== k) })} aria-label="Remove rule">×</button>}</div>
+        {condNeedsVar(r.when) && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+          <select className="rk-input rk-sm" style={{ flex: 1, minWidth: 120 }} value={r.var ?? ''} disabled={!build} onChange={(e) => setR({ var: e.target.value || null })}><option value="">Which answer?</option>
+            {steps.filter((x) => x.type === 'question').map((x) => <option key={x.id} value={x.save_as}>{x.save_as}</option>)}{steps.filter((x) => x.type === 'buttons' || x.type === 'list').map((x) => <option key={x.id} value={`${x.id}_choice`}>{x.name || x.id} (choice)</option>)}</select>
+          {r.when === 'grade_between' ? <><input className="rk-input rk-sm" style={{ width: 60 }} inputMode="numeric" value={r.from ?? ''} placeholder="from" disabled={!build} onChange={(e) => setR({ from: Number(e.target.value) || null })} /><input className="rk-input rk-sm" style={{ width: 60 }} inputMode="numeric" value={r.to ?? ''} placeholder="to" disabled={!build} onChange={(e) => setR({ to: Number(e.target.value) || null })} /></>
+            : <input className="rk-input rk-sm" style={{ flex: 1, minWidth: 100 }} value={r.value ?? ''} placeholder="value" disabled={!build} onChange={(e) => setR({ value: e.target.value })} />}</div>}
+        {links && <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}><span style={{ fontSize: 12.5, color: 'var(--rk-muted)' }}>→</span>{nextSel(r.next, (v) => setR({ next: v }))}</div>}
+      </div>; })}
+      {build && (s.rules ?? []).length < 8 && <button className="rk-btn ghost xs" style={{ justifySelf: 'start' }} onClick={() => upd({ rules: [...(s.rules ?? []), { when: 'answer_is', var: null, value: '', next: null }] })}>+ Rule</button>}
+      {links && <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span style={{ fontSize: 12.5, color: 'var(--rk-muted)', whiteSpace: 'nowrap' }}>Otherwise →</span>{nextSel(s.else_next, (v) => upd({ else_next: v }))}</div>}
+    </div>}
+    {s.type === 'action' && <p className="rk-hint">{s.action === 'booking' ? "Shows the open workshop times as a list; the parent picks one, types the child's name and grade, and gets the payment link." : s.action === 'enquiry' ? 'Saves a CRM enquiry with the answers (child_name, grade, interest, email; other answers as notes) and alerts the team. On Instagram/Facebook, first ask a "mobile number" question saved as mobile.' : s.action === 'handoff' ? 'Pauses all bots for this chat for 24 hours, assigns it to a team member and alerts them. Reply from the WhatsApp inbox.' : 'Answers only about the children registered to this WhatsApp number. Unknown numbers are told to message from their registered number.'}</p>}
     {s.type === 'question' && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
       <label className="rk-mini">Save as <input className="rk-input rk-sm" value={s.save_as} disabled={!build} onChange={(e) => upd({ save_as: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} /></label>
       <label className="rk-mini">Expect <select className="rk-input rk-sm" value={s.kind} disabled={!build} onChange={(e) => upd({ kind: e.target.value })}>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label></div>}
@@ -124,9 +178,9 @@ function StepFields({ s, steps, upd, build, links = true }: { s: Step; steps: St
   </div>;
 }
 
-const removeStep = (steps: Step[], gone: string) => steps.filter((s) => s.id !== gone).map((s) => ({ ...s, ...(s.next === gone ? { next: null } : {}), ...(s.options ? { options: s.options.map((o) => (o.next === gone ? { ...o, next: null } : o)) } : {}) }));
+const removeStep = (steps: Step[], gone: string) => steps.filter((s) => s.id !== gone).map((s) => ({ ...s, ...(s.next === gone ? { next: null } : {}), ...(s.options ? { options: s.options.map((o) => (o.next === gone ? { ...o, next: null } : o)) } : {}), ...(s.rules ? { rules: s.rules.map((r) => (r.next === gone ? { ...r, next: null } : r)) } : {}), ...(s.else_next === gone ? { else_next: null } : {}) }));
 
-function ListView({ steps, setSteps, build, vars }: { steps: Step[]; setSteps: (fn: (s: Step[]) => Step[]) => void; build: boolean; vars: string[] }) {
+function ListView({ steps, setSteps, build, vars, flows }: { steps: Step[]; setSteps: (fn: (s: Step[]) => Step[]) => void; build: boolean; vars: string[]; flows: { id: string; name: string }[] }) {
   const upd = (i: number, patch: Partial<Step>) => setSteps((all) => all.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const move = (i: number, d: number) => setSteps((all) => { const s = [...all]; const [x] = s.splice(i, 1); s.splice(i + d, 0, x!); return s; });
   return <section className="rk-card">
@@ -139,42 +193,61 @@ function ListView({ steps, setSteps, build, vars }: { steps: Step[]; setSteps: (
           <input className="rk-input rk-sm" style={{ flex: 1, fontWeight: 700 }} value={s.name ?? ''} placeholder={s.id} onChange={(e) => upd(i, { name: e.target.value })} disabled={!build} aria-label="Step name" />
           {build && <><button className="rk-x" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">↑</button><button className="rk-x" disabled={i === steps.length - 1} onClick={() => move(i, 1)} aria-label="Move down">↓</button><button className="rk-x" disabled={steps.length === 1} onClick={() => setSteps((all) => removeStep(all, s.id))} aria-label="Delete step">🗑</button></>}
         </div>
-        <StepFields s={s} steps={steps} upd={(p) => upd(i, p)} build={build} />
+        <StepFields s={s} steps={steps} upd={(p) => upd(i, p)} build={build} flows={flows} />
       </div>))}</div>
     {build && <div className="rk-addstep">{TYPES.map(([t, ic, l]) => <button key={t} className="rk-btn ghost xs" onClick={() => setSteps((all) => [...all, newStep(t, all)])}>{ic} {l}</button>)}</div>}
   </section>;
 }
 
 // ------------------------------------------------------------------ the canvas
-type NodeData = { step: Step; start: boolean; build: boolean };
+type NodeData = { step: Step; start: boolean; build: boolean; count: number | null; flowName: string | null };
+const condText = (r: Rule) => { const l = CONDS.find(([c]) => c === r.when)?.[1] ?? r.when; return r.when === 'grade_between' ? `Grade ${r.from ?? '?'}–${r.to ?? '?'}` : condNeedsVar(r.when) ? `${r.var ?? '?'} ${r.when === 'answer_is' ? '=' : '∋'} "${r.value ?? ''}"` : l; };
+const setLink = (s: Step, h: string | null | undefined, to: string | null): Step => h === 'next' ? { ...s, next: to } : h === 'else' ? { ...s, else_next: to }
+  : h?.startsWith('r') ? { ...s, rules: s.rules!.map((r, k) => (`r${k}` === h ? { ...r, next: to } : r)) } : { ...s, options: (s.options ?? []).map((o, k) => (`o${k}` === h ? { ...o, next: to } : o)) };
 function StepNode({ data, selected }: NodeProps<Node<NodeData>>) {
   const s = data.step;
-  const preview = s.type === 'action' ? (ACTIONS.find(([k]) => k === s.action)?.[1] ?? '') + (s.text && s.action !== 'booking' ? `\n${s.text}` : '') : s.text ?? '';
+  const preview = s.type === 'action' ? (ACTIONS.find(([k]) => k === s.action)?.[1] ?? '') + (s.text && s.action !== 'booking' ? `\n${s.text}` : '')
+    : s.type === 'media' ? `${s.kind === 'document' ? '📄 PDF' : s.kind === 'video' ? '🎬 Video' : '🖼 Image'}${s.caption ? `\n${s.caption}` : ''}`
+    : s.type === 'wait' ? `Waits ${waitLabel(s.seconds)}, then carries on`
+    : s.type === 'jump' ? `Continues in “${data.flowName ?? 'choose a bot'}”`
+    : s.type === 'crm' ? [s.status ? `Status → ${s.status.replace(/_/g, ' ')}` : '', s.hot ? '🔥 Hot lead' : '', s.note ? `Note: ${s.note}` : ''].filter(Boolean).join('\n') || 'No change yet'
+    : s.type === 'ai' ? (s.text || 'Answers their last message from your facts')
+    : s.type === 'condition' ? '' : s.text ?? '';
   return <div className={`rk-node t-${s.type} ${selected ? 'sel' : ''}`}>
     {!data.start && <Handle type="target" position={Position.Left} className="rk-h in" />}
-    <div className="rk-node-head"><span>{ICON[s.type]}</span><b>{s.name || LABEL[s.type]}</b>{data.start && <span className="rk-node-start">▶ Start</span>}</div>
+    <div className="rk-node-head"><span>{ICON[s.type]}</span><b>{s.name || LABEL[s.type]}</b>{data.start && <span className="rk-node-start">▶ Start</span>}{data.count !== null && <span className="rk-node-count" title="People who reached this step">👥 {data.count}</span>}</div>
     {preview && <div className="rk-node-text">{preview}</div>}
     {s.type === 'question' && <div className="rk-node-meta">Saves the answer as <code>{`{${s.save_as}}`}</code></div>}
     {(s.type === 'buttons' || s.type === 'list') && <div className="rk-node-opts">{s.type === 'list' && <div className="rk-node-meta">☰ {s.button}</div>}
       {s.options!.map((o, k) => <div key={k} className="rk-node-opt"><span>{o.label}</span><Handle type="source" id={`o${k}`} position={Position.Right} className={`rk-h out ${o.next ? 'linked' : ''}`} /></div>)}</div>}
     {linksNext(s) && <div className="rk-node-opt next"><span>Then</span><Handle type="source" id="next" position={Position.Right} className={`rk-h out ${s.next ? 'linked' : ''}`} /></div>}
+    {s.type === 'condition' && <div className="rk-node-opts">{(s.rules ?? []).map((r, k) => <div key={k} className="rk-node-opt rule"><span>{k === 0 ? 'If' : 'Else if'} {condText(r)}</span><Handle type="source" id={`r${k}`} position={Position.Right} className={`rk-h out ${r.next ? 'linked' : ''}`} /></div>)}
+      <div className="rk-node-opt next"><span>Otherwise</span><Handle type="source" id="else" position={Position.Right} className={`rk-h out ${s.else_next ? 'linked' : ''}`} /></div></div>}
     {s.type === 'end' && <div className="rk-node-meta">🏁 The chat ends here</div>}
+    {s.type === 'jump' && <div className="rk-node-meta">↪ This bot ends here</div>}
     {s.type === 'action' && s.action === 'booking' && <div className="rk-node-meta">The workshop booking takes over</div>}
   </div>;
 }
 const nodeTypes = { step: StepNode };
 
-function Canvas({ steps, setSteps, build, vars, definition }: { steps: Step[]; setSteps: (fn: (s: Step[]) => Step[]) => void; build: boolean; vars: string[]; definition: any }) {
+function Canvas({ steps, setSteps, build, vars, definition, flows, flowId }: { steps: Step[]; setSteps: (fn: (s: Step[]) => Step[]) => void; build: boolean; vars: string[]; definition: any; flows: { id: string; name: string }[]; flowId: string }) {
+  const [showStats, setShowStats] = useState(false); const [days, setDays] = useState(30);
+  const st = useFetch(() => (showStats ? api.get(`/api/bots/flows/${flowId}/stats?days=${days}`).then((r) => r.data) : Promise.resolve(null)), [showStats, days, flowId]);
+  const stats: any = showStats ? st.data : null;
   const rf = useReactFlow(); const [sel, setSel] = useState<string | null>(null); const wrap = useRef<HTMLDivElement>(null);
   const [dims, setDims] = useState<Record<string, { width: number; height: number }>>({});   // measured sizes (React Flow needs them back in controlled mode)
   const auto = useMemo(() => autoLayout(steps), [steps.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nodes: Node<NodeData>[] = steps.map((s, i) => ({ id: s.id, type: 'step', position: s.pos ?? auto[s.id] ?? { x: 0, y: 0 }, data: { step: s, start: i === 0, build }, selected: s.id === sel, deletable: build && steps.length > 1, ...(dims[s.id] ? { measured: dims[s.id] } : {}) }));
+  const nodes: Node<NodeData>[] = steps.map((s, i) => ({ id: s.id, type: 'step', position: s.pos ?? auto[s.id] ?? { x: 0, y: 0 }, data: { step: s, start: i === 0, build, count: stats ? stats.steps[s.id] ?? 0 : null, flowName: s.type === 'jump' ? flows.find((x) => x.id === s.flow_id)?.name ?? null : null }, selected: s.id === sel, deletable: build && steps.length > 1, ...(dims[s.id] ? { measured: dims[s.id] } : {}) }));
   const edges: Edge[] = [];
   for (const s of steps) {
     if (s.next && linksNext(s)) edges.push({ id: `${s.id}>next`, source: s.id, sourceHandle: 'next', target: s.next, markerEnd: { type: MarkerType.ArrowClosed }, deletable: build });
     (s.options ?? []).forEach((o, k) => { if (o.next) edges.push({ id: `${s.id}>o${k}`, source: s.id, sourceHandle: `o${k}`, target: o.next, markerEnd: { type: MarkerType.ArrowClosed }, deletable: build }); });
+    if (s.type === 'condition') {
+      (s.rules ?? []).forEach((r, k) => { if (r.next) edges.push({ id: `${s.id}>r${k}`, source: s.id, sourceHandle: `r${k}`, target: r.next, markerEnd: { type: MarkerType.ArrowClosed }, deletable: build, style: { strokeWidth: 2, stroke: '#1fcf9a' } }); });
+      if (s.else_next) edges.push({ id: `${s.id}>else`, source: s.id, sourceHandle: 'else', target: s.else_next, markerEnd: { type: MarkerType.ArrowClosed }, deletable: build, style: { strokeWidth: 2, stroke: '#ff9f1c', strokeDasharray: '6 4' } });
+    }
   }
-  const unlink = (edgeId: string) => { const [src, h] = edgeId.split('>'); setSteps((all) => all.map((s) => s.id !== src ? s : h === 'next' ? { ...s, next: null } : { ...s, options: s.options!.map((o, k) => (`o${k}` === h ? { ...o, next: null } : o)) })); };
+  const unlink = (edgeId: string) => { const [src, h] = edgeId.split('>'); setSteps((all) => all.map((s) => (s.id !== src ? s : setLink(s, h, null)))); };
   const onNodesChange = useCallback((changes: NodeChangeset<Node<NodeData>>) => {
     for (const c of changes) {
       if (c.type === 'dimensions' && c.dimensions) { const d = c.dimensions; setDims((m) => ({ ...m, [c.id]: d })); }
@@ -186,7 +259,7 @@ function Canvas({ steps, setSteps, build, vars, definition }: { steps: Step[]; s
   const onEdgesChange = useCallback((changes: EdgeChangeset<Edge>) => { if (build) for (const c of changes) if (c.type === 'remove') unlink(c.id); }, [build]); // eslint-disable-line react-hooks/exhaustive-deps
   const onConnect = useCallback((c: Connection) => {
     if (!build || !c.source || !c.target || c.source === c.target) return;
-    setSteps((all) => all.map((s) => s.id !== c.source ? s : c.sourceHandle === 'next' ? { ...s, next: c.target } : { ...s, options: s.options!.map((o, k) => (`o${k}` === c.sourceHandle ? { ...o, next: c.target } : o)) }));
+    setSteps((all) => all.map((s) => (s.id !== c.source ? s : setLink(s, c.sourceHandle, c.target))));
   }, [build, setSteps]);
   const add = (type: Step['type'], at?: Pos) => {
     const center = at ?? rf.screenToFlowPosition({ x: (wrap.current?.getBoundingClientRect().left ?? 0) + (wrap.current?.clientWidth ?? 600) / 2, y: (wrap.current?.getBoundingClientRect().top ?? 0) + 120 });
@@ -207,19 +280,24 @@ function Canvas({ steps, setSteps, build, vars, definition }: { steps: Step[]; s
         <p className="rk-hint" style={{ marginTop: 6 }}>Join a dot on the right of a step to the next step. Click a line and press Delete to remove it.</p>
       </aside>}
       <div className="rk-flow" ref={wrap} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }} onDrop={onDrop}>
+        <div className="rk-flowstats">
+        <label className="rk-mini"><input type="checkbox" checked={showStats} onChange={(e) => setShowStats(e.target.checked)} /> 📊 Show how many people reached each step</label>
+        {showStats && <select className="rk-input rk-sm" style={{ width: 130 }} value={days} onChange={(e) => setDays(Number(e.target.value))}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select>}
+        {stats && <span className="rk-mini">Started <b>{stats.starts}</b> · Finished <b>{stats.finishes}</b>{Object.entries(stats.actions as Record<string, number>).map(([a, n]) => <span key={a}> · {ACTIONS.find(([k]) => k === a)?.[1] ?? a} <b>{n}</b></span>)}</span>}
+      </div>
         <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onPaneClick={() => setSel(null)}
           nodesDraggable={build} nodesConnectable={build} elementsSelectable fitView fitViewOptions={{ padding: 0.15, minZoom: 0.7, maxZoom: 1, nodes: steps.slice(0, 4).map((s) => ({ id: s.id })) }} minZoom={0.2} maxZoom={1.5} deleteKeyCode={build ? ['Backspace', 'Delete'] : null} proOptions={{ hideAttribution: true }}
           defaultEdgeOptions={{ type: 'smoothstep', style: { strokeWidth: 2, stroke: '#7c5cff' } }}>
           <Background variant={BackgroundVariant.Dots} gap={18} size={1.4} color="#cfc6ff" />
           <Controls showInteractive={false} />
-          <MiniMap pannable zoomable nodeColor={(n) => ({ message: '#2bb3ff', buttons: '#7c5cff', list: '#9b5cff', question: '#ff9f1c', action: '#1fcf9a', end: '#ff5fa2' } as Record<string, string>)[(n.data as NodeData).step.type] ?? '#ccc'} />
+          <MiniMap pannable zoomable nodeColor={(n) => ({ message: '#2bb3ff', buttons: '#7c5cff', list: '#9b5cff', question: '#ff9f1c', action: '#1fcf9a', end: '#ff5fa2', condition: '#f5b700', media: '#00b8d9', wait: '#8a94a6', jump: '#5c7cff', crm: '#ff7a59', ai: '#b05cff' } as Record<string, string>)[(n.data as NodeData).step.type] ?? '#ccc'} />
         </ReactFlow>
       </div>
       <aside className="rk-flowside">
         {cur ? <div className="rk-card" style={{ padding: 14 }}>
           <div className="rk-toolbar" style={{ margin: '0 0 8px' }}><b>{ICON[cur.type]} {LABEL[cur.type]}{idx === 0 ? ' · ▶ Start' : ''}</b><button className="rk-x" onClick={() => setSel(null)} aria-label="Close">✕</button></div>
           <input className="rk-input rk-sm" style={{ fontWeight: 700, marginBottom: 8 }} value={cur.name ?? ''} placeholder={cur.id} disabled={!build} onChange={(e) => upd({ name: e.target.value })} aria-label="Step name" />
-          <StepFields s={cur} steps={steps} upd={upd} build={build} />
+          <StepFields s={cur} steps={steps} upd={upd} build={build} flows={flows} />
           <p className="rk-hint" style={{ marginTop: 8 }}>Use in messages: {vars.map((v) => <code key={v} style={{ marginRight: 4 }}>{`{${v}}`}</code>)}</p>
           {build && <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
             {idx > 0 && <button className="rk-btn ghost xs" onClick={() => setSteps((all) => [cur, ...all.filter((s) => s.id !== cur.id)])}>▶ Make this the start</button>}
@@ -233,17 +311,35 @@ function Canvas({ steps, setSteps, build, vars, definition }: { steps: Step[]; s
 }
 
 // ------------------------------------------------------------------ the phone simulator
+const actionNote = (a: any): string => {
+  const v = a.vars ?? {}; const pa = a.params ?? {};
+  switch (a.action) {
+    case 'booking': return '📅 Here the workshop booking takes over (open times list → child name → grade → payment link).';
+    case 'enquiry': return `🗂 Saves an enquiry in the CRM: ${Object.entries(v).filter(([k]) => !k.startsWith('_') && !['phone', 'org', 'last_message'].includes(k)).map(([k, x]) => `${k} = ${x}`).join(', ')}`;
+    case 'handoff': return '🙋 Hands over: bots pause for 24 hours, the chat is assigned to a team member and they are alerted.';
+    case 'fees': return '💰 Sends the fees due for their children with a payment link.';
+    case 'next_class': return '📅 Sends the next class date, time and batch.';
+    case 'attendance': return '✅ Sends the attendance of the last 30 days.';
+    case 'progress': return '✨ Sends the latest progress note with a link.';
+    case 'crm': return `🏷 Updates the CRM${pa.status ? `: status → ${String(pa.status).replace(/_/g, ' ')}` : ''}${pa.hot ? ', hot lead' : ''}${pa.note ? `, note “${pa.note}”` : ''}.`;
+    case 'ai': return `🤖 The AI answers “${pa.question ?? v.last_message ?? ''}” from your facts (or hands over if unsure).`;
+    case 'jump': return '↪ Continues in the other bot.';
+    default: return `⚡ ${a.action}`;
+  }
+};
 type Bubble = { who: 'bot' | 'me' | 'note'; text: string; buttons?: { id: string; title: string }[]; list?: { button: string; rows: { id: string; title: string }[] } };
 function Simulator({ definition }: { definition: any }) {
+  const [known, setKnown] = useState(false); const [office, setOffice] = useState(true);
   const [chat, setChat] = useState<Bubble[]>([]); const [state, setState] = useState<any>(null); const [text, setText] = useState(''); const [err, setErr] = useState(''); const [openList, setOpenList] = useState<number | null>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [chat]);
   const sendIt = async (t: string, replyId?: string) => {
     setErr(''); setOpenList(null); const mine: Bubble[] = [...chat, { who: 'me', text: t }];
     try {
-      const r = (await api.post('/api/bots/simulate', { definition, state, input: { text: t, replyId: replyId ?? null } })).data;
-      const add: Bubble[] = r.out.map((o: any) => (o.type === 'text' ? { who: 'bot', text: o.text } : o.type === 'buttons' ? { who: 'bot', text: o.body, buttons: o.buttons } : { who: 'bot', text: o.body, list: { button: o.button, rows: o.rows } }));
-      for (const a of r.actions) add.push({ who: 'note', text: a.action === 'booking' ? '📅 Here the workshop booking takes over (open times list → child name → grade → payment link).' : a.action === 'enquiry' ? `🗂 Saves an enquiry in the CRM: ${Object.entries(a.vars).filter(([k]) => !['phone', 'org'].includes(k)).map(([k, v]) => `${k} = ${v}`).join(', ')}` : '🙋 Hands over: bots pause for 24 hours for this number and your team is e-mailed.' });
+      const r = (await api.post('/api/bots/simulate', { definition, state, input: { text: t, replyId: replyId ?? null }, context: { known_parent: known, office_hours: office } })).data;
+      const bubble = (o: any): Bubble => (o.type === 'text' ? { who: 'bot', text: o.text } : o.type === 'media' ? { who: 'bot', text: `${o.kind === 'document' ? '📄' : o.kind === 'video' ? '🎬' : '🖼'} ${o.filename ?? o.url}${o.caption ? `\n${o.caption}` : ''}` }
+        : o.type === 'buttons' ? { who: 'bot', text: o.body, buttons: o.buttons } : { who: 'bot', text: o.body, list: { button: o.button, rows: o.rows } });
+      const add: Bubble[] = (r.timeline as any[]).map((t) => (t.kind === 'out' ? bubble(t.m) : t.kind === 'wait' ? { who: 'note', text: `⏱ Here the bot waits ${waitLabel(t.seconds)} (skipped in the simulator).` } : { who: 'note', text: actionNote(t.a) }));
       if (!r.state && !r.out.length && !r.actions.length) add.push({ who: 'note', text: 'The chat ended.' });
       setChat([...mine, ...add]); setState(r.state);
     } catch (e) { setChat(mine); setErr(friendly(e)); }
@@ -251,6 +347,7 @@ function Simulator({ definition }: { definition: any }) {
   return (
     <aside className="rk-sim">
       <div className="rk-sim-head"><b>📱 Try it</b><button className="rk-btn ghost xs" onClick={() => { setChat([]); setState(null); setErr(''); }}>Restart</button></div>
+      <div className="rk-sim-ctx"><label><input type="checkbox" checked={known} onChange={(e) => setKnown(e.target.checked)} /> Enrolled family</label><label><input type="checkbox" checked={office} onChange={(e) => setOffice(e.target.checked)} /> Office hours</label></div>
       <div className="rk-sim-body">
         {!chat.length && <p className="rk-sim-hint">Type any message (e.g. “hi”) to start this bot. Nothing is sent to WhatsApp. Click a step on the canvas to edit it.</p>}
         {chat.map((b, i) => <div key={i} className={`rk-bub ${b.who}`}>
