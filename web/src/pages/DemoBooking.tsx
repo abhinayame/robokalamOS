@@ -44,7 +44,7 @@ function useCountdown(iso?: string) {
   const d = Math.floor(ms / 86_400_000), h = Math.floor((ms % 86_400_000) / 3_600_000), m = Math.floor((ms % 3_600_000) / 60_000);
   return d ? `in ${d}d ${h}h` : h ? `in ${h}h ${m}m` : `in ${m}m`;
 }
-const durationLabel = (s?: any) => { if (!s?.ends_at) return ''; const min = Math.round((new Date(s.ends_at).getTime() - new Date(s.starts_at).getTime()) / 60_000); return min >= 60 ? `${+(min / 60).toFixed(1)}-hour` : `${min}-minute`; };
+const durationLabel = (s?: any) => { if (s?.kind === 'camp') return `${s.camp_days}-day camp`; if (!s?.ends_at) return ''; const min = Math.round((new Date(s.ends_at).getTime() - new Date(s.starts_at).getTime()) / 60_000); return min >= 60 ? `${+(min / 60).toFixed(1)}-hour` : `${min}-minute`; };
 
 function Confetti() {
   const bits = useMemo(() => Array.from({ length: 70 }, (_, i) => ({ left: Math.random() * 100, delay: Math.random() * .8, dur: 2.2 + Math.random() * 1.8, color: ['#6d4aff', '#9b5cff', '#ff5fa2', '#ffd43b', '#1fcf9a', '#2bb3ff'][i % 6], rot: Math.random() * 360 })), []);
@@ -155,6 +155,7 @@ export default function DemoBooking() {
               <dl className="rk-kv" style={{ margin: '0 0 18px' }}><dt>Class</dt><dd>{done.title}</dd><dt>When</dt><dd>{whenLabel(done.starts_at)}</dd>{done.join_url ? <><dt>Join</dt><dd><a href={done.join_url} target="_blank" rel="noreferrer noopener">Open the class link</a></dd></> : done.location ? <><dt>Where</dt><dd>{done.location}</dd></> : null}</dl>
               {done.manage_url && <a className="rk-btn primary block" href={done.manage_url}>View my booking</a>}
               <p className="rk-note" style={{ marginTop: 10, textAlign: 'center' }}>We have sent the details to your WhatsApp. See you there!</p>
+              {(() => { const sl = slots.find((x: any) => x.id === slot); return sl && sl.kind === 'camp' && sl.seats_left > 1 ? <button type="button" className="rk-btn ghost block" style={{ marginTop: 8 }} onClick={() => { setDone(null); setF({ ...f, child_name: '', grade: '' }); }}>👫 Book a brother or sister{Number(sl.sibling_discount) > 0 ? ` (${rupee(sl.sibling_discount)} off)` : ''}</button> : null; })()}
             </> : waitPos ? <p className="rk-note" style={{ textAlign: 'center' }}>{waitFor ? `${waitFor.title} · ${whenLabel(waitFor.starts_at)}` : ''}</p> : wa ? <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat on WhatsApp now</a> : <p className="rk-note" style={{ textAlign: 'center' }}>We have your details.</p>}
           </div>
         </div>
@@ -239,7 +240,7 @@ export default function DemoBooking() {
                     <span className="body">
                       <span className="rk-slot-title">{s.title}</span>
                       <span className="rk-meta" style={{ display: 'block' }}>🕒 {p.time}{durationLabel(s) ? ` · ${durationLabel(s)}` : ''} · {s.online ? '💻 Online' : `📍 ${s.location || 'At our centre'}`}</span>
-                      <span className="rk-chips">{bandOf(s) && <span className="rk-chip">{bandOf(s)}</span>}<span className={`rk-chip ${few ? 'rk-hot' : 'seats'}`}>{few ? `🔥 Only ${s.seats_left} left` : `${s.seats_left} seats left`}</span></span>
+                      <span className="rk-chips">{s.kind === 'camp' && <span className="rk-chip ok">🏕️ {s.camp_days}-day camp · {new Date(s.starts_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}–{new Date(s.ends_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>}{s.kind === 'camp' && Number(s.sibling_discount) > 0 && <span className="rk-chip">👫 {rupee(s.sibling_discount)} off a sibling</span>}{bandOf(s) && <span className="rk-chip">{bandOf(s)}</span>}<span className={`rk-chip ${few ? 'rk-hot' : 'seats'}`}>{few ? `🔥 Only ${s.seats_left} left` : `${s.seats_left} seats left`}</span></span>
                     </span>
                     <span className="price">{Number(s.price) > 0 ? rupee(s.price) : 'Free'}<small>{Number(s.price) > 0 ? 'per child' : 'demo'}</small></span>
                   </button>); })}</div>}

@@ -13,7 +13,7 @@ import { normalizeMobile } from '../../lib/phone.js';
 import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { createFollowUp, logCrmActivity } from '../crm/service.js';
-import { actingAdmin, alertTeam, parseManageToken } from './funnel.js';
+import { actingAdmin, alertTeam, manageToken, parseManageToken } from './funnel.js';
 
 /**
  * Phase 26 (part 2): parent feedback with Google reviews, partner schools, and the trainer's session roster.
@@ -70,7 +70,7 @@ publicMore.post('/demo/manage/:token/feedback', limit('demo feedback', 10), wrap
       await alertTeam(db, bk.org_id, { key: `feedback:${id}`, subject: `😟 Feedback ${b.score}/10: ${bk.full_name} — ${bk.title}`, paragraphs: [b.comment ? `"${b.comment}"` : 'No comment left.', 'Please call the family today.'], link: `${appUrl()}/learners/${bk.learner_id}` });
     }
     await audit({ orgId: bk.org_id, actor: null, action: 'demo.feedback_given', entityType: 'demo_booking', entityId: id, next: { score: b.score } }, db);
-    return { review_url: b.score >= 9 ? (bk.google_review_url ?? null) : null };
+    return { review_url: b.score >= 9 && bk.google_review_url ? `${appUrl()}/api/public/demo/manage/${manageToken(id)}/review` : null };
   });
   ok(res, { saved: true, ...out });
 }));

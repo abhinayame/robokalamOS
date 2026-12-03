@@ -133,3 +133,68 @@ export function PerformanceTab() {
     {!d.best_times.length ? <p className="rk-note">Shows up once a few sessions have run at the same day and time.</p> : <ul className="rk-list">{d.best_times.map((t: any) => <li key={t.label}><span><b>{t.label}</b> · attendance {pctT(t.attendance_rate)} · enrolled {pctT(t.conversion_rate)} · {t.sessions} session{t.sessions === 1 ? '' : 's'}</span></li>)}</ul>}
   </>}</Async></section>;
 }
+
+const WINBACK: [string, string, string][] = [['reengage_enquired', '🎯 Enquired, never booked', 'Asked about a workshop over 2 weeks ago and never booked.'], ['reengage_no_show', '😴 Missed or did not pay', 'Missed the workshop or did not pay for the seat, and have nothing booked.'], ['reengage_attended', '🤖 Attended, did not join', 'Came to a workshop over a week ago but did not join a course.'], ['reengage_alumni', '🎓 Past students', 'Finished or left a batch and are not in one now.']];
+export function WinbackTab({ manage }: { manage: boolean }) {
+  const q = useFetch(() => api.get('/api/demo/winback').then((r) => r.data), []);
+  const { busy, run } = useAction(); const toast = useToast();
+  return <section className="rk-card"><Async q={q}>{(d: any) => <>
+    <h2 style={{ margin: '0 0 4px' }}>🔄 Win back families</h2>
+    <p style={{ margin: '0 0 12px', color: 'var(--rk-muted)', fontSize: 13.5 }}>Families you can invite back. A family hears from you at most once every 2 weeks across all these groups, and people who replied STOP or unsubscribed are always left out.</p>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>{WINBACK.map(([k, l, help]) => {
+      const rules = d.rules.filter((r: any) => r.kind === k);
+      return <div key={k} className="rk-wkc" style={{ gap: 6 }}>
+        <b>{l}</b><div className="rk-display" style={{ fontSize: 30 }}>{d.groups[k]}</div><div style={{ fontSize: 12.5, color: 'var(--rk-muted)' }}>{help}</div>
+        {rules.length ? rules.map((r: any) => <div key={r.id} style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span className={`rk-chip ${r.enabled ? 'ok' : 'grey'}`}>{r.channel === 'whatsapp' ? 'WhatsApp' : 'E-mail'}{r.enabled ? ' · repeats' : ''}</span>
+          {manage && <button className="rk-btn primary xs" disabled={busy || !d.groups[k]} onClick={() => { if (confirm(`Send this message to up to ${d.groups[k]} families now?`)) void run(async () => { const x = (await api.post(`/api/reminders/rules/${r.id}/run`, {})).data; toast(x.skipped_reason ? `Not sent: ${x.skipped_reason}` : `${x.queued} message${x.queued === 1 ? '' : 's'} on the way.`); q.reload(); }); }}>Send now</button>}</div>)
+          : <span style={{ fontSize: 12.5 }}>Set up the message in <b>Booking page settings</b> (e-mail journey or WhatsApp journey).</span>}
+      </div>; })}</div>
+  </>}</Async></section>;
+}
+
+export function OwnerReportTab({ manage }: { manage: boolean }) {
+  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const q = useFetch(() => api.get(`/api/demo/owner-report?month=${month}`).then((r) => r.data), [month]);
+  const { busy, run } = useAction(); const toast = useToast();
+  return <section className="rk-card"><Async q={q}>{(d: any) => <>
+    <div className="rk-toolbar" style={{ marginBottom: 6 }}><h2 style={{ margin: 0 }}>📈 Monthly report</h2>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><input className="rk-input" type="month" style={{ height: 36, width: 170 }} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="Month" />
+        <button className="rk-btn ghost xs" onClick={() => { navigator.clipboard?.writeText(d.share_url); toast('Share link copied: anyone with it can see this month\'s numbers (no names).'); }}>🔗 Copy share link</button>
+        {manage && <button className="rk-btn ghost xs" disabled={busy} onClick={() => run(async () => { const r = (await api.post('/api/demo/owner-report/send', { month })).data; toast(`E-mailed to ${r.sent} inbox${r.sent === 1 ? '' : 'es'}.`); })}>E-mail it</button>}</div></div>
+    <div className="rk-tiles" style={{ gridTemplateColumns: 'repeat(4, minmax(0,1fr))', margin: '8px 0' }}>
+      <div className="rk-tile sky"><div className="l">🎯 New families</div><div className="v">{d.new_families}</div><div className="s">{d.bookings} bookings · {d.whatsapp_bookings} on WhatsApp</div></div>
+      <div className="rk-tile iris"><div className="l">🤖 Attended</div><div className="v">{d.attended}</div><div className="s">{d.camp_children} at camps</div></div>
+      <div className="rk-tile mint"><div className="l">🎓 Joined / renewing</div><div className="v">{d.converted}</div><div className="s">{d.renewals} asked to renew</div></div>
+      <div className="rk-tile butter"><div className="l">💰 Collected</div><div className="v">{rupee(d.collected)}</div><div className="s">{rupee(d.workshop_revenue)} from workshops</div></div>
+    </div>
+    <ul className="rk-list">
+      <li><span>💬 Rating (NPS) <b>{d.nps ?? '—'}</b> from {d.rated} families · ⭐ {d.review_clicks} opened the Google review link</span></li>
+      <li><span>✨ {d.progress_notes} weekly progress notes sent · 🧰 {d.kit_clicks} opened the kit link</span></li>
+      <li><span>⚠️ Right now: <b>{d.at_risk_now}</b> children at risk, <b>{d.renewals_due_now}</b> batches ending soon without a next batch</span></li>
+      {d.top_channels.length > 0 && <li><span>📣 Top sources: {d.top_channels.map((c: any) => `${c.channel} (${c.bookings})`).join(' · ')}</span></li>}
+    </ul>
+  </>}</Async></section>;
+}
+
+export function KitAndPath({ manage }: { manage: boolean }) {
+  const kit = useFetch(() => api.get('/api/demo/kit-settings').then((r) => r.data), []);
+  const path = useFetch(() => api.get('/api/demo/course-path').then((r) => r.data as any[]), []);
+  const { busy, run } = useAction(); const [k, setK] = useState<any>(null); const [p, setP] = useState<Record<string, string>>({});
+  if (!kit.data || !path.data || !manage) return null; const kv = k ?? kit.data;
+  return <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--rk-line)' }}>
+    <b className="rk-display" style={{ fontSize: 16 }}>🧰 Robot kit and 🔁 course path</b>
+    <p style={{ margin: '4px 0 8px', color: 'var(--rk-muted)', fontSize: 13 }}>The kit appears on the family's page after the workshop (opens are counted). The course path decides which course a family is offered when a batch ends.</p>
+    <div className="rk-two" style={{ gap: 10 }}>
+      <input className="rk-input" placeholder="Kit name (e.g. Robokalam Starter Kit)" value={kv.kit_name ?? ''} onChange={(e) => setK({ ...kv, kit_name: e.target.value })} />
+      <input className="rk-input" placeholder="Shop link (https://shop.robokalam.com/…)" value={kv.kit_url ?? ''} onChange={(e) => setK({ ...kv, kit_url: e.target.value })} />
+      <input className="rk-input" placeholder="Kit price ₹ (optional)" inputMode="numeric" value={kv.kit_price ?? ''} onChange={(e) => setK({ ...kv, kit_price: e.target.value.replace(/\D/g, '') })} />
+      <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5 }}>Talk about renewal <input className="rk-input" style={{ width: 70 }} inputMode="numeric" value={kv.retention_days_before_end ?? 21} onChange={(e) => setK({ ...kv, retention_days_before_end: e.target.value.replace(/\D/g, '') })} /> days before a batch ends</label>
+    </div>
+    <div style={{ display: 'grid', gap: 6, marginTop: 10 }}>{path.data.map((c: any) => <label key={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5, flexWrap: 'wrap' }}><span style={{ minWidth: 180 }}>After <b>{c.name}</b> comes</span>
+      <select className="rk-input" style={{ height: 34, maxWidth: 260 }} value={p[c.id] ?? c.next_course_id ?? ''} onChange={(e) => setP({ ...p, [c.id]: e.target.value })}><option value="">Nothing set</option>{(path.data ?? []).filter((x: any) => x.id !== c.id).map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>)}</div>
+    <button className="rk-btn primary sm" style={{ marginTop: 10 }} disabled={busy} onClick={() => run(async () => {
+      if (k) await api.put('/api/demo/kit-settings', { kit_name: kv.kit_name || null, kit_url: kv.kit_url || null, kit_price: kv.kit_price === '' || kv.kit_price == null ? null : Number(kv.kit_price), retention_days_before_end: Number(kv.retention_days_before_end) || 21 });
+      const items = Object.entries(p).map(([course_id, v]) => ({ course_id, next_course_id: v || null })); if (items.length) await api.put('/api/demo/course-path', { items });
+      setK(null); setP({}); kit.reload(); path.reload(); }, 'Saved.')}>Save</button>
+  </div>;
+}

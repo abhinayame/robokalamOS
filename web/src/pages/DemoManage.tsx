@@ -95,6 +95,11 @@ export default function DemoManage() {
             {d.slots.length ? moveForm : <p className="rk-note">No other times are open right now. Please call or message us.</p>}
           </section>}
 
+          {d.kit && <section className="rk-card" style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 14, alignItems: 'center' }}>
+            <div style={{ fontSize: 44 }}>🧰</div>
+            <div><h2 style={{ margin: 0 }}>Keep building at home</h2><p className="rk-sub" style={{ margin: '2px 0 10px' }}>{d.kit.name}{d.kit.price ? ` · ${rupee(d.kit.price)}` : ''}: the parts {d.child_first_name} used today, to keep experimenting at home.</p>
+              <a className="rk-btn ghost sm" href={d.kit.url} target="_blank" rel="noreferrer noopener">See the kit →</a></div>
+          </section>}
           {fb && <section className="rk-card" id="feedback">
             {fb.score != null ? <>
               <h2>Thank you for your feedback! 💜</h2>

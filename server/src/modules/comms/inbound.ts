@@ -5,7 +5,7 @@ import { changeStatus } from '../crm/routes.js';
 import { createFollowUp, logCrmActivity } from '../crm/service.js';
 
 export type Intent = 'stop' | 'start' | 'interested' | 'other';
-export interface InboundMessage { providerId: string; phone: string; text: string; replyId?: string | null; name?: string | null }
+export interface InboundMessage { providerId: string; phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null }
 
 /** Plain keywords only: a message is a STOP only when that is all it says, so "please don't stop the class" is never an opt-out. */
 export function classify(text: string): Intent {
@@ -40,7 +40,7 @@ export async function processInbound(messages: InboundMessage[]) {
     if (!fresh) continue;
     // Phase 29: button taps ("We'll be there" / "Can't make it"), booking inside WhatsApp and AI answers. STOP / START always keep their meaning.
     if (intent !== 'stop' && intent !== 'start') {
-      const demo = await (await import('../demo/chat.js')).handleDemoInbound({ phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null });
+      const demo = await (await import('../demo/chat.js')).handleDemoInbound({ phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null });
       if (demo.replied) out.replied++;
       if (demo.handled) {
         out.demo++;
@@ -90,7 +90,9 @@ export function parseMetaInbound(body: any): InboundMessage[] {
     const text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? '[media]';
     const replyId = m.interactive?.list_reply?.id ?? m.interactive?.button_reply?.id ?? m.button?.payload ?? null;
     const name = (Array.isArray(c?.value?.contacts) ? c.value.contacts : []).find((x: any) => String(x?.wa_id) === String(m.from))?.profile?.name ?? null;
-    out.push({ providerId: String(m.id ?? createHash('sha256').update(JSON.stringify(m)).digest('hex')), phone: String(m.from), text: String(text), replyId: replyId ? String(replyId) : null, name: name ? String(name).slice(0, 80) : null });
+    // Click-to-WhatsApp ads: the first message carries the ad it came from
+    const ref = m.referral && (m.referral.ctwa_clid || m.referral.source_type === 'ad') ? { ctwa_clid: m.referral.ctwa_clid ? String(m.referral.ctwa_clid).slice(0, 300) : undefined, ad_id: /^\d+$/.test(String(m.referral.source_id ?? '')) ? String(m.referral.source_id) : undefined, headline: m.referral.headline ? String(m.referral.headline).slice(0, 120) : undefined } : null;
+    out.push({ providerId: String(m.id ?? createHash('sha256').update(JSON.stringify(m)).digest('hex')), phone: String(m.from), text: String(text), replyId: replyId ? String(replyId) : null, name: name ? String(name).slice(0, 80) : null, adRef: ref });
   }
   return out;
 }

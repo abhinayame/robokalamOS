@@ -378,13 +378,21 @@ staffFunnel.get('/funnel', wrap(async (req, res) => {
 }));
 
 /** The recommended journey as e-mail rules (idempotent by name). WhatsApp versions are made in Automatic reminders with an approved template. */
-const JOURNEY: { name: string; kind: string; offset: number; subject: string; body: string }[] = [
+const JOURNEY: { name: string; kind: string; offset: number; subject: string; body: string; off?: boolean }[] = [
   { name: 'Demo journey: reminder 24h before', kind: 'demo_upcoming', offset: 24, subject: 'Tomorrow: {learner_first_name}\'s demo class', body: 'Hi {parent_name}, a quick reminder: {learner_first_name}\'s demo "{demo_title}" is on {demo_date} at {demo_time} ({demo_where}).\n\nPlease arrive 10 minutes early. See you there!' },
   { name: 'Demo journey: thank you and next step', kind: 'demo_followup', offset: 2, subject: '{learner_first_name} built something today! Here is what comes next', body: 'Hi {parent_name}, thank you for coming to "{demo_title}". {learner_first_name} did great!\n\nSee the course path we recommend and ask us to call you: {next_step_link}' },
   { name: 'Demo journey: missed demo, book again', kind: 'demo_no_show', offset: 2, subject: 'We missed {learner_first_name} today', body: 'Hi {parent_name}, we missed {learner_first_name} at "{demo_title}". No problem: pick another time here: {manage_link}' },
   { name: 'Demo journey: seat not paid', kind: 'demo_unpaid', offset: 1, subject: '{learner_first_name}\'s seat was released', body: 'Hi {parent_name}, the seat we held for {learner_first_name} was released because the payment did not go through. You can book again here: {booking_link}' },
   { name: 'Demo journey: how was the workshop?', kind: 'demo_feedback', offset: 3, subject: 'How was {learner_first_name}\'s workshop?', body: 'Hi {parent_name}, thank you for coming to "{demo_title}"! How was it? It takes 10 seconds: {feedback_link}' },
   { name: 'Demo journey: finish enrolling', kind: 'demo_enrol_pending', offset: 3, subject: '{learner_first_name}\'s seat in {course_name} is waiting', body: 'Hi {parent_name}, you started enrolling {learner_first_name} in {course_name}. The seat is still held for you: finish here {enrol_link}\n\nReply to this e-mail if you have any questions.' },
+  // Phase 30: reviews, renewals, weekly progress, and win-back (win-back starts switched off: send with Run now, or switch on to repeat)
+  { name: 'Demo journey: Google review request', kind: 'demo_review_ask', offset: 24, subject: 'Would you share {learner_first_name}\'s workshop on Google?', body: 'Hi {parent_name}, thank you for the kind rating! Would you share it on Google? It takes a minute and helps other parents find us: {review_link}' },
+  { name: 'Keep families: course renewal', kind: 'course_renewal', offset: 21, subject: 'What comes next for {learner_first_name}', body: 'Hi {parent_name}, {learner_first_name}\'s {course_name} batch ends on {batch_end_date}. The next step is {next_course_name}.\n\nKeep {learner_first_name}\'s seat here: {renewal_link}' },
+  { name: 'Keep families: weekly progress', kind: 'weekly_progress', offset: 0, subject: '{learner_first_name}\'s week in {batch_name}', body: 'Hi {parent_name}, here is {learner_first_name}\'s update from this week:\n\n{progress_note}\n\nSee the photo and attendance: {progress_link}' },
+  { name: 'Win back: enquired, never booked', kind: 'reengage_enquired', offset: 30, subject: 'A hands-on robot workshop for {learner_first_name}', body: 'Hi {parent_name}, you asked about our robot workshops a while ago. The next one is on {next_demo}. Book {learner_first_name}\'s seat: {booking_link}', off: true },
+  { name: 'Win back: missed or did not pay', kind: 'reengage_no_show', offset: 30, subject: 'We saved a spot for {learner_first_name}', body: 'Hi {parent_name}, we missed {learner_first_name} last time. The next robot workshop is on {next_demo}. Book a seat: {booking_link}', off: true },
+  { name: 'Win back: attended, did not join', kind: 'reengage_attended', offset: 30, subject: 'Keep {learner_first_name} building', body: 'Hi {parent_name}, {learner_first_name} enjoyed the robot workshop. New batches are starting: come to the next session on {next_demo}, or talk to us about the course: {booking_link}', off: true },
+  { name: 'Win back: past students', kind: 'reengage_alumni', offset: 60, subject: 'New things to build at {org_name}', body: 'Hi {parent_name}, we have new robotics and coding sessions for {learner_first_name}. The next one is on {next_demo}: {booking_link}', off: true },
   { name: 'Demo journey: enquiry day 1', kind: 'enquiry_nurture', offset: 1, subject: 'A hands-on demo for {learner_first_name}', body: 'Hi {parent_name}, thank you for your interest in {org_name}. In our demo class {learner_first_name} builds and codes something real.\n\nNext session: {next_demo}. Book a seat: {booking_link}' },
   { name: 'Demo journey: enquiry day 3', kind: 'enquiry_nurture', offset: 3, subject: 'Seats are filling up', body: 'Hi {parent_name}, seats for our next demo ({next_demo}) are filling up. Reserve {learner_first_name}\'s seat: {booking_link}' },
   { name: 'Demo journey: enquiry day 7', kind: 'enquiry_nurture', offset: 7, subject: 'Come and see our lab', body: 'Hi {parent_name}, still deciding? You are welcome to visit us and see the robots. Or book the next demo for {learner_first_name}: {booking_link}' },
@@ -393,8 +401,8 @@ staffFunnel.post('/journey', requirePerm('comms:manage'), wrap(async (req, res) 
   const orgId = orgIdOf(req); const created: string[] = []; const existing: string[] = [];
   for (const j of JOURNEY) {
     try {
-      await exec(`INSERT INTO reminder_rules (id, org_id, name, kind, channel, email_subject, email_body, template_id, audience, variables, offset_value, repeat_days, max_sends, send_from_hour, send_to_hour, enabled, created_by) VALUES ($1,$2,$3,$4,'email',$5,$6,NULL,'parents',$7,$8,NULL,1,9,20,TRUE,$9)`,
-        [newId(), orgId, j.name, j.kind, j.subject, j.body, JSON.stringify([j.subject, j.body]), j.offset, req.user!.id]);
+      await exec(`INSERT INTO reminder_rules (id, org_id, name, kind, channel, email_subject, email_body, template_id, audience, variables, offset_value, repeat_days, max_sends, send_from_hour, send_to_hour, enabled, created_by) VALUES ($1,$2,$3,$4,'email',$5,$6,NULL,'parents',$7,$8,NULL,1,9,20,$10,$9)`,
+        [newId(), orgId, j.name, j.kind, j.subject, j.body, JSON.stringify([j.subject, j.body]), j.offset, req.user!.id, !j.off]);
       created.push(j.name);
     } catch (e: any) { if (e?.errno === 1062) existing.push(j.name); else throw e; }
   }

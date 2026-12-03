@@ -7,7 +7,7 @@ import { cap } from '../format';
 import { KIKO, KIKO_HEAD, bandOf, dayParts, rupee, whenLabel } from './demoStyle';
 import { GrowthSettings, PlanModal, PromosTab, ReferralsTab, WaitlistTab } from './DemoGrowth';
 import { EnrolSettings, EnrolmentsTab, FeedbackTab, RoiTab, SchoolsTab } from './DemoConvert';
-import { AssistantSettings, CapacityCard, DeskSettings, PerformanceTab, WeeklySummaryCard, WhatsAppJourney } from './DemoOps';
+import { AssistantSettings, CapacityCard, DeskSettings, KitAndPath, OwnerReportTab, PerformanceTab, WeeklySummaryCard, WhatsAppJourney, WinbackTab } from './DemoOps';
 
 const TONE: Record<string, string> = { pending_payment: 'warn', booked: '', attended: 'ok', no_show: 'warn', cancelled: 'grey', expired: 'grey' };
 const LABEL: Record<string, string> = { pending_payment: 'Awaiting payment', expired: 'Released (unpaid)' };
@@ -29,7 +29,7 @@ function SeatRing({ taken, cap: total }: { taken: number; cap: number }) {
 
 export default function Demo() {
   const { can } = useAuth(); const manage = can('crm:manage'); const comms = can('comms:manage'); const canTest = can('system:test'); const canSystem = can('system:read'); const toast = useToast(); const { busy, run } = useAction();
-  const [tab, setTab] = useState<'slots' | 'bookings' | 'waitlist' | 'promos' | 'referrals' | 'enrolments' | 'roi' | 'feedback' | 'schools' | 'team'>('bookings'); const [planFor, setPlanFor] = useState<any>(null); const [modal, setModal] = useState(false);
+  const [tab, setTab] = useState<'slots' | 'bookings' | 'waitlist' | 'promos' | 'referrals' | 'enrolments' | 'roi' | 'feedback' | 'schools' | 'team' | 'winback' | 'report'>('bookings'); const [planFor, setPlanFor] = useState<any>(null); const [modal, setModal] = useState(false);
   const [filter, setFilter] = useState('all'); const [search, setSearch] = useState('');
   const settings = useFetch(() => api.get('/api/demo/settings').then((r) => r.data), []);
   const slots = useFetch(() => api.get('/api/demo/slots').then((r) => r.data as any[]), []);
@@ -121,7 +121,7 @@ export default function Demo() {
           </div>); })}</div>
       </section>}
 
-      <div className="rk-tabs" role="tablist">{([['bookings', `Bookings (${all.length})`], ['slots', 'All slots'], ['enrolments', 'Enrolments'], ['roi', 'Ads & ROI'], ['feedback', 'Feedback'], ['schools', 'Schools'], ['waitlist', 'Waitlist'], ['promos', 'Promo codes'], ['referrals', 'Referrals'], ['team', 'Team performance']] as const).map(([id, l]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{l}</button>)}</div>
+      <div className="rk-tabs" role="tablist">{([['bookings', `Bookings (${all.length})`], ['slots', 'All slots'], ['enrolments', 'Enrolments'], ['roi', 'Ads & ROI'], ['feedback', 'Feedback'], ['schools', 'Schools'], ['waitlist', 'Waitlist'], ['promos', 'Promo codes'], ['referrals', 'Referrals'], ['team', 'Team performance'], ['winback', 'Win back'], ['report', 'Monthly report']] as const).map(([id, l]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{l}</button>)}</div>
       {tab === 'bookings' && <section className="rk-card">
         <div className="rk-toolbar">
           <div className="rk-filters">{FILTERS.filter(([k]) => k === 'all' || counts[k]).map(([k, l]) => <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}<span>{k === 'all' ? all.length : counts[k]}</span></button>)}</div>
@@ -155,6 +155,8 @@ export default function Demo() {
       {tab === 'promos' && <PromosTab manage={manage} />}
       {tab === 'referrals' && <ReferralsTab manage={manage} />}
       {tab === 'team' && <PerformanceTab />}
+      {tab === 'winback' && <WinbackTab manage={manage} />}
+      {tab === 'report' && <OwnerReportTab manage={manage} />}
       {planFor && <PlanModal booking={planFor} onClose={() => setPlanFor(null)} onDone={reload} />}
       {s && <section className="rk-card" style={{ marginTop: 18 }}><details className="rk-more" open={!s.enabled || undefined}>
         <summary><div><h2 style={{ margin: 0 }}>Booking page settings <span className={`rk-chip ${s.enabled ? 'ok' : 'grey'}`}>{s.enabled ? 'Page on' : 'Page off'}</span></h2><span style={{ color: 'var(--rk-muted)', fontSize: 13.5 }}>Public link, team inboxes, seat hold time and tracking links</span></div><span className="chev">›</span></summary>
@@ -172,6 +174,7 @@ export default function Demo() {
           <DeskSettings manage={manage} />
           <WhatsAppJourney comms={comms} />
           <AssistantSettings comms={comms} />
+          <KitAndPath manage={manage} />
         </div>
       </details></section>}
       {modal && <SlotModal defaultPrice={s?.default_price ?? 299} onClose={() => setModal(false)} onDone={reload} />}
@@ -182,18 +185,22 @@ export default function Demo() {
 function SlotModal({ onClose, onDone, defaultPrice }: { onClose: () => void; onDone: () => void; defaultPrice: number }) {
   const toast = useToast(); const { busy, run } = useAction(); const [err, setErr] = useState('');
   const tomorrow = new Date(Date.now() + 24 * 3600_000); tomorrow.setHours(11, 0, 0, 0);
-  const [f, setF] = useState({ title: 'Build Your First Robot', starts: localInput(tomorrow), minutes: '60', capacity: '10', meeting_url: '', location: '', price: String(defaultPrice), grade_min: '3', grade_max: '8' });
+  const [f, setF] = useState({ title: 'Build Your First Robot', starts: localInput(tomorrow), minutes: '60', capacity: '10', meeting_url: '', location: '', price: String(defaultPrice), grade_min: '3', grade_max: '8', kind: 'demo', days: '5', sibling: '0' });
   const valid = f.title.trim().length >= 2 && Number(f.minutes) >= 15 && Number(f.capacity) >= 1 && (!f.grade_min || !f.grade_max || Number(f.grade_max) >= Number(f.grade_min));
   const grades = Array.from({ length: 12 }, (_, i) => i + 1);
   return (
     <Modal wide title="New workshop slot" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !valid} onClick={() => run(async () => {
       setErr(''); const start = new Date(f.starts);
-      try { await api.post('/api/demo/slots', { title: f.title, starts_at: start.toISOString(), ends_at: new Date(start.getTime() + Number(f.minutes) * 60_000).toISOString(), capacity: Number(f.capacity), meeting_url: f.meeting_url || null, location: f.location || null, price: Number(f.price) || 0, grade_min: f.grade_min ? Number(f.grade_min) : null, grade_max: f.grade_max ? Number(f.grade_max) : null }); toast('Slot created.'); onDone(); onClose(); }
+      const camp = f.kind === 'camp'; const days = Math.max(1, Number(f.days) || 1);
+      try { await api.post('/api/demo/slots', { title: f.title, kind: f.kind, camp_days: camp ? days : null, sibling_discount: camp ? Number(f.sibling) || 0 : 0, starts_at: start.toISOString(), ends_at: new Date(start.getTime() + (camp ? (days - 1) * 86_400_000 : 0) + Number(f.minutes) * 60_000).toISOString(), capacity: Number(f.capacity), meeting_url: f.meeting_url || null, location: f.location || null, price: Number(f.price) || 0, grade_min: f.grade_min ? Number(f.grade_min) : null, grade_max: f.grade_max ? Number(f.grade_max) : null }); toast('Slot created.'); onDone(); onClose(); }
       catch (e: any) { setErr(e?.message ?? 'Could not save.'); throw e; } })}>{busy ? 'Saving…' : 'Create slot'}</button></>}>
       <div className="stack">
+        <div className="rk-filters" role="radiogroup" aria-label="Type">{([['demo', '🎈 Workshop'], ['camp', '🏕️ Holiday camp']] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={f.kind === k} onClick={() => setF({ ...f, kind: k, title: k === 'camp' && f.title === 'Build Your First Robot' ? 'Summer Robotics Camp' : k === 'demo' && f.title === 'Summer Robotics Camp' ? 'Build Your First Robot' : f.title, minutes: k === 'camp' && f.minutes === '60' ? '120' : f.minutes })}>{l}</button>)}</div>
         <Field label="Title"><input className="input" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} autoFocus /></Field>
         <div className="row wrap"><Field label="Starts"><input className="input" type="datetime-local" value={f.starts} onChange={(e) => setF({ ...f, starts: e.target.value })} /></Field><Field label="Minutes"><input className="input" style={{ width: 90 }} inputMode="numeric" value={f.minutes} onChange={(e) => setF({ ...f, minutes: e.target.value.replace(/\D/g, '') })} /></Field><Field label="Seats"><input className="input" style={{ width: 90 }} inputMode="numeric" value={f.capacity} onChange={(e) => setF({ ...f, capacity: e.target.value.replace(/\D/g, '') })} /></Field></div>
         <div className="row wrap">
+          {f.kind === 'camp' && <><Field label="Days" hint="Runs at the same time every day."><input className="input" style={{ width: 80 }} inputMode="numeric" value={f.days} onChange={(e) => setF({ ...f, days: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
+            <Field label="Sibling discount (₹)" hint="Off for a brother or sister booked by the same parent."><input className="input" style={{ width: 110 }} inputMode="numeric" value={f.sibling} onChange={(e) => setF({ ...f, sibling: e.target.value.replace(/\D/g, '') })} /></Field></>}
           <Field label="Fee (₹)" hint="0 = free. Paid seats are paid online with Razorpay and kept as credit toward the course."><input className="input" style={{ width: 110 }} inputMode="numeric" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value.replace(/\D/g, '') })} /></Field>
           <Field label="From grade"><select className="input" value={f.grade_min} onChange={(e) => setF({ ...f, grade_min: e.target.value })}><option value="">Any</option>{grades.map((g) => <option key={g} value={g}>{g}</option>)}</select></Field>
           <Field label="To grade"><select className="input" value={f.grade_max} onChange={(e) => setF({ ...f, grade_max: e.target.value })}><option value="">Any</option>{grades.map((g) => <option key={g} value={g}>{g}</option>)}</select></Field>

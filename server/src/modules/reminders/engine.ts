@@ -10,9 +10,11 @@ import { isConfigured as paymentsConfigured } from '../fees/razorpay.js';
 import { rupees, toPaise, todayIn } from '../fees/money.js';
 import { orgInfo } from '../fees/service.js';
 import { appUrl } from '../../lib/appurl.js';
-import { manageUrl } from '../demo/funnel.js';
+import { manageToken, manageUrl } from '../demo/funnel.js';
+const manageApi = (id: string, what: string) => `${appUrl()}/api/public/demo/manage/${manageToken(id)}/${what}`;
 
-export const KINDS = ['fee_due', 'fee_overdue', 'class_upcoming', 'absence', 'demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture', 'demo_feedback', 'demo_enrol_pending'] as const;
+export const KINDS = ['fee_due', 'fee_overdue', 'class_upcoming', 'absence', 'demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture', 'demo_feedback', 'demo_enrol_pending',
+  'course_renewal', 'weekly_progress', 'demo_review_ask', 'reengage_enquired', 'reengage_no_show', 'reengage_attended', 'reengage_alumni'] as const;
 export type Kind = (typeof KINDS)[number];
 const PEOPLE = ['learner_name', 'learner_first_name', 'parent_name', 'org_name', 'batch_name'];
 /** The placeholders a rule's template values may use, per kind. */
@@ -24,12 +26,20 @@ export const TOKENS: Record<Kind, string[]> = {
   demo_upcoming: [...PEOPLE, 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link', 'map_link'],
   // Phase 24: the automatic demo journey
   demo_booked: [...PEOPLE, 'demo_title', 'demo_date', 'demo_time', 'demo_where', 'manage_link', 'map_link'],
-  demo_followup: [...PEOPLE, 'demo_title', 'next_step_link'],
+  demo_followup: [...PEOPLE, 'demo_title', 'next_step_link', 'kit_link'],
   demo_no_show: [...PEOPLE, 'demo_title', 'manage_link', 'booking_link', 'next_demo'],
   demo_unpaid: [...PEOPLE, 'demo_title', 'booking_link', 'next_demo'],
   enquiry_nurture: [...PEOPLE, 'booking_link', 'next_demo'],
   demo_feedback: [...PEOPLE, 'demo_title', 'feedback_link'],
   demo_enrol_pending: [...PEOPLE, 'course_name', 'enrol_link'],
+  // Phase 30: keeping families, weekly progress, reviews, win-back
+  course_renewal: [...PEOPLE, 'course_name', 'next_course_name', 'batch_end_date', 'renewal_link'],
+  weekly_progress: [...PEOPLE, 'progress_note', 'progress_link'],
+  demo_review_ask: [...PEOPLE, 'demo_title', 'review_link'],
+  reengage_enquired: [...PEOPLE, 'booking_link', 'next_demo'],
+  reengage_no_show: [...PEOPLE, 'booking_link', 'next_demo'],
+  reengage_attended: [...PEOPLE, 'booking_link', 'next_demo', 'kit_link'],
+  reengage_alumni: [...PEOPLE, 'booking_link', 'next_demo'],
 };
 export const KIND_INFO: Record<Kind, { label: string; offset_label: string; default_offset: number; description: string }> = {
   fee_due: { label: 'Fee due soon', offset_label: 'days before the due date', default_offset: 3, description: 'Tells the parent an installment is coming up. Sent once per installment.' },
@@ -43,6 +53,13 @@ export const KIND_INFO: Record<Kind, { label: string; offset_label: string; defa
   demo_unpaid: { label: 'Seat not paid', offset_label: 'hours after the seat was released', default_offset: 1, description: 'When a held paid seat was released unpaid, invites the family to book again. Skipped if they booked another seat.' },
   demo_feedback: { label: 'Workshop feedback request', offset_label: 'hours after the workshop ends', default_offset: 3, description: 'Asks families who attended to rate the workshop (0-10). Happy families are shown your Google review link; unhappy ones alert the team. Sent once, up to 3 days after.' },
   demo_enrol_pending: { label: 'Enrolment not finished', offset_label: 'hours after the enrolment link was made', default_offset: 3, description: 'Nudges a family who started enrolling in a course after the workshop but did not finish paying. Sent once, while the payment link is still open.' },
+  course_renewal: { label: 'Course renewal', offset_label: 'days before the batch ends', default_offset: 21, description: 'Offers the next course to families whose batch ends soon and who have no next batch yet, with a link to keep their seat. Sent once per batch.' },
+  weekly_progress: { label: 'Weekly progress note', offset_label: 'not used (sent when the trainer marks the note ready)', default_offset: 0, description: "Sends the trainer's weekly highlight (with the robot photo) to the parent. Sent once per note." },
+  demo_review_ask: { label: 'Google review request', offset_label: 'hours after a 9-10 rating', default_offset: 24, description: 'Asks families who rated the workshop 9 or 10 and have not opened the review link yet to leave a Google review. Sent once.' },
+  reengage_enquired: { label: 'Win back: enquired, never booked', offset_label: 'days between messages to the same family (at least 14)', default_offset: 30, description: 'Families who enquired over 2 weeks ago and never booked a workshop. Use Run now to send; switch on to repeat.' },
+  reengage_no_show: { label: 'Win back: missed or did not pay', offset_label: 'days between messages to the same family (at least 14)', default_offset: 30, description: 'Families who missed the workshop or did not pay for the seat, and have nothing booked now.' },
+  reengage_attended: { label: 'Win back: attended, did not join', offset_label: 'days between messages to the same family (at least 14)', default_offset: 30, description: 'Families who came to a workshop over a week ago but did not join a course.' },
+  reengage_alumni: { label: 'Win back: past students', offset_label: 'days between messages to the same family (at least 14)', default_offset: 60, description: 'Children who finished or left a batch and are not in one now.' },
   enquiry_nurture: { label: 'Enquiry follow-up (not booked yet)', offset_label: 'days after the enquiry', default_offset: 1, description: 'Nudges website enquiries that have not booked a demo. Add one rule per day you want (e.g. 1, 3 and 7). Stops once they book or the lead is closed.' },
 };
 
@@ -99,6 +116,7 @@ async function candidatesFor(rule: Rule, tz: string, orgName: string, db?: Db): 
        WHERE bk.org_id = ${p.add(o)} AND bk.status = 'booked' AND s.starts_at > NOW(3) AND s.starts_at <= DATE_ADD(NOW(3), INTERVAL ${p.add(rule.offset_value)} HOUR) ORDER BY s.starts_at, bk.id LIMIT 5000`, p.values, db);
     return rows.map((r) => ({ key: `demo_upcoming:b:${r.id}`, learner_id: r.learner_id, ctx: { ...base, batch_name: '', demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre'), manage_link: manageUrl(r.id), map_link: mapLink(r) } }));
   }
+  if (rule.kind === 'course_renewal' || rule.kind === 'weekly_progress' || rule.kind.startsWith('reengage_')) return (await import('../demo/growkinds.js')).growCandidates(rule, tz, base, db);
   if (rule.kind.startsWith('demo_') || rule.kind === 'enquiry_nurture') return journeyCandidates(rule, tz, base, db);
   const p = new Params();
   const rows = await query(`SELECT a.id, a.learner_id, s.title, s.starts_at, b.name AS batch_name FROM attendance a JOIN class_sessions s ON s.id = a.session_id JOIN batches b ON b.id = s.batch_id
@@ -114,7 +132,7 @@ async function journeyCandidates(rule: Rule, tz: string, base: Record<string, st
   const next = await queryOne(`SELECT s.starts_at, s.title FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 30 MINUTE)
       AND s.capacity > (SELECT COUNT(*) FROM demo_bookings x WHERE x.slot_id = s.id AND x.status IN ('pending_payment','booked','attended')) ORDER BY s.starts_at LIMIT 1`, [o], db);
   const shared = { ...base, batch_name: '', booking_link: `${appUrl()}/book-demo/${org?.slug ?? ''}`, next_demo: next ? `${dateLabel(next.starts_at, tz)}, ${timeLabel(next.starts_at, tz)}` : 'coming soon' };
-  const demoCtx = (r: any) => ({ ...shared, demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre'), manage_link: manageUrl(r.id), next_step_link: manageUrl(r.id), feedback_link: `${manageUrl(r.id)}#feedback`, map_link: mapLink(r) });
+  const demoCtx = (r: any) => ({ ...shared, demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre'), manage_link: manageUrl(r.id), next_step_link: manageUrl(r.id), feedback_link: `${manageUrl(r.id)}#feedback`, map_link: mapLink(r), review_link: manageApi(r.id, 'review'), kit_link: manageApi(r.id, 'kit') });
   const live = `NOT EXISTS (SELECT 1 FROM demo_bookings z WHERE z.learner_id = bk.learner_id AND z.id <> bk.id AND z.status IN ('pending_payment','booked','attended'))`;
   const sel = `SELECT bk.id, bk.learner_id, s.title, s.starts_at, s.location, s.meeting_url FROM demo_bookings bk JOIN demo_slots s ON s.id = bk.slot_id JOIN learners l ON l.id = bk.learner_id AND l.deleted_at IS NULL`;
   let rows: any[] = [];
@@ -125,6 +143,7 @@ async function journeyCandidates(rule: Rule, tz: string, base: Record<string, st
         WHERE e.org_id = $1 AND e.status = 'pending' AND e.pay_url IS NOT NULL AND e.created_at <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND e.created_at >= DATE_SUB(NOW(3), INTERVAL 3 DAY) ORDER BY e.created_at LIMIT ${LIMIT}`, [o, off], db);
     return pend.map((r) => ({ key: `demo_enrol_pending:e:${r.id}`, learner_id: r.learner_id, ctx: { ...shared, course_name: r.course_name ?? 'the course', enrol_link: r.pay_url } }));
   }
+  else if (rule.kind === 'demo_review_ask') rows = await query(`${sel} JOIN organizations og ON og.id = bk.org_id WHERE bk.org_id = $1 AND og.google_review_url IS NOT NULL AND bk.feedback_score >= 9 AND bk.review_clicked_at IS NULL AND bk.feedback_at <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND bk.feedback_at >= DATE_SUB(NOW(3), INTERVAL 7 DAY) ORDER BY bk.feedback_at LIMIT ${LIMIT}`, [o, off], db);
   else if (rule.kind === 'demo_feedback') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'attended' AND bk.feedback_at IS NULL AND s.ends_at <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND s.ends_at >= DATE_SUB(NOW(3), INTERVAL 3 DAY) ORDER BY s.ends_at LIMIT ${LIMIT}`, [o, off], db);
   else if (rule.kind === 'demo_followup') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'attended' AND s.ends_at <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND s.ends_at >= DATE_SUB(NOW(3), INTERVAL 7 DAY) ORDER BY s.ends_at LIMIT ${LIMIT}`, [o, off], db);
   else if (rule.kind === 'demo_no_show') rows = await query(`${sel} WHERE bk.org_id = $1 AND bk.status = 'no_show' AND ${live} AND COALESCE(bk.status_changed_at, s.ends_at) <= DATE_SUB(NOW(3), INTERVAL $2 HOUR) AND COALESCE(bk.status_changed_at, s.ends_at) >= DATE_SUB(NOW(3), INTERVAL 7 DAY) ORDER BY bk.id LIMIT ${LIMIT}`, [o, off], db);
@@ -281,7 +300,7 @@ async function fallbackCreator(orgId: string, db: Db) {
 
 /** Every enabled rule, once. Errors in one rule never stop the others. */
 /** Demo-funnel kinds (Phase 24). Only these run when WhatsApp is not connected, so other rules behave exactly as before. */
-export const DEMO_KINDS: readonly Kind[] = ['demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture', 'demo_feedback', 'demo_enrol_pending'];
+export const DEMO_KINDS: readonly Kind[] = ['demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture', 'demo_feedback', 'demo_enrol_pending', 'demo_review_ask', 'course_renewal', 'weekly_progress', 'reengage_enquired', 'reengage_no_show', 'reengage_attended', 'reengage_alumni'];
 export async function runAllRules(onlyKinds?: readonly Kind[]) {
   const p = new Params();
   const kindFilter = onlyKinds ? `AND r.kind IN ${p.in([...onlyKinds])}` : '';

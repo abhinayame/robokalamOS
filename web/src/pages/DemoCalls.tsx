@@ -37,6 +37,7 @@ export default function DemoCalls() {
         <div className="rk-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className={`rk-btn ${!mine ? 'sun' : 'glass'} sm`} onClick={() => setMine(false)}>Everyone</button>
           <button className={`rk-btn ${mine ? 'sun' : 'glass'} sm`} onClick={() => setMine(true)}>Assigned to me</button>
+          <Link className="rk-btn glass sm" to="/demo/keep">🔁 Keep families</Link>
           <Link className="rk-btn glass sm" to="/demo">← Workshops & demos</Link>
         </div>
       </section>

@@ -20,6 +20,7 @@ const GA_NAME: Record<AdEvent, string> = { lead: 'generate_lead', booked: 'book_
 export const adIdsSchema = z.object({
   fbp: z.string().max(120).regex(/^fb\.\d\.\d+\.\d+$/).nullish(), fbc: z.string().max(300).regex(/^fb\.\d\.\d+\.[\w-]+$/).nullish(),
   gclid: z.string().max(200).regex(/^[\w-]+$/).nullish(), ga: z.string().max(60).regex(/^\d+\.\d+$/).nullish(), url: z.string().max(300).nullish(),
+  ctwa_clid: z.string().max(300).regex(/^[\w.-]+$/).nullish(), ad_id: z.string().max(40).regex(/^\d+$/).nullish(),   // Phase 30: Click-to-WhatsApp ads
 }).partial().nullish();
 export type AdIds = z.infer<typeof adIdsSchema>;
 export const adsConfigured = () => ({ meta: !!(env.META_PIXEL_ID && env.META_CAPI_TOKEN), ga4: !!(env.GA4_MEASUREMENT_ID && env.GA4_API_SECRET) });
@@ -53,7 +54,10 @@ export async function runAdEventsOnce() {
       if (c.meta) {
         const user_data: Record<string, unknown> = {};
         if (ids.fbp) user_data.fbp = ids.fbp; if (ids.fbc) user_data.fbc = ids.fbc; if (ids.ua) user_data.client_user_agent = ids.ua;
-        const body = { data: [{ event_name: META_NAME[e.name as AdEvent], event_time: Math.floor(new Date(e.created_at).getTime() / 1000), event_id: e.event_id, action_source: 'website', event_source_url: ids.url ?? undefined, user_data, custom_data: value ? { currency: 'INR', value } : undefined }], ...(env.META_TEST_EVENT_CODE ? { test_event_code: env.META_TEST_EVENT_CODE } : {}) };
+        // A family that came from a Click-to-WhatsApp ad is reported as a business-messaging conversion with the ad's click id.
+        const ctwa = !!ids.ctwa_clid;
+        if (ctwa) { user_data.ctwa_clid = ids.ctwa_clid; if (env.META_WABA_ID) user_data.whatsapp_business_account_id = env.META_WABA_ID; }
+        const body = { data: [{ event_name: META_NAME[e.name as AdEvent], event_time: Math.floor(new Date(e.created_at).getTime() / 1000), event_id: e.event_id, action_source: ctwa ? 'business_messaging' : 'website', ...(ctwa ? { messaging_channel: 'whatsapp' } : { event_source_url: ids.url ?? undefined }), user_data, custom_data: value ? { currency: 'INR', value } : undefined }], ...(env.META_TEST_EVENT_CODE ? { test_event_code: env.META_TEST_EVENT_CODE } : {}) };
         const r = await sender.send('meta', body, `${env.META_API_BASE}/${env.META_API_VERSION}/${env.META_PIXEL_ID}/events?access_token=${encodeURIComponent(env.META_CAPI_TOKEN!)}`);
         if (!r.ok) errors.push(`meta ${r.status}`);
       }

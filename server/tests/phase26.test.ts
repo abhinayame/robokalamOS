@@ -108,14 +108,15 @@ describe('parent feedback and Google reviews', () => {
     await exec(`UPDATE demo_slots SET starts_at = DATE_SUB(NOW(3), INTERVAL 3 HOUR), ends_at = DATE_SUB(NOW(3), INTERVAL 1 HOUR) WHERE id = $1`, [s]);
     for (const b of await query(`SELECT id FROM demo_bookings WHERE slot_id = $1`, [s])) await admin.post(`/api/demo/bookings/${b.id}/status`, { status: 'attended' });
     const happy = await man(tokenOf(r1.body.data.manage_url), '/feedback', { score: 10, comment: 'Loved it!' });
-    expect(happy.body.data.review_url).toBe('https://g.page/r/robokalam-test/review');
+    expect(happy.body.data.review_url).toMatch(/\/api\/public\/demo\/manage\/.+\/review$/);                // Phase 30: counted, then on to Google
+    expect((await request(app).get(new URL(happy.body.data.review_url).pathname)).headers.location).toBe('https://g.page/r/robokalam-test/review');
     mail.sent = [];
     const sad = await man(tokenOf(r2.body.data.manage_url), '/feedback', { score: 4, comment: 'Too crowded' }); expect(sad.body.data.review_url).toBeNull();
     const sadKid = await queryOne(`SELECT b.learner_id FROM demo_bookings b JOIN learners l ON l.id = b.learner_id WHERE l.full_name = 'Sad Kid'`);
     expect(await queryOne(`SELECT 1 FROM follow_ups WHERE learner_id = $1 AND status = 'open' AND note LIKE '%Feedback 4/10%'`, [sadKid!.learner_id])).toBeTruthy();
     await drain(); expect(mail.sent.some((m) => m.to === 'team@robo.test' && /Feedback 4\/10/.test(m.subject))).toBe(true);
     const f = (await admin.get('/api/demo/feedback')).body.data; expect(f).toMatchObject({ count: 2, promoters: 1, detractors: 1, nps: 0 });
-    expect((await man(tokenOf(r1.body.data.manage_url))).body.data.feedback).toMatchObject({ score: 10, review_url: 'https://g.page/r/robokalam-test/review' });
+    expect((await man(tokenOf(r1.body.data.manage_url))).body.data.feedback).toMatchObject({ score: 10, review_url: expect.stringMatching(/\/review$/) });
   });
 });
 
