@@ -19,7 +19,9 @@ export const renewalLink = make('renewal');        // id = learner id
 export const progressLink = make('progress');      // id = highlight id
 export const checkinLink = make('checkin');        // id = demo slot id
 export const ownerLink = make('owner-report');     // id = `${orgId}:${YYYY-MM}`
+export const receiptLink = make('receipt');        // id = payment id (Phase 33: the receipt PDF on WhatsApp)
 export const renewalUrl = (learnerId: string) => `${appUrl()}/renew/${renewalLink.token(learnerId)}`;
 export const progressUrl = (highlightId: string) => `${appUrl()}/week/${progressLink.token(highlightId)}`;
 export const checkinUrl = (slotId: string) => `${appUrl()}/checkin/${checkinLink.token(slotId)}`;
+export const receiptUrl = (paymentId: string) => `${appUrl()}/api/public/receipt/${receiptLink.token(paymentId)}`;
 export const ownerUrl = (orgId: string, month: string) => `${appUrl()}/owner-report/${ownerLink.token(`${orgId}:${month}`)}`;

@@ -17,6 +17,8 @@ const varName = z.string().trim().min(1).max(30).regex(/^[a-z_][a-z0-9_]*$/, 'Us
 export const ACTIONS = ['enquiry', 'booking', 'handoff', 'fees', 'next_class', 'attendance', 'progress'] as const;
 export const LEAD_STATUSES = ['new', 'contacted', 'interested', 'follow_up', 'demo_scheduled', 'demo_attended', 'converted', 'not_interested', 'lost'] as const;
 export const CONDITIONS = ['known_parent', 'new_contact', 'office_hours', 'after_hours', 'answer_is', 'answer_contains', 'grade_between'] as const;
+export const FIELD_KINDS = ['text', 'name', 'number', 'grade', 'email', 'phone', 'choice', 'date'] as const;
+const formField = z.object({ key: varName, label: z.string().trim().min(1, 'Name the field.').max(40), kind: z.enum(FIELD_KINDS).default('text'), options: z.array(z.string().trim().min(1).max(30)).max(10).default([]), required: z.boolean().default(true) });
 const rule = z.object({ when: z.enum(CONDITIONS), var: varName.nullish(), value: z.string().trim().max(100).nullish(), from: z.number().int().min(1).max(12).nullish(), to: z.number().int().min(1).max(12).nullish(), next });
 export const stepSchema = z.discriminatedUnion('type', [
   z.object({ id, pos, name, type: z.literal('message'), text: text(4000), next }),
@@ -32,6 +34,9 @@ export const stepSchema = z.discriminatedUnion('type', [
   z.object({ id, pos, name, type: z.literal('jump'), flow_id: z.string().uuid('Pick a bot to jump to.') }),
   z.object({ id, pos, name, type: z.literal('crm'), status: z.enum(LEAD_STATUSES).nullish(), hot: z.boolean().nullish(), note: z.string().trim().max(300).nullish(), next }),
   z.object({ id, pos, name, type: z.literal('ai'), text: z.string().trim().max(500).nullish(), next }),
+  // Phase 33: a form. On WhatsApp (Cloud API) with a published Meta form it opens as one native screen; otherwise it asks field by field.
+  z.object({ id, pos, name, type: z.literal('form'), text: text(1024), button: z.string().trim().min(1).max(20).default('Fill in'), fields: z.array(formField).min(1, 'Add a field.').max(8, 'Up to 8 fields.'),
+    meta_flow_id: z.string().regex(/^\d{5,25}$/).nullish(), next }),
 ]);
 export type Step = z.infer<typeof stepSchema>;
 /** Every step a step can lead to (for checks, the canvas and analytics). */
@@ -41,6 +46,13 @@ export const definitionSchema = z.object({ steps: z.array(stepSchema).min(1, 'Ad
   d.steps.forEach((s, i) => { if (ids.has(s.id)) ctx.addIssue({ code: 'custom', message: `Two steps are called "${s.id}".`, path: ['steps', i, 'id'] }); ids.add(s.id); });
   d.steps.forEach((s, i) => {
     for (const t of targetsOf(s)) if (!ids.has(t)) ctx.addIssue({ code: 'custom', message: `Step "${s.name || s.id}" goes to "${t}", which does not exist.`, path: ['steps', i] });
+    if (s.type === 'form') {
+      const keys = new Set<string>();
+      s.fields.forEach((f) => {
+        if (keys.has(f.key)) ctx.addIssue({ code: 'custom', message: `Step "${s.name || s.id}": two fields save as "${f.key}".`, path: ['steps', i] }); keys.add(f.key);
+        if (f.kind === 'choice' && f.options.length < 2) ctx.addIssue({ code: 'custom', message: `Step "${s.name || s.id}": "${f.label}" needs at least 2 choices.`, path: ['steps', i] });
+      });
+    }
     if (s.type === 'condition') s.rules.forEach((r) => {
       if (['answer_is', 'answer_contains', 'grade_between'].includes(r.when) && !r.var) ctx.addIssue({ code: 'custom', message: `Step "${s.name || s.id}": say which saved answer to check.`, path: ['steps', i] });
       if (r.when === 'grade_between' && (!r.from || !r.to || r.to < r.from)) ctx.addIssue({ code: 'custom', message: `Step "${s.name || s.id}": set a grade range.`, path: ['steps', i] });
@@ -53,7 +65,8 @@ export type Definition = z.infer<typeof definitionSchema>;
 export interface State { step: string | null; vars: Record<string, string>; tries: number; enter?: boolean }
 export interface Input { text: string; replyId?: string | null }
 export type Out = { type: 'text'; text: string } | { type: 'buttons'; body: string; buttons: { id: string; title: string }[] } | { type: 'list'; body: string; button: string; rows: { id: string; title: string }[] }
-  | { type: 'media'; kind: 'image' | 'document' | 'video'; url: string; caption?: string; filename?: string };
+  | { type: 'media'; kind: 'image' | 'document' | 'video'; url: string; caption?: string; filename?: string }
+  | { type: 'flow'; body: string; button: string; flow_id: string; token: string };
 export type Action = { action: (typeof ACTIONS)[number] | 'jump' | 'crm' | 'ai'; vars: Record<string, string>; step?: string; params?: Record<string, unknown> };
 /** resume: 'now' = carry on as soon as the actions are done; a number = carry on after that many seconds. */
 export interface Result { out: Out[]; state: State | null; actions: Action[]; resume?: 'now' | number; visited: string[] }
@@ -61,6 +74,61 @@ export interface Result { out: Out[]; state: State | null; actions: Action[]; re
 /** {name}, {phone}, {org} and any saved answer ({child_name}, {grade} …). Unknown names are left blank. */
 export const fill = (t: string, vars: Record<string, string>) => t.replace(/\{([a-z][a-z0-9_]*)\}/g, (_m, k) => vars[k] ?? '').replace(/[ \t]{2,}/g, ' ').trim();
 export const norm = (s: string) => s.toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim().replace(/\s+/g, ' ');
+
+/** Checks one typed answer for a question or form field. Returns the cleaned value or an error to show. */
+export function validate(kind: string, raw: string): { ok: true; value: string } | { ok: false; error: string } {
+  const v = raw.trim().replace(/\s+/g, ' ');
+  if (!v || v === '[media]') return { ok: false, error: 'Please type your answer.' };
+  if (kind === 'name' && !/^[\p{L} .'-]{2,80}$/u.test(v)) return { ok: false, error: 'Please type just the name (letters only).' };
+  if (kind === 'number' && !/^\d{1,9}$/.test(v)) return { ok: false, error: 'Please reply with a number.' };
+  if (kind === 'grade') { const g = Number((v.match(/\d{1,2}/) ?? [])[0]); if (!(g >= 1 && g <= 12)) return { ok: false, error: 'Please reply with the grade as a number from 1 to 12.' }; return { ok: true, value: String(g) }; }
+  if (kind === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return { ok: false, error: 'That does not look like an e-mail address. Please try again.' };
+  if (kind === 'phone') { const d = v.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); if (!/^[6-9]\d{9}$/.test(d)) return { ok: false, error: 'Please type a 10 digit mobile number.' }; return { ok: true, value: `+91${d}` }; }
+  if (kind === 'date') {
+    const m = v.match(/^(\d{4})-(\d{2})-(\d{2})/) ?? v.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+    if (!m) return { ok: false, error: 'Please type the date like 25/12/2026.' };
+    const [y, mo, d] = m[1]!.length === 4 ? [m[1], m[2], m[3]] : [m[3], m[2], m[1]];
+    const iso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`; if (Number.isNaN(Date.parse(`${iso}T00:00:00Z`))) return { ok: false, error: 'Please type a real date like 25/12/2026.' };
+    return { ok: true, value: iso };
+  }
+  return { ok: true, value: v.slice(0, 300) };
+}
+
+type Field = z.infer<typeof formField>;
+/** Asks one form field (choices become buttons or a list). */
+function askField(s: Extract<Step, { type: 'form' }>, i: number, vars: Record<string, string>, intro: boolean): Out[] {
+  const f = s.fields[i]!; const out: Out[] = [];
+  if (intro) out.push({ type: 'text', text: fill(s.text, vars) });
+  const label = `${f.label}${f.required ? '' : ' (or type "skip")'}`;
+  if (f.kind === 'choice') {
+    const opts = f.options.map((o, k) => ({ id: `fld:${s.id}:${i}:${k}`, title: o }));
+    out.push(opts.length <= 3 ? { type: 'buttons', body: label, buttons: opts } : { type: 'list', body: label, button: 'Choose', rows: opts });
+  } else out.push({ type: 'text', text: f.kind === 'date' ? `${label} (e.g. 25/12/2026)` : label });
+  return out;
+}
+function fieldAnswer(f: Field, sid: string, i: number, input: Input): { ok: true; value: string } | { ok: false; error: string } {
+  if (!f.required && norm(input.text) === 'skip') return { ok: true, value: '' };
+  if (f.kind === 'choice') {
+    const pre = `fld:${sid}:${i}:`;
+    let k = input.replyId?.startsWith(pre) ? Number(input.replyId.slice(pre.length)) : f.options.findIndex((o) => norm(o) === norm(input.text));
+    if ((k < 0 || Number.isNaN(k)) && /^\d{1,2}$/.test(input.text.trim())) k = Number(input.text.trim()) - 1;
+    return f.options[k] !== undefined ? { ok: true, value: f.options[k]! } : { ok: false, error: 'Please tap one of the options.' };
+  }
+  return validate(f.kind, input.text);
+}
+/** The answers sent back by a native WhatsApp form (a JSON object keyed by field key). */
+function formReply(s: Extract<Step, { type: 'form' }>, json: string): Record<string, string> | null {
+  let o: any; try { o = JSON.parse(json); } catch { return null; }
+  if (!o || typeof o !== 'object') return null;
+  const got: Record<string, string> = {};
+  for (const f of s.fields) {
+    const raw = o[f.key] == null ? '' : String(o[f.key]);
+    if (!raw) { if (f.required) return null; got[f.key] = ''; continue; }
+    const v = f.kind === 'choice' ? (f.options.find((x, k) => x === raw || String(k) === raw) ?? null) : (() => { const r = validate(f.kind, raw); return r.ok ? r.value : null; })();
+    if (v === null) return null; got[f.key] = v;
+  }
+  return got;
+}
 
 function answer(step: Step, input: Input): { ok: boolean; next?: string | null; value?: string; error?: string } {
   if (step.type === 'buttons' || step.type === 'list') {
@@ -71,16 +139,7 @@ function answer(step: Step, input: Input): { ok: boolean; next?: string | null; 
     if (i < 0) return { ok: false, error: 'Please tap one of the options.' };
     return { ok: true, next: step.options[i]!.next ?? null, value: step.options[i]!.label };
   }
-  if (step.type === 'question') {
-    const v = input.text.trim().replace(/\s+/g, ' ');
-    if (!v || v === '[media]') return { ok: false, error: 'Please type your answer.' };
-    if (step.kind === 'name' && !/^[\p{L} .'-]{2,80}$/u.test(v)) return { ok: false, error: 'Please type just the name (letters only).' };
-    if (step.kind === 'number' && !/^\d{1,9}$/.test(v)) return { ok: false, error: 'Please reply with a number.' };
-    if (step.kind === 'grade') { const g = Number((v.match(/\d{1,2}/) ?? [])[0]); if (!(g >= 1 && g <= 12)) return { ok: false, error: 'Please reply with the grade as a number from 1 to 12.' }; return { ok: true, next: step.next ?? null, value: String(g) }; }
-    if (step.kind === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return { ok: false, error: 'That does not look like an e-mail address. Please try again.' };
-    if (step.kind === 'phone') { const d = v.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''); if (!/^[6-9]\d{9}$/.test(d)) return { ok: false, error: 'Please type a 10 digit mobile number.' }; return { ok: true, next: step.next ?? null, value: `+91${d}` }; }
-    return { ok: true, next: step.next ?? null, value: v.slice(0, 300) };
-  }
+  if (step.type === 'question') { const r = validate(step.kind, input.text); return r.ok ? { ok: true, next: step.next ?? null, value: r.value } : { ok: false, error: r.error }; }
   return { ok: true, next: 'next' in step ? step.next ?? null : null };
 }
 
@@ -102,12 +161,32 @@ export function run(def: Definition, state: State | null, input: Input, base: Re
   const steps = new Map(def.steps.map((s) => [s.id, s]));
   const out: Out[] = []; const actions: Action[] = []; const visited: string[] = [];
   const vars = { ...base, ...(state?.vars ?? {}) };
-  let cur: string | null;
+  let cur: string | null = null;
   if (state?.step && state.enter) cur = state.step;
   else if (state?.step) {
     const w = steps.get(state.step);
     if (!w) return { out, state: null, actions, visited };
-    const a = answer(w, input);
+    if (w.type === 'form') {
+      if (input.replyId === `form:${w.id}`) {                                // the native WhatsApp form was submitted
+        const got = formReply(w, input.text);
+        if (!got) { out.push({ type: 'text', text: 'Sorry, some answers were missing. Let us try once more.' }); out.push(...enterForm(w, vars)); return { out, state: { step: w.id, vars, tries: state.tries + 1 }, actions, visited }; }
+        Object.assign(vars, got);
+      } else {
+        const i = Number(vars._fi ?? 0); const f = w.fields[i];
+        if (!f) return { out, state: null, actions, visited };
+        const r = fieldAnswer(f, w.id, i, input);
+        if (!r.ok) {
+          if (state.tries >= 2) return { out: [{ type: 'text', text: 'No problem. A member of our team will help you.' }], state: null, actions: [{ action: 'handoff', vars }], visited };
+          out.push({ type: 'text', text: r.error }); out.push(...askField(w, i, vars, false));
+          return { out, state: { ...state, vars, tries: state.tries + 1 }, actions, visited };
+        }
+        vars[f.key] = r.value;
+        if (i + 1 < w.fields.length) { vars._fi = String(i + 1); out.push(...askField(w, i + 1, vars, false)); return { out, state: { step: w.id, vars, tries: 0 }, actions, visited }; }
+      }
+      delete vars._fi; vars.last_message = input.replyId === `form:${w.id}` ? '[form]' : input.text.slice(0, 500);
+      cur = w.next ?? null;
+    }
+    const a: ReturnType<typeof answer> = w.type === 'form' ? { ok: true, next: cur } : answer(w, input);
     if (!a.ok) {
       if (state.tries >= 2) return { out: [{ type: 'text', text: 'No problem. A member of our team will help you.' }], state: null, actions: [{ action: 'handoff', vars }], visited };   // stuck: hand over
       out.push({ type: 'text', text: a.error! }); out.push(...say(w, vars));
@@ -115,7 +194,7 @@ export function run(def: Definition, state: State | null, input: Input, base: Re
     }
     if (w.type === 'question') vars[w.save_as] = a.value!;
     else if (w.type === 'buttons' || w.type === 'list') vars[`${w.id}_choice`] = a.value!;
-    vars.last_message = input.text.slice(0, 500);
+    if (w.type !== 'form') vars.last_message = input.text.slice(0, 500);
     cur = a.next ?? null;
   } else { cur = def.steps[0]!.id; vars.last_message = input.text.slice(0, 500); }
   const pause = (nextId: string | null | undefined, resume: 'now' | number): Result => ({ out, actions, visited, resume, state: nextId ? { step: nextId, vars, tries: 0, enter: true } : null });
@@ -138,10 +217,17 @@ export function run(def: Definition, state: State | null, input: Input, base: Re
         if (s.action === 'booking' || s.action === 'handoff') return { out, state: null, actions, visited };   // the booking or a person takes over the chat
         return pause(s.next, 'now');                                     // the runtime sends the answer (fees, classes …), then carries on
       }
+      case 'form': out.push(...enterForm(s, vars)); return { out, state: { step: s.id, vars, tries: 0 }, actions, visited };
       default: out.push(...say(s, vars)); return { out, state: { step: s.id, vars, tries: 0 }, actions, visited };   // buttons, list, question: wait for the answer
     }
   }
   return { out, state: null, actions, visited };
+}
+
+/** Opens a form: the native WhatsApp form when it is published and the chat is on WhatsApp, else the first field. */
+function enterForm(s: Extract<Step, { type: 'form' }>, vars: Record<string, string>): Out[] {
+  if (s.meta_flow_id && vars._flows === '1') { delete vars._fi; return [{ type: 'flow', body: fill(s.text, vars), button: s.button, flow_id: s.meta_flow_id, token: `form:${s.id}` }]; }
+  vars._fi = '0'; return askField(s, 0, vars, true);
 }
 
 function say(s: Step, vars: Record<string, string>): Out[] {

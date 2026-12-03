@@ -13,6 +13,7 @@ export const messengerConfigured = () => !!env.META_PAGE_TOKEN || sender !== rea
 
 function payload(m: SessionMessage) {
   if (m.type === 'text') return { text: m.text.slice(0, 2000) };
+  if (m.type === 'flow') return { text: m.body.slice(0, 2000) };            // forms are WhatsApp only (the engine asks field by field elsewhere)
   if (m.type === 'media') return { attachment: { type: m.kind === 'document' ? 'file' : m.kind, payload: { url: m.url, is_reusable: true } } };
   const opts = m.type === 'buttons' ? m.buttons.map((b) => ({ id: b.id, title: b.title })) : m.rows.map((r) => ({ id: r.id, title: r.title }));
   return { text: m.body.slice(0, 2000), quick_replies: opts.slice(0, 13).map((o) => ({ content_type: 'text', title: o.title.slice(0, 20), payload: o.id.slice(0, 1000) })) };

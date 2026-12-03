@@ -532,3 +532,16 @@
 .rkf-admin .rk-labels { display: flex; gap: 4px; flex-wrap: wrap; }
 .rkf-admin .rk-chip.label { background: #eef0ff; color: #4b2fd6; }
 .rkf-admin .rk-botcard.seg { min-height: 0; gap: 4px; padding: 12px 14px; }
+
+/* Phase 33: forms, AI help in the inbox, scorecard */
+.rkf-admin .rk-formpub { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding-top: 6px; border-top: 1px dashed var(--rk-line); }
+.rkf-admin .rk-chip.intent { background: #fff4d6; color: #8a5a00; }
+.rkf-admin .rk-ai-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-start; margin: 8px 0 6px; }
+.rkf-admin .rk-ai-sug { flex: 1 1 200px; max-width: 100%; text-align: left; font: inherit; font-size: 13px; line-height: 1.35; padding: 8px 10px; border-radius: 12px; border: 1px solid #c9c3ff; background: var(--rk-iris-soft); color: inherit; cursor: pointer; }
+.rkf-admin .rk-ai-sug:hover { border-color: var(--rk-iris, #6c5ce7); }
+.rkf-admin .rk-ai-sum { position: relative; margin: 8px 0; padding: 10px 34px 10px 12px; border-radius: 14px; background: #fff8e6; border: 1px solid #f3dca0; font-size: 13.5px; line-height: 1.45; }
+.rkf-admin .rk-ai-sum .rk-x { position: absolute; top: 6px; right: 6px; }
+.rkf-admin .rk-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.rkf-admin .rk-kpi { display: grid; gap: 4px; padding: 14px 16px; border-radius: 18px; background: #fff; border: 1px solid var(--rk-line); box-shadow: var(--rk-shadow); }
+.rkf-admin .rk-kpi span { font-size: 12.5px; color: var(--rk-muted); }
+.rkf-admin .rk-kpi b { font-size: 24px; }
