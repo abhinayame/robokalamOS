@@ -5,7 +5,7 @@ import { useAuth } from '../auth';
 import { Async, useFetch, useToast } from '../components/ui';
 import { KIKO } from './demoStyle';
 
-export const TRIGGER_LABEL: Record<string, string> = { keyword: 'When a message matches keywords', first_message: "When someone messages for the first time", ad: 'When someone comes from a WhatsApp ad', fallback: 'When no other bot understands' };
+export const TRIGGER_LABEL: Record<string, string> = { keyword: 'When a message matches keywords', first_message: "When someone messages for the first time", ad: 'When someone comes from a WhatsApp ad', fallback: 'When no other bot understands', manual: 'Only when a team member starts it from the inbox' };
 export const triggerSummary = (f: any) => f.trigger_type === 'keyword' ? `Keywords: ${f.keywords.slice(0, 6).join(', ')}${f.keywords.length > 6 ? '…' : ''}${f.match_mode === 'contains' ? ' (anywhere in the message)' : ''}` : TRIGGER_LABEL[f.trigger_type];
 
 /** The bot builder home: your bots, and ready-made templates to start from. */
@@ -37,7 +37,7 @@ export default function Bots() {
             <div key={f.id} className={`rk-botcard ${f.active ? 'on' : ''}`}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
                 <b className="rk-display" style={{ fontSize: 17 }}>{f.name}</b>
-                <span className={`rk-chip ${f.active ? 'ok' : 'grey'}`}>{f.active ? '● Live' : 'Off'}</span>
+                <span className={`rk-chip ${f.active ? 'ok' : 'grey'}`}>{f.active ? '● Live' : 'Off'}</span>{f.lang && f.lang !== 'en' && <span className="rk-chip">{f.lang === 'te' ? 'తెలుగు' : 'हिंदी'}</span>}{f.ab_split > 0 && <span className="rk-chip warn">🧪 A/B</span>}
               </div>
               <div style={{ fontSize: 13, color: 'var(--rk-muted)' }}>{triggerSummary(f)}</div>
               <div style={{ fontSize: 12.5, color: 'var(--rk-muted)' }}>{f.definition.steps.length} step{f.definition.steps.length === 1 ? '' : 's'} · started {f.runs} time{f.runs === 1 ? '' : 's'}</div>
@@ -59,7 +59,7 @@ export default function Bots() {
         <Async q={t}>{(list: any[]) => <div className="rk-botgrid">{list.map((x) => (
           <div key={x.key} className="rk-botcard tpl">
             <div style={{ fontSize: 30 }}>{x.icon}</div>
-            <b className="rk-display" style={{ fontSize: 17 }}>{x.name}</b>
+            <b className="rk-display" style={{ fontSize: 17 }}>{x.name}</b>{x.lang && x.lang !== 'en' && <span className="rk-chip" style={{ alignSelf: 'flex-start' }}>{x.lang === 'te' ? 'తెలుగు Telugu' : 'हिंदी Hindi'}</span>}
             <div style={{ fontSize: 13, color: 'var(--rk-ink-soft)' }}>{x.description}</div>
             <div style={{ fontSize: 12.5, color: 'var(--rk-muted)' }}>{triggerSummary({ ...x, match_mode: 'exact' })} · {x.steps} step{x.steps === 1 ? '' : 's'}</div>
             <button className="rk-btn ghost xs" style={{ marginTop: 'auto', alignSelf: 'flex-start' }} disabled={!!busy} onClick={() => void create(x.key)}>{busy === x.key ? 'Adding…' : 'Use this template'}</button>

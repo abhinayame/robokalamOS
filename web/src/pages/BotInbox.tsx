@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, friendly } from '../api';
 import { useAuth } from '../auth';
 import { Modal, useFetch, useToast } from '../components/ui';
-import { KIKO, whenLabel } from './demoStyle';
+import { KIKO, LANG_LABEL, whenLabel } from './demoStyle';
 
 const CHAN: Record<string, string> = { whatsapp: '🟢', instagram: '📸', facebook: '📘' };
 const CHAN_NAME: Record<string, string> = { whatsapp: 'WhatsApp', instagram: 'Instagram', facebook: 'Facebook' };
@@ -65,12 +65,13 @@ export default function BotInbox() {
             <div className="rk-toolbar" style={{ margin: 0, paddingBottom: 8, borderBottom: '1px solid var(--rk-line)' }}>
               <div><b>{CHAN[c.channel] ?? '🟢'} {c.name || c.phone}</b> <span className="muted" style={{ fontSize: 13 }}>{c.phone.includes(':') ? CHAN_NAME[c.channel] : c.phone}</span><br /><span style={{ fontSize: 12.5, color: 'var(--rk-muted)' }}>{c.paused ? `Bots paused until ${whenLabel(c.paused_until)}` : 'Bots answer this chat'}</span></div>
               {manage && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{c.intent && <span className="rk-chip intent" title="What the parent wants (AI)">{INTENT[c.intent] ?? c.intent}</span>}
+                {c.open && <RunBot phone={c.phone} done={(name) => { thread.reload(); list.reload(); toast(`${name} started.`); }} />}
                 <button className="rk-btn ghost xs" disabled={!!aiBusy} onClick={() => void askAi('summary')}>{aiBusy === 'summary' ? '…' : '📝 Summary'}</button>
                 {c.paused ? <button className="rk-btn ghost xs" disabled={busy} onClick={() => void act(async () => { await api.post(`/api/bots/inbox/${enc(c.phone)}/pause`, { hours: 0 }); toast('Bots are back on for this chat.'); })}>▶ Resume bots</button>
                 : <button className="rk-btn ghost xs" disabled={busy} onClick={() => void act(async () => { await api.post(`/api/bots/inbox/${enc(c.phone)}/pause`, { hours: 24 }); toast('Bots paused for 24 hours.'); })}>⏸ Pause bots 24h</button>}</div>}
             </div>
             <div className="rk-thread">{thread.data.messages.map((m: any) => <div key={m.id} className={`rk-bub ${m.direction === 'in' ? 'me' : 'bot'}`}>
-              <div className="t">{m.body}</div><div className="meta">{whenLabel(m.created_at)}{m.direction === 'out' ? ` · ${m.by_user ? m.by_user : m.bot ? `🤖 ${m.bot}` : '🤖 bot'}` : ''}</div></div>)}<div ref={end} /></div>
+              {m.media_id ? <MediaBody m={m} manage={manage} onChange={() => thread.reload()} /> : <div className="t">{m.body}</div>}<div className="meta">{whenLabel(m.created_at)}{m.direction === 'out' ? ` · ${m.by_user ? m.by_user : m.bot ? `🤖 ${m.bot}` : '🤖 bot'}` : ''}</div></div>)}<div ref={end} /></div>
             {here?.summary && <div className="rk-ai-sum"><b>📝 Summary</b> {here.summary}{here.next_step && <><br /><b>Next step:</b> {here.next_step}</>}<button className="rk-x" onClick={() => setAi({ ...here, summary: undefined })} aria-label="Close summary">×</button></div>}
             {err && <div className="rk-alert bad" style={{ margin: '8px 0' }}>{err}</div>}
             {manage && (c.open
@@ -107,6 +108,12 @@ function SidePanel({ c, notes, team, manage, onChange }: { c: any; notes: any[];
       <select className="rk-input rk-sm" value={c.assigned_to ?? ''} disabled={!manage} onChange={(e) => void go(async () => { await api.put(`/api/bots/inbox/${enc(c.phone)}/assign`, { user_id: e.target.value || null }); toast(e.target.value ? 'Assigned. They have been alerted.' : 'Unassigned.'); })}>
         <option value="">Nobody</option>{team.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select>
     </div>
+    {!c.phone.includes(':') && <div className="rk-card" style={{ padding: 14 }}>
+      <h3>🗣 Language</h3>
+      <select className="rk-input rk-sm" value={c.lang ?? ''} disabled={!manage} aria-label="Language the bots use" onChange={(e) => void go(async () => { await api.put(`/api/bots/inbox/${enc(c.phone)}/lang`, { lang: e.target.value || null }); toast('Language saved. Bots in that language answer from now on.'); })}>
+        <option value="">Not known yet</option>{Object.entries(LANG_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      <p className="rk-hint" style={{ marginTop: 6 }}>Picked up from how they write or speak. Bots in this language answer first.</p>
+    </div>}
     <div className="rk-card" style={{ padding: 14 }}>
       <h3>🏷 Labels</h3>
       <div className="rk-labels">{(c.labels as string[]).map((l) => <span key={l} className="rk-chip label">{l}{manage && <button className="rk-x" onClick={() => void setLabels(c.labels.filter((x: string) => x !== l))} aria-label={`Remove ${l}`}>×</button>}</span>)}{!c.labels.length && <span className="rk-hint">No labels yet.</span>}</div>
@@ -157,4 +164,52 @@ function TemplateSender({ phone, name, close, done }: { phone: string; name: str
     {err && <div className="rk-alert bad" style={{ marginTop: 8 }}>{err}</div>}
     <div style={{ display: 'flex', gap: 8, marginTop: 12 }}><button className="rk-btn primary sm" disabled={!cur || busy || params.some((p) => !p.trim())} onClick={() => { setBusy(true); setErr(''); api.post(`/api/bots/inbox/${enc(phone)}/template`, { template_id: id, params }).then(done, (e) => setErr(friendly(e))).finally(() => setBusy(false)); }}>Send</button><button className="rk-btn ghost sm" onClick={close}>Cancel</button></div>
   </div></Modal>;
+}
+
+const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+/** A photo, voice note, video or document someone sent, with the voice note written out underneath. */
+function MediaBody({ m, manage, onChange }: { m: any; manage: boolean; onChange: () => void }) {
+  const url = `/api/bots/inbox/media/${m.media_id}`;
+  const inline = ['image', 'sticker', 'audio', 'video'].includes(m.media_kind) && m.media_status !== 'failed' && m.media_status !== 'too_big';
+  const [src, setSrc] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const toast = useToast();
+  useEffect(() => {
+    if (!inline) return; let gone = false; let href = '';
+    api.blobUrl(url).then((h) => { if (gone) URL.revokeObjectURL(h); else { href = h; setSrc(h); } }).catch(() => { if (!gone) setErr('Could not load the file.'); });
+    return () => { gone = true; if (href) URL.revokeObjectURL(href); };
+  }, [url, inline]);
+  const writeOut = async () => { setBusy(true); setErr(''); try { await api.post(`${url}/transcribe`, {}); toast('Voice note written out.'); onChange(); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
+  const kind = m.media_kind as string; const caption = m.transcript ? null : m.body;
+  return <div className="rk-media">
+    {m.media_status === 'too_big' ? <div className="rk-hint">{caption} · too big to keep ({kb(m.media_size)}). Ask them to send it another way.</div>
+      : m.media_status === 'failed' && !m.transcript && kind !== 'audio' ? <div className="rk-hint">{caption} · could not be downloaded from WhatsApp.</div>
+      : kind === 'image' || kind === 'sticker' ? (src ? <button className="rk-media-img" onClick={() => void api.getFile(url, m.media_name || 'photo', true)} title="Open full size"><img src={src} alt={caption || 'Photo'} style={{ maxWidth: kind === 'sticker' ? 120 : 240 }} /></button> : <div className="rk-hint">{err || 'Loading photo…'}</div>)
+      : kind === 'audio' ? (src ? <audio controls src={src} /> : <div className="rk-hint">{err || (m.media_status === 'failed' ? '🎤 Voice note (could not be downloaded)' : 'Loading…')}</div>)
+      : kind === 'video' ? (src ? <video controls src={src} /> : <div className="rk-hint">{err || 'Loading video…'}</div>)
+      : <button className="rk-btn ghost xs" onClick={() => void api.getFile(url, m.media_name || 'document').catch((e) => setErr(friendly(e)))}>📄 {m.media_name || 'Document'} · {kb(m.media_size)} ⬇</button>}
+    {kind === 'audio' && (m.transcript
+      ? <div className="t rk-transcript"><span className="rk-hint">✍ Written out:</span> {m.transcript}</div>
+      : manage && m.media_status !== 'too_big' && <button className="rk-btn ghost xs" style={{ marginTop: 4 }} disabled={busy} onClick={() => void writeOut()}>{busy ? 'Writing out…' : '✍ Write out'}</button>)}
+    {kind !== 'audio' && caption && !/^(📷|🎬|📄|🙂|🎵|🎤)/u.test(caption) && <div className="t">{caption}</div>}
+    {err && src === '' && !inline && <div className="rk-hint" style={{ color: 'var(--rk-bad, #b42318)' }}>{err}</div>}
+    {err && kind === 'audio' && <div className="rk-hint" style={{ color: 'var(--rk-bad, #b42318)' }}>{err}</div>}
+  </div>;
+}
+
+/** Start a bot for this person (e.g. a fee reminder or a booking bot) instead of typing it all out. */
+function RunBot({ phone, done }: { phone: string; done: (name: string) => void }) {
+  const [open, setOpen] = useState(false); const [err, setErr] = useState(''); const [busy, setBusy] = useState('');
+  const flows = useFetch(() => (open ? api.get('/api/bots/flows').then((r) => (r.data.flows as any[]).filter((f) => f.active)) : Promise.resolve([])), [open]);
+  const sorted = [...(flows.data ?? [])].sort((a, b) => Number(b.trigger_type === 'manual') - Number(a.trigger_type === 'manual') || a.name.localeCompare(b.name));
+  const run = async (f: any) => { setBusy(f.id); setErr(''); try { const r = await api.post(`/api/bots/inbox/${enc(phone)}/run-bot`, { flow_id: f.id }); setOpen(false); done(r.data.started); } catch (e) { setErr(friendly(e)); } finally { setBusy(''); } };
+  return <>
+    <button className="rk-btn ghost xs" onClick={() => setOpen(true)}>▶ Run a bot</button>
+    {open && <Modal title="Run a bot for this chat" onClose={() => setOpen(false)}>
+      <p className="rk-hint" style={{ marginTop: 0 }}>The bot starts now and talks to them as usual. Any bot already running in this chat stops.</p>
+      {err && <div className="rk-alert bad" style={{ marginBottom: 8 }}>{err}</div>}
+      {!flows.data ? <p className="rk-note">Loading…</p> : !sorted.length ? <p className="rk-note">No bots are switched on. <Link to="/bots">Open Bots</Link></p>
+        : <div style={{ display: 'grid', gap: 6 }}>{sorted.map((f) => <button key={f.id} className="rk-conv" disabled={!!busy} onClick={() => void run(f)}>
+            <b>{f.name}</b>{f.trigger_type === 'manual' && <span className="rk-chip" style={{ marginLeft: 6 }}>Staff only</span>}{f.lang && f.lang !== 'en' && <span className="rk-chip grey" style={{ marginLeft: 6 }}>{LANG_LABEL[f.lang]}</span>}
+            {busy === f.id && <span className="muted"> · starting…</span>}</button>)}</div>}
+    </Modal>}
+  </>;
 }

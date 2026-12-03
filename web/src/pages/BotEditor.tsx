@@ -6,6 +6,7 @@ import { api, friendly } from '../api';
 import { useAuth } from '../auth';
 import { useFetch, useToast } from '../components/ui';
 import { TRIGGER_LABEL } from './Bots';
+import { LANG_LABEL } from './demoStyle';
 
 type Opt = { label: string; next: string | null };
 type Pos = { x: number; y: number };
@@ -65,19 +66,22 @@ export default function BotEditor() {
   const q = useFetch(() => api.get(`/api/bots/flows/${id}`).then((r) => r.data), [id]);
   const [f, setF] = useState<any>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [dirty, setDirty] = useState(false);
   const [view, setView] = useState<'canvas' | 'list'>(() => { try { return (localStorage.getItem('rk-bot-view') as any) || 'canvas'; } catch { return 'canvas'; } });
-  const [showTrigger, setShowTrigger] = useState(false);
-  useEffect(() => { if (q.data) { setF(q.data); setDirty(false); } }, [q.data]);
+  const [showTrigger, setShowTrigger] = useState(false); const [panel, setPanel] = useState<'' | 'ab' | 'history'>(''); const [editB, setEditB] = useState(false);
+  useEffect(() => { if (q.data) { setF(q.data); setDirty(false); if (!q.data.ab_split) setEditB(false); } }, [q.data]);
   useEffect(() => { try { localStorage.setItem('rk-bot-view', view); } catch { /* private mode */ } }, [view]);
   const fl = useFetch(() => api.get('/api/bots/flows').then((r) => (r.data.flows as any[]).filter((x) => x.id !== id).map((x) => ({ id: x.id as string, name: x.name as string }))), [id]);
   const flows = fl.data ?? [];
   if (!f) return <div className="rkf-admin"><div className="rk-card"><p className="rk-note">{q.error ? friendly(q.error) : 'Loading…'}</p></div></div>;
-  const steps: Step[] = f.definition.steps;
+  const B = editB && !!f.ab_definition;                                                  // Phase 37: editing version B of an A/B test
+  const def = B ? f.ab_definition : f.definition;
+  const steps: Step[] = def.steps;
   const set = (patch: any) => { setF((cur: any) => ({ ...cur, ...patch })); setDirty(true); };
-  const setSteps = (fn: (s: Step[]) => Step[]) => { setF((cur: any) => ({ ...cur, definition: { steps: fn(cur.definition.steps) } })); setDirty(true); };
+  const setSteps = (fn: (s: Step[]) => Step[]) => { setF((cur: any) => (B ? { ...cur, ab_definition: { steps: fn(cur.ab_definition.steps) } } : { ...cur, definition: { steps: fn(cur.definition.steps) } })); setDirty(true); };
   const save = async (active?: boolean) => {
     setBusy(true); setErr('');
     try {
-      await api.put(`/api/bots/flows/${id}`, { name: f.name, description: f.description, trigger_type: f.trigger_type, keywords: f.keywords, match_mode: f.match_mode, priority: Number(f.priority) || 0, definition: f.definition });
+      if (B) { await api.put(`/api/bots/flows/${id}/ab`, { definition: f.ab_definition, split: f.ab_split }); toast('Version B saved.'); q.reload(); return; }
+      await api.put(`/api/bots/flows/${id}`, { name: f.name, description: f.description, trigger_type: f.trigger_type, keywords: f.keywords, match_mode: f.match_mode, priority: Number(f.priority) || 0, lang: f.lang ?? 'en', definition: f.definition });
       if (active !== undefined) await api.post(`/api/bots/flows/${id}/active`, { active });
       toast(active === true ? 'Saved and live on WhatsApp.' : active === false ? 'Saved and switched off.' : 'Saved.'); q.reload();
     } catch (e) { setErr(friendly(e)); } finally { setBusy(false); }
@@ -89,17 +93,25 @@ export default function BotEditor() {
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><Link className="rk-btn ghost sm" to="/bots">← Bots</Link>
           <input className="rk-input" style={{ fontWeight: 700, fontSize: 17, maxWidth: 320 }} value={f.name} onChange={(e) => set({ name: e.target.value })} disabled={!build} aria-label="Bot name" />
           <span className={`rk-chip ${f.active ? 'ok' : 'grey'}`}>{f.active ? '● Live' : 'Off'}</span>{dirty && <span className="rk-chip warn">Unsaved changes</span>}
+          {f.lang && f.lang !== 'en' && <span className="rk-chip">{LANG_LABEL[f.lang]}</span>}
+          {f.ab_split > 0 && <div className="rk-filters" role="tablist" aria-label="Which version to edit"><button aria-pressed={!B} onClick={() => setEditB(false)}>Version A</button><button aria-pressed={B} onClick={() => setEditB(true)}>Version B 🧪</button></div>}
           <button className="rk-btn ghost xs" onClick={() => setShowTrigger(!showTrigger)}>⚡ {f.trigger_type === 'keyword' ? `Starts on: ${f.keywords.slice(0, 3).join(', ')}${f.keywords.length > 3 ? '…' : ''}` : TRIGGER_LABEL[f.trigger_type]} ▾</button></div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <div className="rk-filters" role="tablist"><button aria-pressed={view === 'canvas'} onClick={() => setView('canvas')}>🎨 Canvas</button><button aria-pressed={view === 'list'} onClick={() => setView('list')}>☰ List</button></div>
-          {build && <><button className="rk-btn ghost sm" disabled={busy} onClick={() => void save()}>Save</button><button className="rk-btn primary sm" disabled={busy} onClick={() => void save(!f.active)}>{f.active ? 'Save & switch off' : 'Save & switch on'}</button></>}
+          <button className="rk-btn ghost sm" aria-pressed={panel === 'ab'} onClick={() => setPanel(panel === 'ab' ? '' : 'ab')}>🧪 A/B test{f.ab_split > 0 ? ' ●' : ''}</button>
+          <button className="rk-btn ghost sm" aria-pressed={panel === 'history'} onClick={() => setPanel(panel === 'history' ? '' : 'history')}>🕘 History</button>
+          {build && (B ? <button className="rk-btn primary sm" disabled={busy} onClick={() => void save()}>Save version B</button>
+            : <><button className="rk-btn ghost sm" disabled={busy} onClick={() => void save()}>Save</button><button className="rk-btn primary sm" disabled={busy} onClick={() => void save(!f.active)}>{f.active ? 'Save & switch off' : 'Save & switch on'}</button></>)}
         </div>
       </div>
       {err && <div className="rk-alert bad" style={{ marginBottom: 10 }}>{err}</div>}
       {showTrigger && <TriggerCard f={f} set={set} build={build} />}
+      {panel === 'ab' && <AbPanel f={f} build={build} dirty={dirty} onChanged={(b?: boolean) => { if (b !== undefined) setEditB(b); q.reload(); }} />}
+      {panel === 'history' && <HistoryPanel id={id} build={build} dirty={dirty} onRestored={() => { setEditB(false); q.reload(); }} />}
+      {B && <div className="rk-alert" style={{ marginBottom: 10, background: 'var(--rk-soft, #f3f0ff)' }}>🧪 You are editing <b>version B</b>. {f.ab_split}% of new conversations get it. Changes here do not touch version A.</div>}
       {view === 'canvas'
-        ? <ReactFlowProvider><Canvas steps={steps} setSteps={setSteps} build={build} vars={vars} definition={f.definition} flows={flows} flowId={id} /></ReactFlowProvider>
-        : <div className="rk-botedit"><ListView steps={steps} setSteps={setSteps} build={build} vars={vars} flows={flows} /><Simulator definition={f.definition} /></div>}
+        ? <ReactFlowProvider key={B ? 'B' : 'A'}><Canvas steps={steps} setSteps={setSteps} build={build} vars={vars} definition={def} flows={flows} flowId={id} /></ReactFlowProvider>
+        : <div className="rk-botedit"><ListView steps={steps} setSteps={setSteps} build={build} vars={vars} flows={flows} /><Simulator definition={def} /></div>}
     </div>
   );
 }
@@ -114,7 +126,58 @@ function TriggerCard({ f, set, build }: { f: any; set: (p: any) => void; build: 
       {build && <form style={{ display: 'flex', gap: 8, marginTop: 8, maxWidth: 420 }} onSubmit={(e) => { e.preventDefault(); const v = kw.trim().toLowerCase(); if (v && !f.keywords.includes(v)) set({ keywords: [...f.keywords, v] }); setKw(''); }}><input className="rk-input rk-sm" placeholder="Add a keyword, e.g. fees" value={kw} onChange={(e) => setKw(e.target.value)} /><button className="rk-btn ghost xs">Add</button></form>}
       <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5, marginTop: 8 }}><input type="checkbox" checked={f.match_mode === 'contains'} disabled={!build} onChange={(e) => set({ match_mode: e.target.checked ? 'contains' : 'exact' })} /> Also start when the keyword is inside a longer message ("what are the <b>fees</b>?")</label>
     </div>}
+    <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5, marginTop: 10 }}>Language <select className="rk-input rk-sm" style={{ width: 160 }} value={f.lang ?? 'en'} disabled={!build} onChange={(e) => set({ lang: e.target.value })}>{Object.entries(LANG_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select> <span style={{ color: 'var(--rk-muted)' }}>When bots share a keyword, people get the one in their language (from the script they write in, a voice note, or sending "Telugu" / "Hindi").</span></label>
     <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5, marginTop: 10 }}>Priority <input className="rk-input rk-sm" style={{ width: 80 }} inputMode="numeric" value={f.priority} disabled={!build} onChange={(e) => set({ priority: e.target.value.replace(/[^\d-]/g, '') })} /> <span style={{ color: 'var(--rk-muted)' }}>If two bots match, the higher number wins.</span></label>
+  </section>;
+}
+
+
+/** Phase 37: run version B for a share of new conversations and see which one gets more leads (or more finishes). */
+function AbPanel({ f, build, dirty, onChanged }: { f: any; build: boolean; dirty: boolean; onChanged: (editB?: boolean) => void }) {
+  const toast = useToast(); const [split, setSplit] = useState(50); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const r = useFetch(() => api.get(`/api/bots/flows/${f.id}/ab`).then((x) => x.data), [f.id, f.ab_split, f.ab_started_at]);
+  const act = async (fn: () => Promise<unknown>, msg: string, b?: boolean) => { setBusy(true); setErr(''); try { await fn(); toast(msg); onChanged(b); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
+  const d: any = r.data;
+  return <section className="rk-card" style={{ marginBottom: 12 }}>
+    <h2 style={{ margin: '0 0 6px' }}>🧪 A/B test</h2>
+    {err && <div className="rk-alert bad" style={{ marginBottom: 8 }}>{err}</div>}
+    {!f.ab_split ? <>
+      <p className="rk-note" style={{ marginTop: 0 }}>Try a different welcome message or order of questions on some people and keep the one that works better. Version B starts as a copy of this bot; then change what you want to test. Each person always gets the same version.</p>
+      {build && <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5 }}>Share that gets B <input type="range" min={10} max={90} step={5} value={split} onChange={(e) => setSplit(Number(e.target.value))} /> <b>{split}%</b></label>
+        <button className="rk-btn primary sm" disabled={busy || dirty} title={dirty ? 'Save your changes first' : undefined} onClick={() => act(() => api.put(`/api/bots/flows/${f.id}/ab`, { definition: f.definition, split }), 'Test started. Now edit version B.', true)}>Start test</button>
+        {dirty && <span className="rk-hint">Save your changes first.</span>}</div>}
+    </> : !d?.running ? <p className="rk-note">Loading…</p> : <>
+      <p className="rk-note" style={{ marginTop: 0 }}>{d.split}% of new conversations get B, since {new Date(d.started_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}. Judged on {d.metric === 'lead' ? 'leads (enquiry saved or workshop booked)' : 'people reaching the end'}.</p>
+      <table className="rk-table" style={{ maxWidth: 640 }}><thead><tr><th /><th>Started</th><th>Finished</th>{d.metric === 'lead' && <th>Leads</th>}<th>Asked for a person</th><th>Success rate</th></tr></thead><tbody>
+        {(['A', 'B'] as const).map((v) => { const x = d.variants[v]; return <tr key={v}><td><b>Version {v}</b></td><td>{x.started}</td><td>{x.finished}</td>{d.metric === 'lead' && <td>{x.leads}</td>}<td>{x.handoffs}</td><td><b>{x.rate == null ? '—' : `${x.rate}%`}</b>{d.verdict.leader === v && <span className={`rk-chip ${d.verdict.confident ? 'ok' : 'warn'}`} style={{ marginLeft: 6 }}>{d.verdict.confident ? 'Winner' : 'Ahead'}</span>}</td></tr>; })}
+      </tbody></table>
+      <p className="rk-note">{d.verdict.message}</p>
+      {build && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button className="rk-btn ghost sm" disabled={busy} onClick={() => window.confirm('Keep version B? It replaces the bot (the old one stays in History).') && act(() => api.post(`/api/bots/flows/${f.id}/ab/winner`, { variant: 'B' }), 'Version B is now the bot.', false)}>✓ Keep B</button>
+        <button className="rk-btn ghost sm" disabled={busy} onClick={() => window.confirm('Keep version A and end the test?') && act(() => api.post(`/api/bots/flows/${f.id}/ab/winner`, { variant: 'A' }), 'Kept version A. Test ended.', false)}>✓ Keep A</button>
+        <button className="rk-btn ghost sm" disabled={busy} onClick={() => window.confirm('Stop the test without choosing? Version B is thrown away.') && act(() => api.del(`/api/bots/flows/${f.id}/ab`), 'Test stopped.', false)}>Stop test</button>
+      </div>}
+    </>}
+  </section>;
+}
+
+/** Phase 37: every saved version of the bot, with undo and restore. */
+function HistoryPanel({ id, build, dirty, onRestored }: { id: string; build: boolean; dirty: boolean; onRestored: () => void }) {
+  const toast = useToast(); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const q = useFetch(() => api.get(`/api/bots/flows/${id}/versions`).then((r) => r.data), [id]);
+  const act = async (fn: () => Promise<any>, msg: (r: any) => string) => { setBusy(true); setErr(''); try { const r = await fn(); toast(msg(r)); q.reload(); onRestored(); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
+  const d: any = q.data;
+  return <section className="rk-card" style={{ marginBottom: 12 }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2 style={{ margin: 0 }}>🕘 History</h2>
+      {build && <button className="rk-btn primary sm" disabled={busy || !d?.can_undo} onClick={() => (!dirty || window.confirm('You have unsaved changes. Undo the last saved change anyway? Unsaved changes are lost.')) && act(() => api.post(`/api/bots/flows/${id}/undo`), (r) => `Undone: back to version ${r.data.restored}.`)}>↶ Undo last change</button>}</div>
+    {err && <div className="rk-alert bad" style={{ margin: '8px 0' }}>{err}</div>}
+    <p className="rk-note">Each save keeps the version before it (the last 50). Undo steps back one change at a time; restoring a version keeps the current one in this list too.</p>
+    {!d ? <p className="rk-note">Loading…</p> : !d.versions.length ? <p className="rk-note">No earlier versions yet. They appear after the first change you save.</p>
+      : <table className="rk-table"><thead><tr><th>Version</th><th>Saved</th><th>By</th><th>Kept because</th><th>Steps</th><th /></tr></thead><tbody>
+        {d.versions.map((v: any) => <tr key={v.id}><td><b>v{v.version}</b> <span className="rk-hint">{v.name}</span></td><td>{new Date(v.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</td><td>{v.by_user ?? '—'}</td><td>{v.note === 'Undone change' ? <span className="rk-chip grey">Undone change</span> : v.note}</td><td>{v.steps}</td>
+          <td>{build && <button className="rk-btn ghost xs" disabled={busy} onClick={() => window.confirm(`Restore version ${v.version}? The bot as it is now is kept in this list.`) && act(() => api.post(`/api/bots/flows/${id}/versions/${v.id}/restore`), () => `Restored version ${v.version}.`)}>Restore</button>}</td></tr>)}
+      </tbody></table>}
   </section>;
 }
 

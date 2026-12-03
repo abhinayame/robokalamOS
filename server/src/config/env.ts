@@ -69,6 +69,11 @@ const schema = z.object({
   // AI counsellor (Phase 29): Claude drafts follow-ups and, if switched on per organization, answers parents' WhatsApp questions. Backend only.
   ANTHROPIC_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
   AI_MODEL: z.preprocess(blank, z.string().regex(/^[a-z0-9.-]{3,60}$/).default('claude-opus-5-5')),
+  // Phase 37: voice notes in the WhatsApp inbox are written out as text. Sarvam (Indian languages: Telugu, Hindi …) or OpenAI. Backend only.
+  TRANSCRIBE_PROVIDER: z.preprocess(blank, z.enum(['sarvam', 'openai', 'off']).default('off')),
+  SARVAM_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
+  OPENAI_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
+  WA_MEDIA_MAX_MB: z.coerce.number().int().min(1).max(64).default(16),
   // Zoom (Server-to-Server OAuth app): creates meetings and receives join/leave/recording webhooks. Backend only.
   ZOOM_ACCOUNT_ID: z.preprocess(blank, z.string().optional()),
   ZOOM_CLIENT_ID: z.preprocess(blank, z.string().optional()),

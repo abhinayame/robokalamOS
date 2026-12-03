@@ -73,13 +73,25 @@ export interface Result { out: Out[]; state: State | null; actions: Action[]; re
 
 /** {name}, {phone}, {org} and any saved answer ({child_name}, {grade} …). Unknown names are left blank. */
 export const fill = (t: string, vars: Record<string, string>) => t.replace(/\{([a-z][a-z0-9_]*)\}/g, (_m, k) => vars[k] ?? '').replace(/[ \t]{2,}/g, ' ').trim();
-export const norm = (s: string) => s.toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim().replace(/\s+/g, ' ');
+/** Phase 37: the bot's own prompts (retries, hand-over) in Telugu and Hindi, chosen by the person's language (vars._lang). */
+const SYS: Record<string, { te: string; hi: string }> = {
+  'Please tap one of the options.': { te: 'దయచేసి ఇచ్చిన ఎంపికల్లో ఒకదాన్ని నొక్కండి.', hi: 'कृपया दिए गए विकल्पों में से एक चुनें।' },
+  'Please type your answer.': { te: 'దయచేసి మీ సమాధానం టైప్ చేయండి.', hi: 'कृपया अपना जवाब लिखें।' },
+  'Please type just the name (letters only).': { te: 'దయచేసి పేరు మాత్రమే టైప్ చేయండి.', hi: 'कृपया सिर्फ़ नाम लिखें।' },
+  'Please reply with a number.': { te: 'దయచేసి ఒక సంఖ్యతో జవాబు ఇవ్వండి.', hi: 'कृपया एक संख्या लिखें।' },
+  'Please reply with the grade as a number from 1 to 12.': { te: 'దయచేసి తరగతిని 1 నుండి 12 వరకు సంఖ్యగా టైప్ చేయండి.', hi: 'कृपया कक्षा 1 से 12 के बीच संख्या में लिखें।' },
+  'Please type a 10 digit mobile number.': { te: 'దయచేసి 10 అంకెల మొబైల్ నంబర్ టైప్ చేయండి.', hi: 'कृपया 10 अंकों का मोबाइल नंबर लिखें।' },
+  'No problem. A member of our team will help you.': { te: 'పర్వాలేదు. మా టీమ్ సభ్యులు మీకు సహాయం చేస్తారు.', hi: 'कोई बात नहीं। हमारी टीम का कोई सदस्य आपकी मदद करेगा।' },
+  'Sorry, some answers were missing. Let us try once more.': { te: 'క్షమించండి, కొన్ని సమాధానాలు రాలేదు. మళ్ళీ ప్రయత్నిద్దాం.', hi: 'माफ़ कीजिए, कुछ जवाब छूट गए। एक बार फिर कोशिश करते हैं।' },
+};
+export const sys = (text: string, vars: Record<string, string>) => { const l = vars._lang; return (l === 'te' || l === 'hi') && SYS[text] ? SYS[text]![l] : text; };
+export const norm = (s: string) => s.toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{M}\p{N} ]+/gu, ' ').trim().replace(/\s+/g, ' ');   // \p{M}: Telugu / Hindi vowel signs stay part of the word
 
 /** Checks one typed answer for a question or form field. Returns the cleaned value or an error to show. */
 export function validate(kind: string, raw: string): { ok: true; value: string } | { ok: false; error: string } {
   const v = raw.trim().replace(/\s+/g, ' ');
   if (!v || v === '[media]') return { ok: false, error: 'Please type your answer.' };
-  if (kind === 'name' && !/^[\p{L} .'-]{2,80}$/u.test(v)) return { ok: false, error: 'Please type just the name (letters only).' };
+  if (kind === 'name' && !/^[\p{L}\p{M} .'-]{2,80}$/u.test(v)) return { ok: false, error: 'Please type just the name (letters only).' };
   if (kind === 'number' && !/^\d{1,9}$/.test(v)) return { ok: false, error: 'Please reply with a number.' };
   if (kind === 'grade') { const g = Number((v.match(/\d{1,2}/) ?? [])[0]); if (!(g >= 1 && g <= 12)) return { ok: false, error: 'Please reply with the grade as a number from 1 to 12.' }; return { ok: true, value: String(g) }; }
   if (kind === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return { ok: false, error: 'That does not look like an e-mail address. Please try again.' };
@@ -169,15 +181,15 @@ export function run(def: Definition, state: State | null, input: Input, base: Re
     if (w.type === 'form') {
       if (input.replyId === `form:${w.id}`) {                                // the native WhatsApp form was submitted
         const got = formReply(w, input.text);
-        if (!got) { out.push({ type: 'text', text: 'Sorry, some answers were missing. Let us try once more.' }); out.push(...enterForm(w, vars)); return { out, state: { step: w.id, vars, tries: state.tries + 1 }, actions, visited }; }
+        if (!got) { out.push({ type: 'text', text: sys('Sorry, some answers were missing. Let us try once more.', vars) }); out.push(...enterForm(w, vars)); return { out, state: { step: w.id, vars, tries: state.tries + 1 }, actions, visited }; }
         Object.assign(vars, got);
       } else {
         const i = Number(vars._fi ?? 0); const f = w.fields[i];
         if (!f) return { out, state: null, actions, visited };
         const r = fieldAnswer(f, w.id, i, input);
         if (!r.ok) {
-          if (state.tries >= 2) return { out: [{ type: 'text', text: 'No problem. A member of our team will help you.' }], state: null, actions: [{ action: 'handoff', vars }], visited };
-          out.push({ type: 'text', text: r.error }); out.push(...askField(w, i, vars, false));
+          if (state.tries >= 2) return { out: [{ type: 'text', text: sys('No problem. A member of our team will help you.', vars) }], state: null, actions: [{ action: 'handoff', vars }], visited };
+          out.push({ type: 'text', text: sys(r.error, vars) }); out.push(...askField(w, i, vars, false));
           return { out, state: { ...state, vars, tries: state.tries + 1 }, actions, visited };
         }
         vars[f.key] = r.value;
@@ -188,8 +200,8 @@ export function run(def: Definition, state: State | null, input: Input, base: Re
     }
     const a: ReturnType<typeof answer> = w.type === 'form' ? { ok: true, next: cur } : answer(w, input);
     if (!a.ok) {
-      if (state.tries >= 2) return { out: [{ type: 'text', text: 'No problem. A member of our team will help you.' }], state: null, actions: [{ action: 'handoff', vars }], visited };   // stuck: hand over
-      out.push({ type: 'text', text: a.error! }); out.push(...say(w, vars));
+      if (state.tries >= 2) return { out: [{ type: 'text', text: sys('No problem. A member of our team will help you.', vars) }], state: null, actions: [{ action: 'handoff', vars }], visited };   // stuck: hand over
+      out.push({ type: 'text', text: sys(a.error!, vars) }); out.push(...say(w, vars));
       return { out, state: { ...state, vars, tries: state.tries + 1 }, actions, visited };
     }
     if (w.type === 'question') vars[w.save_as] = a.value!;
