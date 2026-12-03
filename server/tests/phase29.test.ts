@@ -102,10 +102,14 @@ describe('booking inside WhatsApp', () => {
     const b = await queryOne(`SELECT b.status, b.source, b.grade, pa.full_name AS parent FROM demo_bookings b JOIN learners l ON l.id = b.learner_id JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id WHERE b.slot_id = $1 AND l.full_name = 'Riya Rao'`, [slotLater]);
     expect(b).toMatchObject({ status: 'booked', source: 'whatsapp', grade: 4, parent: 'Meena Rao' });
   });
-  it('a family with a seat coming up is not sent the menu again (they are talking to the team)', async () => {
+  it('a family with a seat coming up gets their booking back on "Hi", and the times on "Book"; both show in Replies', async () => {
     const m = mobile(); await bookFor(slotLater, 'Has Seat', m);
-    const before = sent.length; const r = await wa(m, 'Hi');
-    expect(r.demo).toBe(0); expect(sent.length).toBe(before);
+    expect((await wa(m, 'Hi')).demo).toBe(1);
+    expect(textTo(m).at(-1)).toMatch(/Has is booked for Weekend robots .*book-demo\/manage\/.*reply "Book"/s);
+    await wa(m, 'Book');
+    expect(sent.filter((x) => x.to === `+91${m}` && x.m.type === 'list')).toHaveLength(1);
+    const log = (await admin.get('/api/whatsapp/replies')).body.data ?? [];
+    expect(log.filter((r: any) => r.phone.endsWith(m.slice(-4)) && r.outcome === 'assistant').map((r: any) => r.body).sort()).toEqual(['Book', 'Hi']);
   });
   it('"exit" in the middle stops without booking anything', async () => {
     const m = mobile(); await wa(m, 'Book'); await wa(m, 'x', `bk:${slotLater}`); await wa(m, 'exit');
