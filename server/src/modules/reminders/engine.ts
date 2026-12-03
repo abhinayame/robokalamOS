@@ -14,7 +14,7 @@ import { manageToken, manageUrl } from '../demo/funnel.js';
 const manageApi = (id: string, what: string) => `${appUrl()}/api/public/demo/manage/${manageToken(id)}/${what}`;
 
 export const KINDS = ['fee_due', 'fee_overdue', 'class_upcoming', 'absence', 'demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture', 'demo_feedback', 'demo_enrol_pending',
-  'course_renewal', 'weekly_progress', 'demo_review_ask', 'reengage_enquired', 'reengage_no_show', 'reengage_attended', 'reengage_alumni', 'fee_paid'] as const;
+  'course_renewal', 'weekly_progress', 'demo_review_ask', 'reengage_enquired', 'reengage_no_show', 'reengage_attended', 'reengage_alumni', 'fee_paid', 'referral_invite', 'referral_reward', 'student_review_ask'] as const;
 export type Kind = (typeof KINDS)[number];
 const PEOPLE = ['learner_name', 'learner_first_name', 'parent_name', 'org_name', 'batch_name'];
 /** The placeholders a rule's template values may use, per kind. */
@@ -42,6 +42,9 @@ export const TOKENS: Record<Kind, string[]> = {
   reengage_alumni: [...PEOPLE, 'booking_link', 'next_demo'],
   // Phase 33
   fee_paid: [...PEOPLE, 'amount_paid', 'receipt_no', 'paid_date', 'receipt_link', 'balance_due'],
+  referral_invite: [...PEOPLE, 'referral_link', 'referral_code', 'friend_offer', 'reward'],
+  referral_reward: [...PEOPLE, 'friend_first_name', 'reward'],
+  student_review_ask: [...PEOPLE, 'review_link', 'classes_attended'],
 };
 export const KIND_INFO: Record<Kind, { label: string; offset_label: string; default_offset: number; description: string }> = {
   fee_due: { label: 'Fee due soon', offset_label: 'days before the due date', default_offset: 3, description: 'Tells the parent an installment is coming up. Sent once per installment.' },
@@ -63,6 +66,9 @@ export const KIND_INFO: Record<Kind, { label: string; offset_label: string; defa
   reengage_attended: { label: 'Win back: attended, did not join', offset_label: 'days between messages to the same family (at least 14)', default_offset: 30, description: 'Families who came to a workshop over a week ago but did not join a course.' },
   reengage_alumni: { label: 'Win back: past students', offset_label: 'days between messages to the same family (at least 14)', default_offset: 60, description: 'Children who finished or left a batch and are not in one now.' },
   fee_paid: { label: 'Payment receipt', offset_label: 'minutes after the payment (0 = straight away)', default_offset: 0, description: 'Thanks the parent for a payment (online or recorded at the desk) with the amount, receipt number, what is still due and a link to the receipt PDF. Sent once per payment, for payments from the last 2 days.' },
+  referral_invite: { label: 'Invite a friend (current families)', offset_label: 'days after the child joined a batch', default_offset: 30, description: 'Sends each current family their invite link, what a friend gets and what they get. Once every 6 months per child. Switching it on reaches every current family that has been with you that long, so check the preview first.' },
+  referral_reward: { label: 'Referral reward: your friend joined', offset_label: 'hours after the friend joined', default_offset: 1, description: 'Thanks the family whose invite link brought a friend who joined a course, and tells them their reward. Once per friend, for friends who joined in the last 7 days.' },
+  student_review_ask: { label: 'Google review request (current families)', offset_label: 'classes attended (at least)', default_offset: 8, description: 'Asks families whose child has come to this many classes to review you on Google (a counted link). Once per child; skipped for unhappy workshop ratings and families who already opened a review link. Needs the Google review link (Demo classes → Feedback).' },
   enquiry_nurture: { label: 'Enquiry follow-up (not booked yet)', offset_label: 'days after the enquiry', default_offset: 1, description: 'Nudges website enquiries that have not booked a demo. Add one rule per day you want (e.g. 1, 3 and 7). Stops once they book or the lead is closed.' },
 };
 
@@ -128,6 +134,7 @@ async function candidatesFor(rule: Rule, tz: string, orgName: string, db?: Db): 
     return rows.map((r) => ({ key: `fee_paid:p:${r.id}`, learner_id: r.learner_id, ctx: { ...base, batch_name: '', amount_paid: rupees(toPaise(r.amount)).replace(/\.00$/, ''), receipt_no: r.receipt_no, paid_date: dateLabel(r.paid_at, tz),
       receipt_link: receiptUrl(r.id), balance_due: toPaise(r.left_amount) > 0 ? rupees(toPaise(r.left_amount)).replace(/\.00$/, '') : 'nothing' } }));
   }
+  if (rule.kind === 'referral_invite' || rule.kind === 'referral_reward' || rule.kind === 'student_review_ask') return (await import('../growth/kinds.js')).growthCandidates(rule, base, db);
   if (rule.kind === 'course_renewal' || rule.kind === 'weekly_progress' || rule.kind.startsWith('reengage_')) return (await import('../demo/growkinds.js')).growCandidates(rule, tz, base, db);
   if (rule.kind.startsWith('demo_') || rule.kind === 'enquiry_nurture') return journeyCandidates(rule, tz, base, db);
   const p = new Params();

@@ -58,6 +58,8 @@ import { staffAvail } from './modules/demo/avail.js';
 import { hostDesk, staffDesk } from './modules/demo/desk.js';
 import { staffSmart } from './modules/demo/smart.js';
 import { publicGrow, staffGrow } from './modules/demo/grow.js';
+import { landingHtml, publicPages, staffPages } from './modules/growth/pages.js';
+import { publicReview, staffGrowthKinds } from './modules/growth/kinds.js';
 import botRoutes from './modules/bots/routes.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
@@ -132,6 +134,8 @@ export function createApp() {
   app.use('/api/public', publicEnrol);                 // Phase 26: enrol and pay online from the parent's link
   app.use('/api/public', publicMore);                  // Phase 26: feedback, partner school banner and report
   app.use('/api/public', publicAfter);                 // Phase 25: robot share page (parent opt-in), certificate, share switch
+  app.use('/api/public', publicPages);                 // Phase 34: published landing pages
+  app.use('/api/public', publicReview);                // Phase 34: the counted Google review link for current families
   app.use('/api/public', publicGrow);                  // Phase 30: renewal, progress, check-in and owner-report pages; kit and review links (signed, no login)
   app.use('/api/public', publicFunnel);                // Phase 24: enquiries + the parent's signed self-service link (before publicDemo: /demo/manage/* must not match /demo/:slug)
   app.use('/api/public', publicDemo);                  // demo class booking page (opt-in per organization): honeypot, rate limits, no data returned about existing people
@@ -182,6 +186,8 @@ export function createApp() {
   app.use('/api/demo', staffGrowth);                   // Phase 25: promos, waitlist, referrals, growth settings
   app.use('/api/demo', staffAfter);
   app.use('/api/demo', staffEnrol);                    // Phase 26: online enrolment plans and requests
+  app.use('/api/growth', staffPages);                  // Phase 34: landing pages, campaign attribution
+  app.use('/api/growth', staffGrowthKinds);            // Phase 34: referral settings and numbers
   app.use('/api/demo', staffAds);                      // Phase 26: cost per enrolment, ad spend
   app.use('/api/demo', staffMore);
   app.use('/api/demo', staffSmart);                    // Phase 29: WhatsApp assistant settings, AI drafts, trainer and branch performance
@@ -218,6 +224,8 @@ export function createApp() {
     app.use(express.static(webDist, { index: false, maxAge: '1h', setHeaders: (r, p) => { if (p.includes('/assets/')) r.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); else if (/(sw\.js|offline\.html|manifest\.webmanifest)$/.test(p)) r.setHeader('Cache-Control', 'no-cache'); if (/\.webmanifest$/.test(p)) r.setHeader('Content-Type', 'application/manifest+json; charset=utf-8'); if (/sw\.js$/.test(p)) r.setHeader('Service-Worker-Allowed', '/'); } }));
     // Phase 25: the shared robot page gets Open Graph tags so WhatsApp shows a preview
     app.get('/robot/:token', async (req, res, next) => { try { res.set('Cache-Control', 'no-store').type('html').send(await shareHtml(fs.readFileSync(path.join(webDist, 'index.html'), 'utf8'), String(req.params.token))); } catch (e) { next(e); } });
+    // Phase 34: landing pages get Open Graph tags too
+    app.get('/l/:org/:page', async (req, res, next) => { try { res.set('Cache-Control', 'no-store').type('html').send(await landingHtml(fs.readFileSync(path.join(webDist, 'index.html'), 'utf8'), String(req.params.org), String(req.params.page))); } catch (e) { next(e); } });
     // Public legal pages (terms, privacy, data deletion): plain HTML, no sign-in and no JavaScript needed, so Meta's checker and any browser can read them.
     for (const [route, file] of [['/terms', 'terms.html'], ['/privacy', 'privacy.html'], ['/data-deletion', 'data-deletion.html']]) app.get(route, (_req, res) => res.set('Cache-Control', 'public, max-age=300').sendFile(path.join(webDist, 'legal', file)));
     app.get(/^(?!\/api).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html')));

@@ -21,15 +21,15 @@ const TYPES: [Step['type'], string, string, string][] = [
   ['wait', '⏱', 'Wait', 'Pause, then carry on'], ['jump', '↪', 'Go to bot', 'Continue in another bot'], ['end', '🏁', 'End', 'Finish the chat']];
 const ICON: Record<string, string> = Object.fromEntries(TYPES.map(([t, i]) => [t, i]));
 const LABEL: Record<string, string> = Object.fromEntries(TYPES.map(([t, , l]) => [t, l]));
-const ACTIONS: [string, string][] = [['booking', '📅 Start workshop booking'], ['enquiry', '🗂 Save enquiry in the CRM'], ['handoff', '🙋 Hand over to the team'],
-  ['fees', '💰 Parent: fees due + pay link'], ['next_class', '📅 Parent: next class'], ['attendance', '✅ Parent: attendance'], ['progress', '✨ Parent: latest progress note']];
+const ACTIONS: [string, string][] = [['booking', '📅 Start workshop booking'], ['camps', '🏕️ Show holiday camps + book'], ['enquiry', '🗂 Save enquiry in the CRM'], ['handoff', '🙋 Hand over to the team'],
+  ['fees', '💰 Parent: fees due + pay link'], ['next_class', '📅 Parent: next class'], ['attendance', '✅ Parent: attendance'], ['progress', '✨ Parent: latest progress note'], ['refer', '🎁 Parent: invite-a-friend link']];
 const CONDS: [string, string][] = [['known_parent', 'Is an enrolled family'], ['new_contact', 'Is a new contact'], ['office_hours', 'Within office hours'], ['after_hours', 'Outside office hours'], ['answer_is', 'An answer is…'], ['answer_contains', 'An answer contains…'], ['grade_between', 'Grade is between…']];
 const STATUSES = ['new', 'contacted', 'interested', 'follow_up', 'demo_scheduled', 'demo_attended', 'converted', 'not_interested', 'lost'];
 const condNeedsVar = (w: string) => ['answer_is', 'answer_contains', 'grade_between'].includes(w);
 const waitLabel = (sec = 0) => sec % 86400 === 0 ? `${sec / 86400} day${sec === 86400 ? '' : 's'}` : sec % 3600 === 0 ? `${sec / 3600} hour${sec === 3600 ? '' : 's'}` : sec % 60 === 0 ? `${sec / 60} minute${sec === 60 ? '' : 's'}` : `${sec} seconds`;
 const targets = (s: Step) => [s.next, ...(s.options ?? []).map((o) => o.next), ...(s.rules ?? []).map((r) => r.next), s.else_next];
 const KINDS: [string, string][] = [['text', 'Any text'], ['name', 'A name'], ['grade', 'A grade (1-12)'], ['number', 'A number'], ['email', 'An e-mail'], ['phone', 'A mobile number']];
-const linksNext = (s: Step) => ['message', 'question', 'media', 'wait', 'crm', 'ai', 'form'].includes(s.type) || (s.type === 'action' && s.action !== 'booking' && s.action !== 'handoff');
+const linksNext = (s: Step) => ['message', 'question', 'media', 'wait', 'crm', 'ai', 'form'].includes(s.type) || (s.type === 'action' && s.action !== 'booking' && s.action !== 'camps' && s.action !== 'handoff');
 
 function newStep(type: Step['type'], steps: Step[], pos?: Pos): Step {
   let n = steps.length + 1; while (steps.some((s) => s.id === `${type}_${n}`)) n++;
@@ -127,7 +127,7 @@ function StepFields({ s, steps, upd, build, links = true, flows = [] }: { s: Ste
     </select>);
   return <div style={{ display: 'grid', gap: 8 }}>
     {s.type === 'action' && <select className="rk-input rk-sm" value={s.action} disabled={!build} onChange={(e) => upd({ action: e.target.value })}>{ACTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
-    {['message', 'buttons', 'list', 'question', 'end', 'ai', 'form'].includes(s.type) || (s.type === 'action' && s.action !== 'booking') ? <textarea className="rk-input" rows={s.type === 'message' ? 4 : 3} value={s.text ?? ''} disabled={!build} placeholder={s.type === 'ai' ? 'Question to answer (leave empty to answer their last message)' : s.type === 'end' || s.type === 'action' ? 'Message (optional)' : 'Message'} onChange={(e) => upd({ text: e.target.value })} /> : null}
+    {['message', 'buttons', 'list', 'question', 'end', 'ai', 'form'].includes(s.type) || (s.type === 'action' && s.action !== 'booking' && s.action !== 'camps') ? <textarea className="rk-input" rows={s.type === 'message' ? 4 : 3} value={s.text ?? ''} disabled={!build} placeholder={s.type === 'ai' ? 'Question to answer (leave empty to answer their last message)' : s.type === 'end' || s.type === 'action' ? 'Message (optional)' : 'Message'} onChange={(e) => upd({ text: e.target.value })} /> : null}
     {s.type === 'form' && <FormFields s={s} upd={upd} build={build} />}
     {s.type === 'ai' && <p className="rk-hint">Answers from the facts in Booking page settings → WhatsApp assistant (needs the AI key). If it is unsure, it hands over to your team.</p>}
     {s.type === 'media' && <div style={{ display: 'grid', gap: 6 }}>
@@ -164,7 +164,7 @@ function StepFields({ s, steps, upd, build, links = true, flows = [] }: { s: Ste
       {build && (s.rules ?? []).length < 8 && <button className="rk-btn ghost xs" style={{ justifySelf: 'start' }} onClick={() => upd({ rules: [...(s.rules ?? []), { when: 'answer_is', var: null, value: '', next: null }] })}>+ Rule</button>}
       {links && <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span style={{ fontSize: 12.5, color: 'var(--rk-muted)', whiteSpace: 'nowrap' }}>Otherwise →</span>{nextSel(s.else_next, (v) => upd({ else_next: v }))}</div>}
     </div>}
-    {s.type === 'action' && <p className="rk-hint">{s.action === 'booking' ? "Shows the open workshop times as a list; the parent picks one, types the child's name and grade, and gets the payment link." : s.action === 'enquiry' ? 'Saves a CRM enquiry with the answers (child_name, grade, interest, email; other answers as notes) and alerts the team. On Instagram/Facebook, first ask a "mobile number" question saved as mobile.' : s.action === 'handoff' ? 'Pauses all bots for this chat for 24 hours, assigns it to a team member and alerts them. Reply from the WhatsApp inbox.' : 'Answers only about the children registered to this WhatsApp number. Unknown numbers are told to message from their registered number.'}</p>}
+    {s.type === 'action' && <p className="rk-hint">{s.action === 'booking' ? "Shows the open workshop times as a list; the parent picks one, types the child's name and grade, and gets the payment link." : s.action === 'camps' ? 'Like workshop booking, but lists only the holiday camps (Demo classes → camp sessions). On Instagram/Facebook it sends the booking page link instead.' : s.action === 'refer' ? "Sends a registered family their own invite link, the friend's offer and their reward, with a one-tap WhatsApp share link. Unknown numbers are told to message from their registered number." : s.action === 'enquiry' ? 'Saves a CRM enquiry with the answers (child_name, grade, interest, email; other answers as notes) and alerts the team. On Instagram/Facebook, first ask a "mobile number" question saved as mobile.' : s.action === 'handoff' ? 'Pauses all bots for this chat for 24 hours, assigns it to a team member and alerts them. Reply from the WhatsApp inbox.' : 'Answers only about the children registered to this WhatsApp number. Unknown numbers are told to message from their registered number.'}</p>}
     {s.type === 'question' && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
       <label className="rk-mini">Save as <input className="rk-input rk-sm" value={s.save_as} disabled={!build} onChange={(e) => upd({ save_as: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} /></label>
       <label className="rk-mini">Expect <select className="rk-input rk-sm" value={s.kind} disabled={!build} onChange={(e) => upd({ kind: e.target.value })}>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label></div>}
@@ -248,7 +248,7 @@ const setLink = (s: Step, h: string | null | undefined, to: string | null): Step
   : h?.startsWith('r') ? { ...s, rules: s.rules!.map((r, k) => (`r${k}` === h ? { ...r, next: to } : r)) } : { ...s, options: (s.options ?? []).map((o, k) => (`o${k}` === h ? { ...o, next: to } : o)) };
 function StepNode({ data, selected }: NodeProps<Node<NodeData>>) {
   const s = data.step;
-  const preview = s.type === 'action' ? (ACTIONS.find(([k]) => k === s.action)?.[1] ?? '') + (s.text && s.action !== 'booking' ? `\n${s.text}` : '')
+  const preview = s.type === 'action' ? (ACTIONS.find(([k]) => k === s.action)?.[1] ?? '') + (s.text && s.action !== 'booking' && s.action !== 'camps' ? `\n${s.text}` : '')
     : s.type === 'media' ? `${s.kind === 'document' ? '📄 PDF' : s.kind === 'video' ? '🎬 Video' : '🖼 Image'}${s.caption ? `\n${s.caption}` : ''}`
     : s.type === 'wait' ? `Waits ${waitLabel(s.seconds)}, then carries on`
     : s.type === 'jump' ? `Continues in “${data.flowName ?? 'choose a bot'}”`
@@ -269,7 +269,7 @@ function StepNode({ data, selected }: NodeProps<Node<NodeData>>) {
       <div className="rk-node-opt next"><span>Otherwise</span><Handle type="source" id="else" position={Position.Right} className={`rk-h out ${s.else_next ? 'linked' : ''}`} /></div></div>}
     {s.type === 'end' && <div className="rk-node-meta">🏁 The chat ends here</div>}
     {s.type === 'jump' && <div className="rk-node-meta">↪ This bot ends here</div>}
-    {s.type === 'action' && s.action === 'booking' && <div className="rk-node-meta">The workshop booking takes over</div>}
+    {s.type === 'action' && (s.action === 'booking' || s.action === 'camps') && <div className="rk-node-meta">The {s.action === 'camps' ? 'camp' : 'workshop'} booking takes over</div>}
   </div>;
 }
 const nodeTypes = { step: StepNode };
@@ -359,6 +359,8 @@ const actionNote = (a: any): string => {
   const v = a.vars ?? {}; const pa = a.params ?? {};
   switch (a.action) {
     case 'booking': return '📅 Here the workshop booking takes over (open times list → child name → grade → payment link).';
+    case 'camps': return '🏕️ Here the camp booking takes over (open camp dates → child name → grade → payment link).';
+    case 'refer': return "🎁 Sends the family's invite link, the friend's offer and their reward, with a WhatsApp share link.";
     case 'enquiry': return `🗂 Saves an enquiry in the CRM: ${Object.entries(v).filter(([k]) => !k.startsWith('_') && !['phone', 'org', 'last_message'].includes(k)).map(([k, x]) => `${k} = ${x}`).join(', ')}`;
     case 'handoff': return '🙋 Hands over: bots pause for 24 hours, the chat is assigned to a team member and they are alerted.';
     case 'fees': return '💰 Sends the fees due for their children with a payment link.';

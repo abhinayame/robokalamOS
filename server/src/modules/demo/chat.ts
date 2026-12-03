@@ -61,17 +61,18 @@ async function botOrg(e164: string) {
      WHERE ${known ? 'id = $1' : `status = 'active' AND deleted_at IS NULL AND demo_booking_enabled = TRUE AND (demo_wa_bot = TRUE OR demo_ai_replies = TRUE OR EXISTS (SELECT 1 FROM wa_flows f WHERE f.org_id = organizations.id AND f.active = TRUE))`} ORDER BY created_at LIMIT 1`, known ? [known.id] : []);
 }
 const SEATS = `s.capacity - (SELECT COUNT(*) FROM demo_bookings x WHERE x.slot_id = s.id AND x.status IN ('pending_payment','booked','attended'))`;
-const openSlots = (orgId: string) => query(`SELECT s.id, s.title, s.starts_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise, ${SEATS} AS seats_left FROM demo_slots s
-    WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 2 HOUR) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 30 DAY) HAVING seats_left > 0 ORDER BY s.starts_at LIMIT 10`, [orgId]);
+const openSlots = (orgId: string, kind: 'demo' | 'camp' | null = null) => query(`SELECT s.id, s.title, s.starts_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise, s.kind, s.camp_days, ${SEATS} AS seats_left FROM demo_slots s
+    WHERE s.org_id = $1 AND s.status = 'open'${kind ? ` AND s.kind = '${kind}'` : ''} AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 2 HOUR) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 30 DAY) HAVING seats_left > 0 ORDER BY s.starts_at LIMIT 10`, [orgId]);
 
-async function sendSlots(e164: string, o: any, intro: string) {
-  const slots = await openSlots(o.id);
+async function sendSlots(e164: string, o: any, intro: string, kind: 'demo' | 'camp' | null = null) {
+  const slots = await openSlots(o.id, kind);
+  if (!slots.length && kind === 'camp') { await reply(e164, { type: 'text', text: `${intro} There are no holiday camps open right now. Reply "Book" to see our workshops, or we will tell you when the next camp opens.` }); return; }
   if (!slots.length) {
     await reply(e164, { type: 'text', text: `${intro} There are no open sessions right now. A counsellor will call you to find a time.` });
     await tx((db) => alertTeam(db, o.id, { key: `wa-noslot:${e164}:${new Date().toISOString().slice(0, 10)}`, subject: '📱 A parent wants a workshop on WhatsApp, but no sessions are open', paragraphs: [`Number: ${e164}`, 'Please call them, and open more sessions in Demo hours.'] })).catch(() => undefined);
     return;
   }
-  await reply(e164, { type: 'list', body: `${intro} Pick a time for the robot workshop:`, button: 'See times', rows: slots.map((s: any) => ({ id: `bk:${s.id}`, title: when(s.starts_at, o.timezone).slice(0, 24), description: `${s.title}${Number(s.price_paise) ? ` · ${rupee(Number(s.price_paise))}` : ' · Free'}${s.online ? ' · Online' : s.location ? ` · ${s.location}` : ''}` })) });
+  await reply(e164, { type: 'list', body: `${intro} ${kind === 'camp' ? 'Pick a holiday camp:' : 'Pick a time for the robot workshop:'}`, button: 'See times', rows: slots.map((s: any) => ({ id: `bk:${s.id}`, title: when(s.starts_at, o.timezone).slice(0, 24), description: `${s.kind === 'camp' ? `🏕️ ${s.camp_days}-day camp · ` : ''}${s.title}${Number(s.price_paise) ? ` · ${rupee(Number(s.price_paise))}` : ' · Free'}${s.online ? ' · Online' : s.location ? ` · ${s.location}` : ''}` })) });
 }
 const getSession = (e164: string) => queryOne(`SELECT org_id, step, data FROM wa_chat_sessions WHERE phone = $1 AND updated_at > DATE_SUB(NOW(3), INTERVAL 30 MINUTE)`, [e164]);
 const setSession = (e164: string, orgId: string, step: string, data: object) => exec(`INSERT INTO wa_chat_sessions (phone, org_id, step, data) VALUES ($1,$2,$3,$4) ON DUPLICATE KEY UPDATE org_id = VALUES(org_id), step = VALUES(step), data = VALUES(data), updated_at = NOW(3)`, [e164, orgId, step, JSON.stringify(data)]);
@@ -180,9 +181,9 @@ export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: bool
 }
 
 /** Phase 31: a bot's "Book a workshop" step hands over to the workshop booking above. */
-export async function startBooking(e164: string, org: { id: string }) {
+export async function startBooking(e164: string, org: { id: string }, kind: 'demo' | 'camp' | null = null) {
   const o = await queryOne(`SELECT id, name, brand_app_name, brand_color, slug, timezone FROM organizations WHERE id = $1`, [org.id]);
-  if (o) await sendSlots(e164, o, 'Great! 🤖');
+  if (o) await sendSlots(e164, o, kind === 'camp' ? 'Great! 🏕️' : 'Great! 🤖', kind);
 }
 
 /** One AI answer from the team's facts and the open sessions (also used by the bot builder's AI step). Null when AI is off or fails. */
