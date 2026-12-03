@@ -117,10 +117,14 @@ async function bot(m: ChatMessage, e164: string, o: any): Promise<boolean> {
     }
   }
   if (HELLO.test(t)) {
-    // a family that already has a seat coming up is talking to the team, not starting a new booking
-    const live = await queryOne(`SELECT 1 FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id JOIN learner_parents lp ON lp.learner_id = b.learner_id JOIN parents pa ON pa.id = lp.parent_id
-        WHERE pa.mobile = $1 AND b.org_id = $2 AND b.status IN ('pending_payment','booked') AND s.starts_at > NOW(3) LIMIT 1`, [e164, o.id]);
-    if (live) return false;
+    // A family with a seat coming up gets their booking back (not a fresh menu), unless they ask to book again: "Book" always shows the times.
+    const live = /^(hi|hii|hello|hey|namaste|menu)$/.test(t) ? await queryOne(`SELECT b.id, s.title, s.starts_at, l.full_name AS child FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id JOIN learners l ON l.id = b.learner_id
+        JOIN learner_parents lp ON lp.learner_id = b.learner_id JOIN parents pa ON pa.id = lp.parent_id
+        WHERE pa.mobile = $1 AND b.org_id = $2 AND b.status IN ('pending_payment','booked') AND s.starts_at > NOW(3) ORDER BY s.starts_at LIMIT 1`, [e164, o.id]) : null;
+    if (live) {
+      await reply(e164, { type: 'text', text: `Hello from ${o.brand_app_name || o.name}! 👋 ${String(live.child).split(/\s+/)[0]} is booked for ${live.title} on ${when(live.starts_at, o.timezone)}. Your booking details: ${manageUrl(live.id)}\nTo book for another child, reply "Book".` });
+      return true;
+    }
     await sendSlots(e164, o, `Hello from ${o.brand_app_name || o.name}! 👋`); return true;
   }
   return false;
@@ -159,15 +163,15 @@ ${sessions}`,
 }
 
 /** Entry point from the inbound webhook. Never throws for a parent's message: problems are logged and the normal flow continues. */
-export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: boolean; replied: boolean }> {
+export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: boolean; replied: boolean; orgId?: string }> {
   const digits = m.phone.replace(/\D/g, ''); if (digits.length < 10) return { handled: false, replied: false };
   const e164 = `+${digits}`;
   try {
     const r = rsvpOf(m.replyId ?? m.text);
-    if (r && await rsvp(e164, r)) return { handled: true, replied: true };
+    if (r) { const b = await nextBooking(e164); if (b && await rsvp(e164, r)) return { handled: true, replied: true, orgId: b.org_id }; }
     if (!sessionReplies()) return { handled: false, replied: false };
     const o = await botOrg(e164); if (!o) return { handled: false, replied: false };
-    if (o.demo_wa_bot && await bot(m, e164, o)) return { handled: true, replied: true };
+    if (o.demo_wa_bot && await bot(m, e164, o)) return { handled: true, replied: true, orgId: o.id };
     const ai = await aiAnswer(m, e164, o);
     return { handled: false, replied: ai };
   } catch (e) {

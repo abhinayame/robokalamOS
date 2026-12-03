@@ -42,7 +42,12 @@ export async function processInbound(messages: InboundMessage[]) {
     if (intent !== 'stop' && intent !== 'start') {
       const demo = await (await import('../demo/chat.js')).handleDemoInbound({ phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null });
       if (demo.replied) out.replied++;
-      if (demo.handled) { out.demo++; continue; }
+      if (demo.handled) {
+        out.demo++;
+        // shown in Communication → Replies, so the team can see what the assistant handled
+        if (demo.orgId) await exec(`INSERT IGNORE INTO whatsapp_inbound (id, org_id, phone, learner_id, provider_message_id, body, intent, outcome) VALUES ($1,$2,$3,NULL,$4,$5,$6,'assistant')`, [newId(), demo.orgId, e164, m.providerId, m.text.slice(0, 1000), intent]).catch(() => undefined);
+        continue;
+      }
     }
     await tx(async (db) => {
       const people = await who(e164, db); const orgs = [...new Set(people.map((p) => p.org_id))];
