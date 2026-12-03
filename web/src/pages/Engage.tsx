@@ -1,15 +1,18 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
 import { Async, Badge, Empty, Field, Modal, PageHead, Stat, Tabs, useAction, useFetch, useToast } from '../components/ui';
 import { fmtDateTime, fmtMoney, fmtNum } from '../format';
+import { ContactsTab } from './EngageContacts';
 
-type Tab = 'overview' | 'numbers' | 'templates' | 'consent';
+type Tab = 'overview' | 'contacts' | 'numbers' | 'templates' | 'teams' | 'consent';
 const TABS: { id: Tab; label: string; path: string }[] = [
   { id: 'overview', label: '📊 Overview', path: '/engage' },
+  { id: 'contacts', label: '👥 Contacts', path: '/engage/contacts' },
   { id: 'numbers', label: '📱 Numbers', path: '/engage/numbers' },
   { id: 'templates', label: '🧾 Templates', path: '/engage/templates' },
+  { id: 'teams', label: '🧑‍🤝‍🧑 Teams', path: '/engage/teams' },
   { id: 'consent', label: '✅ Consent', path: '/engage/consent' },
 ];
 
@@ -21,7 +24,7 @@ export default function Engage() {
     <PageHead title="WhatsApp Engage" sub="Your WhatsApp numbers, message templates, opt-ins and how conversations and messages are going." actions={<div className="row wrap" style={{ gap: 6 }}>
       <Link className="btn" to="/bots/inbox">💬 Team inbox</Link><Link className="btn" to="/bots">🤖 Bots</Link><Link className="btn" to="/bots/broadcasts">📣 Broadcasts</Link></div>} />
     <Tabs tabs={TABS.map(({ id, label }) => ({ id, label }))} value={tab} onChange={(t) => nav(TABS.find((x) => x.id === t)!.path)} />
-    <div style={{ marginTop: 12 }}>{tab === 'overview' && <Overview />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <Templates />}{tab === 'consent' && <Consent />}</div>
+    <div style={{ marginTop: 12 }}>{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <Templates />}{tab === 'consent' && <Consent />}</div>
   </>;
 }
 
@@ -299,7 +302,7 @@ function SendTest({ t, close }: { t: any; close: () => void }) {
 // ------------------------------------------------------------------ consent
 function Consent() {
   const { can } = useAuth(); const manage = can('crm:manage');
-  const [phone, setPhone] = useState(''); const [look, setLook] = useState('');
+  const [sp] = useSearchParams(); const [phone, setPhone] = useState(sp.get('phone') ?? ''); const [look, setLook] = useState(sp.get('phone') ?? '');
   const q = useFetch(() => (look ? api.get(`/api/engage/consent${qs({ phone: look })}`).then((r) => r.data) : Promise.resolve(null)), [look]);
   const [f, setF] = useState({ status: 'opt_in', source: 'staff', purpose: '', note: '' }); const { busy, run } = useAction();
   return <div style={{ display: 'grid', gap: 12, maxWidth: 760 }}>
@@ -318,5 +321,37 @@ function Consent() {
         <button className="btn primary" disabled={busy || f.purpose.trim().length < 2}>Save</button></form>}
     </div>}</Async>}
     <p className="muted small">WhatsApp requires an opt-in before you message people first. "STOP" and "START" sent on WhatsApp are recorded here automatically.</p>
+  </div>;
+}
+
+// ------------------------------------------------------------------ teams (Phase 39)
+const AVAIL: Record<string, [string, string]> = { available: ['🟢 Available', 'ok'], busy: ['🟠 Busy', 'warn'], away: ['⚪ Away', ''] };
+function Teams() {
+  const { can, me } = useAuth(); const admin = can('engage:manage'); const agent = can('crm:manage');
+  const teams = useFetch(() => api.get('/api/engage/inbox-teams').then((r) => r.data as any[]), []);
+  const agents = useFetch(() => api.get('/api/engage/inbox-agents').then((r) => r.data as any[]), []);
+  const [edit, setEdit] = useState<any>(null); const { busy, run } = useAction();
+  const mine = (agents.data ?? []).find((a) => a.id === me?.id);
+  return <div style={{ display: 'grid', gap: 12 }}>
+    <div className="card card-pad row wrap" style={{ gap: 12, justifyContent: 'space-between' }}>
+      <div><b>Teams share out new chats.</b> <span className="muted">A new chat whose first message has one of a team's keywords goes to that team, and (with auto-assign on in the inbox settings) to its member with the fewest open chats who is available.</span></div>
+      {agent && mine && <div className="row" style={{ gap: 6 }}><span className="small muted">You are</span>{Object.entries(AVAIL).map(([k, [l]]) => <button key={k} className={`btn sm ${mine.status === k ? 'primary' : ''}`} aria-pressed={mine.status === k} disabled={busy} onClick={() => void run(async () => { await api.put('/api/engage/inbox-agents/me', { status: k }); agents.reload(); })}>{l}</button>)}</div>}
+    </div>
+    <div className="card"><div className="card-pad row" style={{ justifyContent: 'space-between', paddingBottom: 0 }}><h3 style={{ margin: 0 }}>Teams</h3>{admin && <button className="btn primary sm" onClick={() => setEdit({ name: '', keywords: '', member_ids: [] })}>＋ New team</button>}</div>
+      <Async q={teams}>{(d: any[]) => !d.length ? <Empty compact icon="🧑‍🤝‍🧑" title="No teams yet">e.g. Admissions (keywords: admission, demo, fees), Support (keywords: login, kit, certificate).</Empty> : <div className="table-wrap"><table className="t">
+        <thead><tr><th>Team</th><th>Keywords</th><th>Members</th><th className="right">Open chats</th><th /></tr></thead>
+        <tbody>{d.map((t) => <tr key={t.id}><td><b>{t.name}</b></td><td className="small">{t.keywords.join(', ') || '—'}</td><td className="small">{t.members.map((m: any) => m.full_name).join(', ') || '—'}</td><td className="right"><Link to={`/bots/inbox?view=team:${t.id}`}>{fmtNum(t.open_chats)}</Link></td>
+          <td className="right">{admin && <><button className="btn sm" onClick={() => setEdit({ ...t, keywords: t.keywords.join(', '), member_ids: t.members.map((m: any) => m.id) })}>Edit</button> <button className="btn sm danger" disabled={busy} onClick={() => { if (confirm(`Delete the team "${t.name}"? Its chats stay, without a team.`)) void run(async () => { await api.del(`/api/engage/inbox-teams/${t.id}`); teams.reload(); }, 'Team deleted.'); }}>Delete</button></>}</td></tr>)}</tbody></table></div>}</Async></div>
+    <div className="card"><div className="card-pad" style={{ paddingBottom: 0 }}><h3 style={{ margin: 0 }}>Who is taking chats</h3></div>
+      <Async q={agents}>{(d: any[]) => <div className="table-wrap"><table className="t"><thead><tr><th>Team member</th><th>Status</th><th className="right">Open chats (7 days)</th></tr></thead>
+        <tbody>{d.map((a) => <tr key={a.id}><td>{a.full_name}{a.id === me?.id ? ' (you)' : ''}</td><td><Badge tone={AVAIL[a.status]?.[1] ?? ''}>{AVAIL[a.status]?.[0] ?? a.status}</Badge></td><td className="right">{fmtNum(a.open_chats)}</td></tr>)}</tbody></table></div>}</Async></div>
+    {edit && <Modal title={edit.id ? `Edit ${edit.name}` : 'New team'} onClose={() => setEdit(null)} footer={<><button className="btn" onClick={() => setEdit(null)}>Cancel</button><button className="btn primary" disabled={busy || edit.name.trim().length < 2} onClick={() => void run(async () => {
+      const b = { name: edit.name, keywords: String(edit.keywords).split(',').map((x: string) => x.trim().toLowerCase()).filter((x: string) => x.length >= 2), member_ids: edit.member_ids };
+      if (edit.id) await api.put(`/api/engage/inbox-teams/${edit.id}`, b); else await api.post('/api/engage/inbox-teams', b); setEdit(null); teams.reload(); }, 'Saved.')}>Save</button></>}>
+      <div style={{ display: 'grid', gap: 10 }}>
+        <Field label="Name"><input className="input" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="e.g. Admissions" /></Field>
+        <Field label="Keywords" hint="Separate with commas. Whole words, any language (e.g. fees, ఫీజు, फीस)."><input className="input" value={edit.keywords} onChange={(e) => setEdit({ ...edit, keywords: e.target.value })} /></Field>
+        <div><span className="small"><b>Members</b></span><div style={{ display: 'grid', gap: 4, marginTop: 4, maxHeight: 220, overflow: 'auto' }}>{(agents.data ?? []).map((a) => <label key={a.id} className="row" style={{ gap: 6 }}><input type="checkbox" checked={edit.member_ids.includes(a.id)} onChange={(e) => setEdit({ ...edit, member_ids: e.target.checked ? [...edit.member_ids, a.id] : edit.member_ids.filter((x: string) => x !== a.id) })} />{a.full_name}</label>)}</div></div>
+      </div></Modal>}
   </div>;
 }

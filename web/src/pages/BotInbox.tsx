@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, friendly } from '../api';
 import { useAuth } from '../auth';
 import { Modal, useFetch, useToast } from '../components/ui';
@@ -7,20 +7,30 @@ import { KIKO, LANG_LABEL, whenLabel } from './demoStyle';
 
 const CHAN: Record<string, string> = { whatsapp: '🟢', instagram: '📸', facebook: '📘' };
 const CHAN_NAME: Record<string, string> = { whatsapp: 'WhatsApp', instagram: 'Instagram', facebook: 'Facebook' };
-const VIEWS: [string, string][] = [['all', 'All'], ['mine', 'Mine'], ['unassigned', 'Unassigned'], ['team', 'Waiting for team']];
+const VIEWS: [string, string][] = [['open', 'Open'], ['mine', 'Mine'], ['unassigned', 'Unassigned'], ['urgent', '🔥 Urgent'], ['my_teams', 'My teams'], ['pending', 'Pending'], ['resolved', 'Resolved'], ['team', 'Waiting for team'], ['all', 'All']];
+const STATUS: Record<string, string> = { open: 'Open', pending: 'Pending', resolved: 'Resolved' };
+const PRIO: Record<string, string> = { low: 'Low', normal: 'Normal', high: '⬆ High', urgent: '🔥 Urgent' };
+/** WhatsApp's own delivery report for a message we sent. */
+export function Tick({ s, err }: { s?: string | null; err?: string | null }) {
+  if (!s) return null;
+  if (s === 'failed') return <span title={err ?? 'Not delivered'} style={{ color: 'var(--rk-pink, #d33)' }}> ⚠ not delivered</span>;
+  return <span title={s === 'read' ? 'Read' : s === 'delivered' ? 'Delivered' : 'Sent'} aria-label={s} style={{ color: s === 'read' ? '#34b7f1' : 'inherit', letterSpacing: -3, marginLeft: 4 }}>{s === 'sent' || s === 'queued' ? '✓' : '✓✓'}</span>;
+}
 const enc = encodeURIComponent;
 
 const INTENT: Record<string, string> = { ready_to_book: '🎯 Ready to book', course_info: '📚 Course info', fees_question: '💰 Fees', schedule_question: '🕒 Timings', payment_issue: '⚠ Payment issue', complaint: '😟 Complaint', other: '💬 Other' };
 /** The team inbox: WhatsApp, Instagram and Facebook chats, who owns each one, labels, private notes, quick replies and templates once the 24-hour window has closed. */
 export default function BotInbox() {
   const { can, me } = useAuth(); const manage = can('crm:manage'); const toast = useToast();
-  const [view, setView] = useState(() => { try { return localStorage.getItem('rk-inbox-view') || 'all'; } catch { return 'all'; } });
+  const [sp] = useSearchParams();
+  const [view, setView] = useState(() => { const v = sp.get('view'); if (v) return v; try { const x = localStorage.getItem('rk-inbox-view'); return x && (VIEWS.some(([k]) => k === x) || x.startsWith('team:')) ? x : 'open'; } catch { return 'open'; } });
   const [label, setLabel] = useState('');
   useEffect(() => { try { localStorage.setItem('rk-inbox-view', view); } catch { /* private mode */ } }, [view]);
   const list = useFetch(() => api.get(`/api/bots/inbox?view=${view}${label ? `&label=${enc(label)}` : ''}`).then((r) => r.data as any[]), [view, label]);
   const team = useFetch(() => api.get('/api/bots/team').then((r) => r.data as { id: string; full_name: string }[]), []);
   const qr = useFetch(() => api.get('/api/bots/quick-replies').then((r) => r.data as { id: string; shortcut: string; body: string }[]), []);
-  const [phone, setPhone] = useState<string | null>(null);
+  const [phone, setPhone] = useState<string | null>(() => sp.get('c'));
+  const teams = useFetch(() => api.get('/api/engage/inbox-teams').then((r) => r.data as { id: string; name: string }[]).catch(() => []), []);
   const thread = useFetch(() => (phone ? api.get(`/api/bots/inbox/${enc(phone)}`).then((r) => r.data) : Promise.resolve(null)), [phone]);
   const [text, setText] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const [pick, setPick] = useState(0); const [showQr, setShowQr] = useState(false); const [showTpl, setShowTpl] = useState(false);
@@ -28,7 +38,25 @@ export default function BotInbox() {
   const askAi = async (mode: 'suggest' | 'summary') => { if (!c) return; setAiBusy(mode); setErr(''); try { const r = await api.post(`/api/bots/inbox/${enc(c.phone)}/ai`, { mode }); setAi({ phone: c.phone, ...(ai?.phone === c.phone ? ai : {}), ...r.data }); if (mode === 'summary') { thread.reload(); list.reload(); } } catch (e) { setErr(friendly(e)); } finally { setAiBusy(''); } };
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [thread.data]);
-  useEffect(() => { const t = setInterval(() => { list.reload(); if (phone) thread.reload(); }, 15_000); return () => clearInterval(t); }, [phone, view, label]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Phase 39: live updates over Server-Sent Events; polling only as a fallback (every 15 s without them, every 60 s with them)
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    let t: ReturnType<typeof setTimeout> | null = null; const es = new EventSource('/api/engage/stream', { withCredentials: true });
+    es.onopen = () => setLive(true); es.onerror = () => setLive(false);
+    es.addEventListener('inbox', (ev) => { let e: any = null; try { e = JSON.parse((ev as MessageEvent).data); } catch { return; }
+      if (t) clearTimeout(t); t = setTimeout(() => { list.reload(); if (e?.phone && e.phone === phoneRef.current) thread.reload(); }, 250); });
+    return () => { es.close(); if (t) clearTimeout(t); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const phoneRef = useRef<string | null>(phone); phoneRef.current = phone;
+  useEffect(() => { const t = setInterval(() => { list.reload(); if (phone) thread.reload(); }, live ? 60_000 : 15_000); return () => clearInterval(t); }, [phone, view, label, live]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Phase 39: tell colleagues you are replying (renewed while you type), so two people do not answer at once
+  const lockAt = useRef(0); const [lockedErr, setLockedErr] = useState(false);
+  const typing = () => { if (!c || !manage || Date.now() - lockAt.current < 45_000) return; lockAt.current = Date.now(); void api.post(`/api/engage/inbox/${enc(c.phone)}/lock`, {}).then((r) => { if (!r.data.mine) thread.reload(); }).catch(() => undefined); };
+  useEffect(() => { lockAt.current = 0; setLockedErr(false); }, [phone]);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const sendFile = (f: File) => { if (!c) return; void act(async () => { await api.upload2(`/api/engage/inbox/${enc(c.phone)}/media?${new URLSearchParams({ name: f.name, caption: text.trim(), ...(lockedErr ? { force: '1' } : {}) })}`, f); setText(''); toast('Sent.'); }); };
+  const setState = (b: Record<string, unknown>) => { if (c) void act(async () => { await api.put(`/api/engage/inbox/${enc(c.phone)}/state`, b); }); };
   const act = async (fn: () => Promise<void>) => { setBusy(true); setErr(''); try { await fn(); thread.reload(); list.reload(); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
   const c = thread.data?.contact;
   const here = ai && c && ai.phone === c.phone ? ai : null;
@@ -37,11 +65,13 @@ export default function BotInbox() {
   const slash = text.startsWith('/') ? text.slice(1).toLowerCase() : null;
   const matches = slash === null ? [] : (qr.data ?? []).filter((x) => x.shortcut.startsWith(slash) || x.body.toLowerCase().includes(slash)).slice(0, 8);
   const fillQr = (body: string) => { setText(body.replace(/\{name\}/g, (c?.name || '').split(' ')[0] || 'there')); setPick(0); };
-  const send = () => { const t = text.trim(); if (t && c) void act(async () => { await api.post(`/api/bots/inbox/${enc(c.phone)}/reply`, { text: t }); setText(''); }); };
+  const send = (force = false) => { const t = text.trim(); if (!t || !c) return; setBusy(true); setErr(''); setLockedErr(false);
+    api.post(`/api/bots/inbox/${enc(c.phone)}/reply`, { text: t, force }).then(() => { setText(''); lockAt.current = 0; thread.reload(); list.reload(); })
+      .catch((e: any) => { if (e?.code === 'LOCKED') setLockedErr(true); setErr(friendly(e)); }).finally(() => setBusy(false)); };
   return (
     <div className="rkf-admin">
       <div className="rk-toolbar" style={{ marginBottom: 12 }}>
-        <h1 className="rk-display" style={{ margin: 0, fontSize: 28 }}>💬 Team inbox</h1>
+        <h1 className="rk-display" style={{ margin: 0, fontSize: 28 }}>💬 Team inbox {live && <span className="rk-chip ok" title="New messages appear as they arrive" style={{ fontSize: 12, verticalAlign: 'middle' }}>● Live</span>}</h1>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {manage && <button className="rk-btn ghost sm" onClick={() => setShowQr(true)}>⚡ Quick replies</button>}
           <Link className="rk-btn ghost sm" to="/bots/broadcasts">📣 Broadcasts</Link><Link className="rk-btn ghost sm" to="/bots">🤖 Bots</Link></div>
@@ -49,13 +79,14 @@ export default function BotInbox() {
       <div className={`rk-inbox ${c ? 'with-side' : ''}`}>
         <div className="rk-card rk-inbox-list">
           <div className="rk-filters" role="tablist" style={{ marginBottom: 6, flexWrap: 'wrap' }}>{VIEWS.map(([k, l]) => <button key={k} aria-pressed={view === k} onClick={() => setView(k)}>{l}</button>)}</div>
+          {(teams.data ?? []).length > 0 && <select className="rk-input rk-sm" style={{ marginBottom: 6 }} aria-label="Team" value={view.startsWith('team:') ? view : ''} onChange={(e) => setView(e.target.value || 'open')}><option value="">All teams</option>{(teams.data ?? []).map((t) => <option key={t.id} value={`team:${t.id}`}>👥 {t.name}</option>)}</select>}
           {(allLabels.length > 0 || label) && <select className="rk-input rk-sm" style={{ marginBottom: 6 }} value={label} onChange={(e) => setLabel(e.target.value)} aria-label="Filter by label"><option value="">All labels</option>{[...new Set([...allLabels, ...(label ? [label] : [])])].map((l) => <option key={l} value={l}>🏷 {l}</option>)}</select>}
-          {!(list.data ?? []).length ? <div className="rk-empty"><img src={KIKO} alt="" />{view === 'all' && !label ? 'No chats in the last 30 days.' : 'No chats here.'}</div> : (list.data ?? []).map((r: any) => (
+          {!(list.data ?? []).length ? <div className="rk-empty"><img src={KIKO} alt="" />{view === 'all' && !label ? 'No chats in the last 30 days.' : view === 'open' ? 'No open chats. 🎉' : 'No chats here.'}</div> : (list.data ?? []).map((r: any) => (
             <button key={r.phone} className={`rk-conv ${phone === r.phone ? 'on' : ''}`} onClick={() => { setPhone(r.phone); setText(''); setErr(''); }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}><b><span className="rk-chan" title={CHAN_NAME[r.channel]}>{CHAN[r.channel] ?? '🟢'}</span> {r.name || r.phone}</b><span className="muted" style={{ fontSize: 12 }}>{whenLabel(r.last_in_at)}</span></div>
-              <div className="muted" style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.last_dir === 'out' ? '↩ ' : ''}{r.last_body}</div>
+              <div className="muted" style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.last_dir === 'out' ? '↩ ' : ''}{r.last_body}{r.last_dir === 'out' && <Tick s={r.last_status} />}</div>
               <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
-                {r.unread > 0 && <span className="rk-chip warn">{r.unread} new</span>}{r.paused && <span className="rk-chip">🙋 Team</span>}{!r.open && <span className="rk-chip grey">24h closed</span>}
+                {r.unread > 0 && <span className="rk-chip warn">{r.unread} new</span>}{(r.priority === 'urgent' || r.priority === 'high') && <span className="rk-chip seats">{PRIO[r.priority]}</span>}{r.conv_status !== 'open' && <span className="rk-chip grey">{STATUS[r.conv_status]}</span>}{r.team && <span className="rk-chip grey">👥 {r.team}</span>}{r.locked_by && r.locked_by !== me?.id && <span className="rk-chip">✍ {String(r.locked_by_name ?? '').split(' ')[0]} replying</span>}{r.paused && <span className="rk-chip">🙋 Team</span>}{!r.open && <span className="rk-chip grey">24h closed</span>}
                 {r.assignee ? <span className="rk-chip grey">👤 {r.assigned_to === me?.id ? 'You' : r.assignee.split(' ')[0]}</span> : null}
                 {r.intent && <span className="rk-chip intent">{INTENT[r.intent] ?? r.intent}</span>}{(r.labels as string[]).map((l) => <span key={l} className="rk-chip label">{l}</span>)}</div>
             </button>))}
@@ -64,33 +95,38 @@ export default function BotInbox() {
           {!phone ? <div className="rk-empty"><img src={KIKO} alt="" />Choose a chat.</div> : !c ? <p className="rk-note">Loading…</p> : <>
             <div className="rk-toolbar" style={{ margin: 0, paddingBottom: 8, borderBottom: '1px solid var(--rk-line)' }}>
               <div><b>{CHAN[c.channel] ?? '🟢'} {c.name || c.phone}</b> <span className="muted" style={{ fontSize: 13 }}>{c.phone.includes(':') ? CHAN_NAME[c.channel] : c.phone}</span><br /><span style={{ fontSize: 12.5, color: 'var(--rk-muted)' }}>{c.paused ? `Bots paused until ${whenLabel(c.paused_until)}` : 'Bots answer this chat'}</span></div>
-              {manage && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{c.intent && <span className="rk-chip intent" title="What the parent wants (AI)">{INTENT[c.intent] ?? c.intent}</span>}
+              {manage && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>{c.intent && <span className="rk-chip intent" title="What the parent wants (AI)">{INTENT[c.intent] ?? c.intent}</span>}
+                <select className="rk-input rk-sm" style={{ width: 'auto' }} aria-label="Conversation status" value={c.conv_status} disabled={busy} onChange={(e) => setState({ status: e.target.value })}>{Object.entries(STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+                <select className="rk-input rk-sm" style={{ width: 'auto' }} aria-label="Priority" value={c.priority} disabled={busy} onChange={(e) => setState({ priority: e.target.value })}>{Object.entries(PRIO).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
                 {c.open && <RunBot phone={c.phone} done={(name) => { thread.reload(); list.reload(); toast(`${name} started.`); }} />}
                 <button className="rk-btn ghost xs" disabled={!!aiBusy} onClick={() => void askAi('summary')}>{aiBusy === 'summary' ? '…' : '📝 Summary'}</button>
                 {c.paused ? <button className="rk-btn ghost xs" disabled={busy} onClick={() => void act(async () => { await api.post(`/api/bots/inbox/${enc(c.phone)}/pause`, { hours: 0 }); toast('Bots are back on for this chat.'); })}>▶ Resume bots</button>
                 : <button className="rk-btn ghost xs" disabled={busy} onClick={() => void act(async () => { await api.post(`/api/bots/inbox/${enc(c.phone)}/pause`, { hours: 24 }); toast('Bots paused for 24 hours.'); })}>⏸ Pause bots 24h</button>}</div>}
             </div>
             <div className="rk-thread">{thread.data.messages.map((m: any) => <div key={m.id} className={`rk-bub ${m.direction === 'in' ? 'me' : 'bot'}`}>
-              {m.media_id ? <MediaBody m={m} manage={manage} onChange={() => thread.reload()} /> : <div className="t">{m.body}</div>}<div className="meta">{whenLabel(m.created_at)}{m.direction === 'out' ? ` · ${m.by_user ? m.by_user : m.bot ? `🤖 ${m.bot}` : '🤖 bot'}` : ''}</div></div>)}<div ref={end} /></div>
+              {m.media_id ? <MediaBody m={m} manage={manage} onChange={() => thread.reload()} /> : <div className="t">{m.body}</div>}<div className="meta">{whenLabel(m.created_at)}{m.direction === 'out' ? ` · ${m.by_user ? m.by_user : m.bot ? `🤖 ${m.bot}` : '🤖 bot'}` : ''}{m.direction === 'out' && <Tick s={m.status} err={m.error} />}</div></div>)}<div ref={end} /></div>
             {here?.summary && <div className="rk-ai-sum"><b>📝 Summary</b> {here.summary}{here.next_step && <><br /><b>Next step:</b> {here.next_step}</>}<button className="rk-x" onClick={() => setAi({ ...here, summary: undefined })} aria-label="Close summary">×</button></div>}
-            {err && <div className="rk-alert bad" style={{ margin: '8px 0' }}>{err}</div>}
+            {c.locked_by && c.locked_by !== me?.id && <div className="rk-alert warn" style={{ margin: '8px 0' }}>✍ {c.locked_by_name ?? 'A colleague'} is replying to this chat right now.</div>}
+            {err && <div className="rk-alert bad" style={{ margin: '8px 0' }}>{err}{lockedErr && <> <button className="rk-btn ghost xs" disabled={busy} onClick={() => send(true)}>Send anyway</button></>}</div>}
             {manage && (c.open
               ? <div style={{ position: 'relative' }}>
                   <div className="rk-ai-row"><button className="rk-btn ghost xs" disabled={!!aiBusy} onClick={() => void askAi('suggest')}>{aiBusy === 'suggest' ? 'Thinking…' : '✨ Suggest replies'}</button>
                     {(here?.suggestions ?? []).map((x, i) => <button key={i} className="rk-ai-sug" title="Use this reply (you can edit it before sending)" onClick={() => setText(x)}>{x}</button>)}</div>
                   {slash !== null && matches.length > 0 && <div className="rk-qr-pop" role="listbox">{matches.map((x, i) => <button key={x.id} className={i === pick ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); fillQr(x.body); }}><b>/{x.shortcut}</b> <span className="muted">{x.body.slice(0, 80)}</span></button>)}</div>}
                   <form className="rk-sim-input" style={{ borderRadius: 16, border: '1px solid var(--rk-line)' }} onSubmit={(e) => { e.preventDefault(); if (slash !== null && matches[pick]) fillQr(matches[pick]!.body); else send(); }}>
-                    <input value={text} onChange={(e) => { setText(e.target.value); setPick(0); }} placeholder="Reply as the team, or type / for quick replies" aria-label="Reply"
+                    {!c.phone.includes(':') && <><button type="button" aria-label="Send a photo or file" title="Send a photo or file (JPG, PNG, MP4, MP3, PDF, Word, Excel)" disabled={busy} onClick={() => fileRef.current?.click()} style={{ background: 'none' }}>📎</button>
+                      <input ref={fileRef} type="file" hidden accept="image/jpeg,image/png,video/mp4,audio/mpeg,audio/ogg,application/pdf,.docx,.xlsx" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) sendFile(f); }} /></>}
+                    <input value={text} onChange={(e) => { setText(e.target.value); setPick(0); typing(); }} placeholder="Reply as the team, or type / for quick replies" aria-label="Reply"
                       onKeyDown={(e) => { if (slash === null || !matches.length) return; if (e.key === 'ArrowDown') { e.preventDefault(); setPick((p) => (p + 1) % matches.length); } if (e.key === 'ArrowUp') { e.preventDefault(); setPick((p) => (p - 1 + matches.length) % matches.length); } if (e.key === 'Escape') setText(''); }} />
                     <button disabled={busy} aria-label="Send">➤</button></form>
-                  <p className="rk-hint" style={{ marginTop: 4 }}>Replying pauses the bots for 24 hours and assigns the chat to you if nobody has it.</p>
+                  <p className="rk-hint" style={{ marginTop: 4 }}>Replying pauses the bots for 24 hours and assigns the chat to you if nobody has it. 📎 sends a photo or file (text in the box becomes its caption).</p>
                 </div>
               : <div className="rk-alert warn" style={{ margin: '8px 0 0' }}>
                   More than 24 hours since they last wrote, so {c.phone.includes(':') ? `${CHAN_NAME[c.channel]} does not allow a new message until they write again.` : <>WhatsApp only allows an approved template. <button className="rk-btn primary xs" onClick={() => setShowTpl(true)}>📨 Send a template</button></>}
                 </div>)}
           </>}
         </div>
-        {c && <SidePanel c={c} notes={thread.data.notes} team={team.data ?? []} manage={manage} onChange={() => { thread.reload(); list.reload(); }} />}
+        {c && <SidePanel c={c} notes={thread.data.notes} team={team.data ?? []} teams={teams.data ?? []} manage={manage} onChange={() => { thread.reload(); list.reload(); }} />}
       </div>
       {showQr && <QuickReplies list={qr.data ?? []} close={() => setShowQr(false)} reload={qr.reload} />}
       {showTpl && c && <TemplateSender phone={c.phone} name={c.name} close={() => setShowTpl(false)} done={() => { setShowTpl(false); thread.reload(); list.reload(); toast('Template sent.'); }} />}
@@ -98,7 +134,7 @@ export default function BotInbox() {
   );
 }
 
-function SidePanel({ c, notes, team, manage, onChange }: { c: any; notes: any[]; team: { id: string; full_name: string }[]; manage: boolean; onChange: () => void }) {
+function SidePanel({ c, notes, team, teams, manage, onChange }: { c: any; notes: any[]; team: { id: string; full_name: string }[]; teams: { id: string; name: string }[]; manage: boolean; onChange: () => void }) {
   const [note, setNote] = useState(''); const [lab, setLab] = useState(''); const [err, setErr] = useState(''); const toast = useToast();
   const go = async (fn: () => Promise<void>) => { setErr(''); try { await fn(); onChange(); } catch (e) { setErr(friendly(e)); } };
   const setLabels = (labels: string[]) => go(async () => { await api.put(`/api/bots/inbox/${enc(c.phone)}/labels`, { labels }); });
@@ -107,6 +143,10 @@ function SidePanel({ c, notes, team, manage, onChange }: { c: any; notes: any[];
       <h3>👤 Assigned to</h3>
       <select className="rk-input rk-sm" value={c.assigned_to ?? ''} disabled={!manage} onChange={(e) => void go(async () => { await api.put(`/api/bots/inbox/${enc(c.phone)}/assign`, { user_id: e.target.value || null }); toast(e.target.value ? 'Assigned. They have been alerted.' : 'Unassigned.'); })}>
         <option value="">Nobody</option>{team.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select>
+      {teams.length > 0 && <><h3 style={{ marginTop: 12 }}>👥 Team</h3>
+        <select className="rk-input rk-sm" aria-label="Team" value={c.team_id ?? ''} disabled={!manage} onChange={(e) => void go(async () => { await api.put(`/api/engage/inbox/${enc(c.phone)}/state`, { team_id: e.target.value || null }); })}>
+          <option value="">No team</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></>}
+      <p style={{ margin: '10px 0 0' }}><Link to={`/engage/contacts/${enc(c.merged_into ?? c.phone)}`}>👤 Contact profile →</Link></p>
     </div>
     {!c.phone.includes(':') && <div className="rk-card" style={{ padding: 14 }}>
       <h3>🗣 Language</h3>

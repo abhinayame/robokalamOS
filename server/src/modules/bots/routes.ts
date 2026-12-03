@@ -121,19 +121,29 @@ router.get('/inbox', wrap(async (req, res) => {
   if (view === 'mine') { p.push(req.user!.id); extra += ` AND c.assigned_to = $${p.length}`; }
   if (view === 'unassigned') extra += ' AND c.assigned_to IS NULL';
   if (view === 'team') extra += ' AND c.paused_until > NOW(3)';
+  // Phase 39 folders: by conversation status, priority and team
+  if (view === 'open' || view === 'pending' || view === 'resolved') { p.push(view); extra += ` AND c.conv_status = $${p.length}`; }
+  if (view === 'urgent') extra += " AND c.priority IN ('high','urgent') AND c.conv_status <> 'resolved'";
+  if (view === 'my_teams') { p.push(req.user!.id); extra += ` AND c.team_id IN (SELECT team_id FROM inbox_team_members WHERE user_id = $${p.length})`; }
+  if (view.startsWith('team:')) { p.push(parse(uuid, view.slice(5))); extra += ` AND c.team_id = $${p.length}`; }
   if (label) { p.push(`%${JSON.stringify(label).slice(1, -1)}%`); extra += ` AND c.labels LIKE $${p.length}`; }
   const rows = await query(`SELECT c.phone, c.name, c.channel, c.last_in_at, c.unread, c.paused_until > NOW(3) AS paused, c.paused_until, c.assigned_to, u.full_name AS assignee, c.labels, c.intent,
+      c.conv_status, c.priority, c.team_id, t.name AS team, IF(c.locked_until > NOW(3), c.locked_by, NULL) AS locked_by, lu.full_name AS locked_by_name,
+      (SELECT status FROM wa_conversation w WHERE w.org_id = c.org_id AND w.phone = c.phone ORDER BY w.id DESC LIMIT 1) AS last_status,
       (SELECT body FROM wa_conversation w WHERE w.org_id = c.org_id AND w.phone = c.phone ORDER BY w.id DESC LIMIT 1) AS last_body,
       (SELECT direction FROM wa_conversation w WHERE w.org_id = c.org_id AND w.phone = c.phone ORDER BY w.id DESC LIMIT 1) AS last_dir,
       (SELECT l.id FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id WHERE pa.mobile = c.phone AND l.org_id = c.org_id AND l.deleted_at IS NULL LIMIT 1) AS learner_id
-    FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to WHERE c.org_id = $1 AND c.last_in_at > DATE_SUB(NOW(3), INTERVAL 30 DAY)${extra} ORDER BY c.last_in_at DESC LIMIT 200`, p);
+    FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to LEFT JOIN inbox_teams t ON t.id = c.team_id LEFT JOIN users lu ON lu.id = c.locked_by AND c.locked_until > NOW(3)
+    WHERE c.org_id = $1 AND c.last_in_at > DATE_SUB(NOW(3), INTERVAL 30 DAY)${extra} ORDER BY FIELD(c.priority, 'high', 'urgent') DESC, c.last_in_at DESC LIMIT 200`, p);
   ok(res, rows.map((r: any) => ({ ...r, paused: !!r.paused, unread: Number(r.unread), labels: r.labels ? JSON.parse(r.labels) : [], open: !!r.last_in_at && new Date(r.last_in_at).getTime() > Date.now() - 24 * 3600_000 })));
 }));
 router.get('/inbox/:phone', wrap(async (req, res) => {
   const phone = parse(z.string().regex(phoneRe), String(req.params.phone)); const orgId = orgIdOf(req);
-  const c = await queryOne(`SELECT c.phone, c.name, c.channel, c.lang, c.last_in_at, c.paused_until, c.paused_until > NOW(3) AS paused, c.assigned_to, u.full_name AS assignee, c.labels, c.intent FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to WHERE c.org_id = $1 AND c.phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
+  const c = await queryOne(`SELECT c.phone, c.name, c.channel, c.lang, c.last_in_at, c.paused_until, c.paused_until > NOW(3) AS paused, c.assigned_to, u.full_name AS assignee, c.labels, c.intent,
+      c.conv_status, c.priority, c.team_id, c.email, c.merged_into, IF(c.locked_until > NOW(3), c.locked_by, NULL) AS locked_by, lu.full_name AS locked_by_name
+    FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to LEFT JOIN users lu ON lu.id = c.locked_by AND c.locked_until > NOW(3) WHERE c.org_id = $1 AND c.phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
   const notes = await query(`SELECT n.id, n.body, n.created_at, u.full_name AS by_user FROM wa_notes n JOIN users u ON u.id = n.user_id WHERE n.org_id = $1 AND n.phone = $2 ORDER BY n.created_at DESC LIMIT 50`, [orgId, phone]);
-  const msgs = await query(`SELECT w.id, w.direction, w.body, w.created_at, f.name AS bot, u.full_name AS by_user, w.media_id, md.kind AS media_kind, md.mime_type AS media_mime, md.size_bytes AS media_size, md.file_name AS media_name, md.transcript, md.status AS media_status
+  const msgs = await query(`SELECT w.id, w.direction, w.body, w.created_at, w.status, w.error, f.name AS bot, u.full_name AS by_user, w.media_id, md.kind AS media_kind, md.mime_type AS media_mime, md.size_bytes AS media_size, md.file_name AS media_name, md.transcript, md.status AS media_status
       FROM wa_conversation w LEFT JOIN wa_flows f ON f.id = w.flow_id LEFT JOIN users u ON u.id = w.by_user_id LEFT JOIN wa_media md ON md.id = w.media_id
       WHERE w.org_id = $1 AND w.phone = $2 ORDER BY w.id DESC LIMIT 200`, [orgId, phone]);
   await exec(`UPDATE wa_contacts SET unread = 0 WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
@@ -141,13 +151,15 @@ router.get('/inbox/:phone', wrap(async (req, res) => {
 }));
 router.post('/inbox/:phone/reply', requirePerm('crm:manage'), limit('inbox reply', 120), wrap(async (req, res) => {
   const phone = parse(z.string().regex(phoneRe), String(req.params.phone)); const orgId = orgIdOf(req);
-  const b = parse(z.object({ text: z.string().trim().min(1, 'Write a message.').max(4000) }), req.body);
-  const c = await queryOne(`SELECT last_in_at FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
+  const b = parse(z.object({ text: z.string().trim().min(1, 'Write a message.').max(4000), force: z.boolean().default(false) }), req.body);
+  const c = await queryOne(`SELECT c.last_in_at, IF(c.locked_until > NOW(3), c.locked_by, NULL) AS locked_by, u.full_name AS locked_name FROM wa_contacts c LEFT JOIN users u ON u.id = c.locked_by WHERE c.org_id = $1 AND c.phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
+  // Phase 39: a colleague is typing a reply to this chat right now (send anyway with force)
+  if (c.locked_by && c.locked_by !== req.user!.id && !b.force) throw conflict(`${c.locked_name ?? 'A colleague'} is replying to this chat right now.`, 'LOCKED', { locked_by: c.locked_by, name: c.locked_name });
   if (!c.last_in_at || new Date(c.last_in_at).getTime() < Date.now() - 24 * 3600_000) throw conflict('More than 24 hours since they last wrote. WhatsApp only allows an approved template now (use a campaign or reminder).', 'WINDOW_CLOSED');
   if (phone.startsWith('ig:') || phone.startsWith('fb:') ? !messengerConfigured() : !sessionReplies()) throw conflict(phone.includes(':') ? 'Instagram / Facebook replies need META_PAGE_TOKEN on the server.' : 'Replies need the WhatsApp Cloud API (Meta) on the server.', 'NOT_CONFIGURED');
   const r = await send(phone, { type: 'text', text: b.text }, { orgId, userId: req.user!.id });
   if (!r.ok) throw conflict(`WhatsApp did not accept the message (${r.code}).`, 'SEND_FAILED');
-  await exec(`UPDATE wa_contacts SET paused_until = GREATEST(COALESCE(paused_until, NOW(3)), DATE_ADD(NOW(3), INTERVAL 24 HOUR)), assigned_to = COALESCE(assigned_to, $3) WHERE org_id = $1 AND phone = $2`, [orgId, phone, req.user!.id]);   // a person is talking: bots wait, and the chat is theirs if nobody had it
+  await exec(`UPDATE wa_contacts SET paused_until = GREATEST(COALESCE(paused_until, NOW(3)), DATE_ADD(NOW(3), INTERVAL 24 HOUR)), assigned_to = COALESCE(assigned_to, $3), locked_by = IF(locked_by = $3, NULL, locked_by), conv_status = IF(conv_status = 'resolved', 'open', conv_status) WHERE org_id = $1 AND phone = $2`, [orgId, phone, req.user!.id]);   // a person is talking: bots wait, and the chat is theirs if nobody had it
   await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [phone]);
   ok(res, { sent: true });
 }));

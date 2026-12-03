@@ -5,6 +5,7 @@ import { AppError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { notifyUsers } from '../../lib/notify.js';
 import { currentCtx } from '../engage/context.js';
+import { publish } from '../engage/events.js';
 import { metaReady, sendSessionMessage, type SendResult, type SessionMessage } from '../comms/aisensy.js';
 import { alertTeam, publicEnquiry } from '../demo/funnel.js';
 import { progressUrl } from '../demo/growtokens.js';
@@ -30,6 +31,7 @@ export async function logOut(phone: string, m: SessionMessage, opts: { flowId?: 
   const r = opts.result; const status = !r ? null : r.ok ? 'sent' : 'failed';
   if (org) await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, flow_id, by_user_id, connection_id, provider_message_id, status, status_at, error) VALUES ($1,$2,'out',$3,$4,$5,$6,$7,$8,IF($8 IS NULL, NULL, NOW(3)),$9)`,
     [org, phone, summary(m).slice(0, 4000), opts.flowId ?? null, opts.userId ?? null, r?.via ?? null, r?.ok ? r.providerId : null, status, r && !r.ok ? `${r.code}: ${r.message}`.slice(0, 300) : null]).catch(() => undefined);
+  publish(org, { type: 'message', phone, by: opts.userId ?? null, detail: 'out' });
 }
 export async function send(phone: string, m: SessionMessage, opts: { flowId?: string | null; userId?: string | null; orgId?: string } = {}): Promise<SendResult> {
   const r = isSocial(phone) ? await sendMessenger(phone, m) : await sendSessionMessage(phone, m);
@@ -42,12 +44,23 @@ export async function send(phone: string, m: SessionMessage, opts: { flowId?: st
 export const pushTo = async (userIds: string[], title: string, body: string, url: string) => {
   try { const { pushToUser } = await import('../push/service.js'); for (const u of userIds) await pushToUser(u, { title, body, url }).catch(() => undefined); } catch { /* push is optional */ }
 };
-/** Team members who handle chats (crm:manage), the one with the fewest open chats first. */
-export async function nextAgent(orgId: string): Promise<string | null> {
-  const r = await queryOne(`SELECT u.id, (SELECT COUNT(*) FROM wa_contacts c WHERE c.org_id = $1 AND c.assigned_to = u.id AND c.last_in_at > DATE_SUB(NOW(3), INTERVAL 7 DAY)) AS open_chats
+/** Team members who handle chats (crm:manage), the one with the fewest open chats first. Phase 39: only people who are available
+ *  (not marked busy or away), and only the team's members when the chat belongs to a team. */
+export async function nextAgent(orgId: string, teamId: string | null = null): Promise<string | null> {
+  const p: unknown[] = [orgId]; let team = '';
+  if (teamId) { p.push(teamId); team = ` AND u.id IN (SELECT user_id FROM inbox_team_members WHERE team_id = $${p.length})`; }
+  const r = await queryOne(`SELECT u.id, (SELECT COUNT(*) FROM wa_contacts c WHERE c.org_id = $1 AND c.assigned_to = u.id AND c.conv_status <> 'resolved' AND c.last_in_at > DATE_SUB(NOW(3), INTERVAL 7 DAY)) AS open_chats
       FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id AND p.code = 'crm:manage'
-     WHERE u.org_id = $1 AND u.status = 'active' AND u.deleted_at IS NULL GROUP BY u.id ORDER BY open_chats, u.created_at LIMIT 1`, [orgId]).catch(() => null);
+      LEFT JOIN inbox_agent_status st ON st.org_id = $1 AND st.user_id = u.id
+     WHERE u.org_id = $1 AND u.status = 'active' AND u.deleted_at IS NULL AND COALESCE(st.status, 'available') = 'available'${team} GROUP BY u.id, u.created_at ORDER BY open_chats, u.created_at LIMIT 1`, p).catch(() => null);
   return r?.id ?? null;
+}
+/** Phase 39: the team whose keywords appear in a new chat's first message. */
+export async function teamFor(orgId: string, text: string): Promise<string | null> {
+  const teams = await query(`SELECT id, keywords FROM inbox_teams WHERE org_id = $1 AND keywords IS NOT NULL ORDER BY created_at`, [orgId]).catch(() => [] as any[]);
+  const t = ` ${String(text).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')} `;
+  for (const r of teams as any[]) for (const k of String(r.keywords).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)) if (t.includes(` ${k} `)) return r.id;
+  return null;
 }
 async function counsellorFor(orgId: string, phone: string): Promise<string | null> {
   if (isSocial(phone)) return null;
@@ -57,6 +70,7 @@ async function counsellorFor(orgId: string, phone: string): Promise<string | nul
 }
 export async function assign(orgId: string, phone: string, userId: string | null, opts: { why?: string; notify?: boolean } = {}) {
   await exec(`UPDATE wa_contacts SET assigned_to = $3 WHERE org_id = $1 AND phone = $2`, [orgId, phone, userId]);
+  publish(orgId, { type: 'chat', phone, detail: 'assigned' });
   if (userId && opts.notify !== false) {
     const c = await queryOne(`SELECT name FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
     const who = c?.name ?? phone; const title = `💬 Chat assigned to you: ${who}`;
@@ -69,8 +83,9 @@ export async function assign(orgId: string, phone: string, userId: string | null
 export async function noteIncoming(orgId: string, m: Incoming) {
   const name = m.name ? String(m.name).slice(0, 80) : null;
   const conn = currentCtx().connectionId ?? null;     // Phase 38: the number they wrote to (replies go out from it)
-  const r: any = await exec(`INSERT INTO wa_contacts (org_id, phone, name, last_in_at, unread, channel, connection_id) VALUES ($1,$2,$3,NOW(3),1,$4,$5)
-      ON DUPLICATE KEY UPDATE name = COALESCE(VALUES(name), name), last_in_at = NOW(3), unread = unread + 1, connection_id = COALESCE(VALUES(connection_id), connection_id)`, [orgId, m.phone, name, channelOf(m.phone), conn]);
+  const r: any = await exec(`INSERT INTO wa_contacts (org_id, phone, name, last_in_at, unread, channel, connection_id, source) VALUES ($1,$2,$3,NOW(3),1,$4,$5,$4)
+      ON DUPLICATE KEY UPDATE name = COALESCE(name, VALUES(name)), last_in_at = NOW(3), unread = unread + 1, connection_id = COALESCE(VALUES(connection_id), connection_id),
+        conv_status = 'open', resolved_at = NULL`, [orgId, m.phone, name, channelOf(m.phone), conn]);   // Phase 39: a message reopens a resolved or pending chat
   const mediaId = m.media ? await saveMedia(orgId, m.phone, m.media).catch((e) => { logger.warn({ err: e }, 'media not saved'); return null; }) : null;
   await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, media_id, connection_id) VALUES ($1,$2,'in',$3,$4,$5)`, [orgId, m.phone, String(m.text).slice(0, 4000), mediaId, conn]);
   // Phase 37: the language they write in (Telugu / Hindi script, a voice note, or "Telugu" / "Hindi" / "English") picks the bots they get
@@ -78,8 +93,11 @@ export async function noteIncoming(orgId: string, m: Incoming) {
   if (lang) await exec(`UPDATE wa_contacts SET lang = $3 WHERE org_id = $1 AND phone = $2`, [orgId, m.phone, lang]);
   const first = Number(r?.affectedRows ?? 0) === 1;
   const c = await queryOne(`SELECT c.paused_until > NOW(3) AS paused, c.assigned_to, o.inbox_auto_assign FROM wa_contacts c JOIN organizations o ON o.id = c.org_id WHERE c.org_id = $1 AND c.phone = $2`, [orgId, m.phone]);
-  if (first && c && !c.assigned_to && c.inbox_auto_assign) { const a = (await counsellorFor(orgId, m.phone)) ?? (await nextAgent(orgId)); if (a) await assign(orgId, m.phone, a, { why: 'New chat' }); }
+  const team = first ? await teamFor(orgId, m.text) : null;
+  if (team) await exec(`UPDATE wa_contacts SET team_id = $3 WHERE org_id = $1 AND phone = $2 AND team_id IS NULL`, [orgId, m.phone, team]);
+  if (first && c && !c.assigned_to && c.inbox_auto_assign) { const a = (await counsellorFor(orgId, m.phone)) ?? (await nextAgent(orgId, team)) ?? (team ? await nextAgent(orgId) : null); if (a) await assign(orgId, m.phone, a, { why: 'New chat' }); }
   else if (c?.assigned_to && c.paused) await pushTo([c.assigned_to], `💬 ${name ?? m.phone}`, String(m.text).slice(0, 120), `/bots/inbox?c=${encodeURIComponent(m.phone)}`);   // they are waiting for a person
+  publish(orgId, { type: 'message', phone: m.phone, detail: 'in' });
   return { first, paused: !!c?.paused };
 }
 /** Phase 37: a photo or file with no words goes to the team (no bot answers it); the person the chat is assigned to gets a push. */
