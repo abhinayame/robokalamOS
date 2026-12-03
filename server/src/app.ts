@@ -61,6 +61,10 @@ import { publicGrow, staffGrow } from './modules/demo/grow.js';
 import { landingHtml, publicPages, staffPages } from './modules/growth/pages.js';
 import { publicReview, staffGrowthKinds } from './modules/growth/kinds.js';
 import { publicFamily, staffFamily } from './modules/family/routes.js';
+import { inventory } from './modules/ops/inventory.js';
+import { payrollRuns } from './modules/ops/payroll.js';
+import { partnerOps } from './modules/ops/partners.js';
+import { accounts } from './modules/ops/accounts.js';
 import botRoutes from './modules/bots/routes.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
@@ -189,6 +193,10 @@ export function createApp() {
   app.use('/api/demo', staffAfter);
   app.use('/api/demo', staffEnrol);                    // Phase 26: online enrolment plans and requests
   app.use('/api/growth', staffPages);                  // Phase 34: landing pages, campaign attribution
+  app.use('/api/ops', inventory);                      // Phase 36: kits and parts per branch
+  app.use('/api/ops', payrollRuns);                    // Phase 36: payroll runs and payslips
+  app.use('/api/ops', partnerOps);                     // Phase 36: school programme agreements and invoices
+  app.use('/api/ops', accounts);                       // Phase 36: branch dashboard, Tally / Zoho export
   app.use('/api/family', staffFamily);                 // Phase 35: leave, make-up classes, showcase, family links
   app.use('/api/growth', staffGrowthKinds);            // Phase 34: referral settings and numbers
   app.use('/api/demo', staffAds);                      // Phase 26: cost per enrolment, ad spend
