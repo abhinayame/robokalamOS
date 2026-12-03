@@ -31,7 +31,9 @@ const slotBody = z.object({
   location: z.string().trim().max(200).nullish(), host_user_id: uuid.nullish(),
   price: z.number().min(0).max(100000).default(0),               // rupees; 0 = free (Phase 14), e.g. 299 for the paid workshop
   grade_min: z.number().int().min(1).max(12).nullish(), grade_max: z.number().int().min(1).max(12).nullish(),
-}).refine((b) => b.ends_at > b.starts_at, { message: 'The demo must end after it starts.', path: ['ends_at'] })
+  kind: z.enum(['demo', 'camp']).default('demo'), camp_days: z.number().int().min(1).max(30).nullish(), sibling_discount: z.number().min(0).max(100000).default(0),   // Phase 30: holiday camps
+}).refine((b) => b.kind !== 'camp' || !!b.camp_days, { message: 'Say how many days the camp runs.', path: ['camp_days'] })
+  .refine((b) => b.ends_at > b.starts_at, { message: 'The demo must end after it starts.', path: ['ends_at'] })
   .refine((b) => !b.grade_min || !b.grade_max || b.grade_max >= b.grade_min, { message: 'The highest grade must be at least the lowest.', path: ['grade_max'] });
 const toPaise = (r: number) => Math.round(r * 100);
 
@@ -72,7 +74,7 @@ router.put('/settings', manage, wrap(async (req, res) => {
 
 router.get('/slots', wrap(async (req, res) => {
   const upcoming = req.query.when !== 'past';
-  ok(res, await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.capacity, s.status, s.meeting_url, s.location, s.branch_id, s.course_id, s.price_paise / 100 AS price, s.grade_min, s.grade_max, ${SEATS} AS booked,
+  ok(res, await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.capacity, s.status, s.meeting_url, s.location, s.branch_id, s.course_id, s.price_paise / 100 AS price, s.grade_min, s.grade_max, s.kind, s.camp_days, s.sibling_discount_paise / 100 AS sibling_discount, ${SEATS} AS booked,
       (SELECT COUNT(*) FROM demo_waitlist w WHERE w.slot_id = s.id AND w.status IN ('waiting','offered')) AS waiting,
       (SELECT COUNT(*) FROM demo_bookings b WHERE b.slot_id = s.id AND b.status = 'pending_payment') AS awaiting_payment,
       (SELECT COUNT(*) FROM demo_bookings b WHERE b.slot_id = s.id AND b.payment_status = 'paid') AS paid,
@@ -85,8 +87,8 @@ router.post('/slots', manage, wrap(async (req, res) => {
   await tx(async (db) => {
     await assertBranch(db, orgId, b.branch_id);
     if (b.host_user_id && !(await queryOne(`SELECT 1 FROM users WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [b.host_user_id, orgId], db))) throw badRequest('Unknown host.');
-    await exec(`INSERT INTO demo_slots (id, org_id, branch_id, course_id, title, starts_at, ends_at, capacity, meeting_url, location, host_user_id, created_by, price_paise, grade_min, grade_max) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-      [id, orgId, b.branch_id ?? null, b.course_id ?? null, b.title, b.starts_at, b.ends_at, b.capacity, b.meeting_url ?? null, b.location ?? null, b.host_user_id ?? null, req.user!.id, toPaise(b.price), b.grade_min ?? null, b.grade_max ?? null], db);
+    await exec(`INSERT INTO demo_slots (id, org_id, branch_id, course_id, title, starts_at, ends_at, capacity, meeting_url, location, host_user_id, created_by, price_paise, grade_min, grade_max, kind, camp_days, sibling_discount_paise) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+      [id, orgId, b.branch_id ?? null, b.course_id ?? null, b.title, b.starts_at, b.ends_at, b.capacity, b.meeting_url ?? null, b.location ?? null, b.host_user_id ?? null, req.user!.id, toPaise(b.price), b.grade_min ?? null, b.grade_max ?? null, b.kind, b.kind === 'camp' ? b.camp_days : null, b.kind === 'camp' ? toPaise(b.sibling_discount) : 0], db);
     await audit({ orgId, actor: req.user, action: 'demo.slot_created', entityType: 'demo_slot', entityId: id, next: { title: b.title, starts_at: b.starts_at, price: b.price }, req }, db);
   });
   ok(res, { id }, undefined, 201);
@@ -230,14 +232,14 @@ async function openOrg(slug: string) {
 }
 publicDemo.get('/demo/:slug/slots', wrap(async (req, res) => {
   const o = await openOrg(String(req.params.slug)); if (!o) throw notFound('Demo page');
-  const rows = await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise / 100 AS price, s.grade_min, s.grade_max, s.capacity - ${SEATS} - ${OFFERS('s.id')} AS seats_left
+  const rows = await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise / 100 AS price, s.grade_min, s.grade_max, s.kind, s.camp_days, s.sibling_discount_paise / 100 AS sibling_discount, s.capacity - ${SEATS} - ${OFFERS('s.id')} AS seats_left
       FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 30 MINUTE) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) HAVING seats_left > 0 ORDER BY s.starts_at LIMIT 400`, [o.id]);
   const full = await query(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise / 100 AS price, s.grade_min, s.grade_max,
         (SELECT COUNT(*) FROM demo_waitlist w WHERE w.slot_id = s.id AND w.status IN ('waiting','offered')) AS waiting, s.capacity - ${SEATS} - ${OFFERS('s.id')} AS seats_left
       FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 90 MINUTE) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) HAVING seats_left <= 0 ORDER BY s.starts_at LIMIT 20`, [o.id]);
   res.set('Cache-Control', 'no-store');
   const visible = (r: any) => Number(r.price) === 0 || paymentsConfigured();
-  ok(res, { organization: o.brand_app_name || o.name, payments: paymentsConfigured(), slots: rows.map((r) => ({ ...r, online: !!r.online, price: Number(r.price), seats_left: Number(r.seats_left) })).filter(visible),
+  ok(res, { organization: o.brand_app_name || o.name, payments: paymentsConfigured(), slots: rows.map((r) => ({ ...r, online: !!r.online, price: Number(r.price), sibling_discount: Number(r.sibling_discount ?? 0), seats_left: Number(r.seats_left) })).filter(visible),
     full: full.filter(visible).map((r) => ({ id: r.id, title: r.title, starts_at: r.starts_at, ends_at: r.ends_at, location: r.location, online: !!r.online, price: Number(r.price), grade_min: r.grade_min, grade_max: r.grade_max, waiting: Number(r.waiting) })) });
 }));
 
@@ -266,7 +268,7 @@ export async function publicBook(o: { id: string; name: string; brand_app_name: 
   const recent = await queryOne(`SELECT COUNT(*) AS n FROM demo_bookings bk JOIN learner_parents lp ON lp.learner_id = bk.learner_id JOIN parents pa ON pa.id = lp.parent_id WHERE bk.org_id = $1 AND bk.booked_via = 'public' AND pa.mobile = $2 AND bk.created_at > DATE_SUB(NOW(3), INTERVAL 1 DAY)`, [o.id, mobile]);
   if (Number(recent!.n) >= 4) throw conflict('Too many bookings from this number today. Please call us instead.', 'RATE_LIMITED');
 
-  const slot = await queryOne(`SELECT id, title, starts_at, ends_at, meeting_url, location, branch_id, created_by, price_paise FROM demo_slots WHERE id = $1 AND org_id = $2`, [b.slot_id, o.id]);
+  const slot = await queryOne(`SELECT id, title, starts_at, ends_at, meeting_url, location, branch_id, created_by, price_paise, kind, sibling_discount_paise FROM demo_slots WHERE id = $1 AND org_id = $2`, [b.slot_id, o.id]);
   if (!slot) throw notFound('Demo slot');
   const ref = await referrerOf(o.id, b.invite);
   const school = await partnerByCode(o.id, b.school);
@@ -289,7 +291,13 @@ export async function publicBook(o: { id: string; name: string; brand_app_name: 
     }
     // Phase 25: a promo code, or else the invite link's friend discount (never both)
     const promo = b.promo_code ? await lockPromo(db, o.id, b.promo_code) : null;
-    const refDisc = !promo && ref && ref.learner_id !== learnerId ? Number((await queryOne(`SELECT demo_referral_discount FROM organizations WHERE id = $1`, [o.id], db))!.demo_referral_discount) : 0;
+    let refDisc = !promo && ref && ref.learner_id !== learnerId ? Number((await queryOne(`SELECT demo_referral_discount FROM organizations WHERE id = $1`, [o.id], db))!.demo_referral_discount) : 0;
+    // Phase 30: a brother or sister on the same camp gets the sibling discount (never on top of a promo code)
+    if (!promo && Number(slot.sibling_discount_paise ?? 0) > 0) {
+      const sib = await queryOne(`SELECT 1 FROM demo_bookings bk JOIN learner_parents lp ON lp.learner_id = bk.learner_id JOIN parents pa ON pa.id = lp.parent_id
+          WHERE bk.slot_id = $1 AND pa.mobile = $2 AND bk.learner_id <> $3 AND bk.status IN ('pending_payment','booked') LIMIT 1`, [slot.id, mobile, learnerId], db);
+      if (sib) refDisc = Math.max(refDisc, Number(slot.sibling_discount_paise));
+    }
     const net = Number(slot.price_paise) - Math.min(Number(slot.price_paise), promo ? discountFor(promo, Number(slot.price_paise)) : refDisc);
     if (net > 0 && !paymentsConfigured()) throw conflict('Online payment is not available for this session right now. Please call us to book.', 'PAYMENTS_OFF');
     const bookingId = await book(db, o.id, b.slot_id, learnerId!, 'public', null, { grade: b.grade ?? null, source: b.source ?? (school ? `school:${school.code}`.toLowerCase() : ref ? 'referral' : null), campaign: b.campaign ?? (ref ? `invite:${b.invite}`.slice(0, 120) : null), promo, discountPaise: refDisc, partnerId: school?.id ?? null, adIds: b.ad ?? null, userAgent });

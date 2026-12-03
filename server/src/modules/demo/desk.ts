@@ -52,7 +52,7 @@ hostDesk.get('/host/sessions', wrap(async (req, res) => {
 
 hostDesk.get('/host/slots/:id/roster', wrap(async (req, res) => {
   const id = parse(uuid, req.params.id); const orgId = orgIdOf(req);
-  const s = await queryOne(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.capacity, s.course_id, s.host_user_id, o.demo_share_phone_with_host FROM demo_slots s JOIN organizations o ON o.id = s.org_id WHERE s.id = $1 AND s.org_id = $2`, [id, orgId]);
+  const s = await queryOne(`SELECT s.id, s.title, s.starts_at, s.ends_at, s.location, s.meeting_url IS NOT NULL AS online, s.capacity, s.course_id, s.host_user_id, s.kind, s.camp_days, o.demo_share_phone_with_host FROM demo_slots s JOIN organizations o ON o.id = s.org_id WHERE s.id = $1 AND s.org_id = $2`, [id, orgId]);
   if (!s || (!isStaff(req) && s.host_user_id !== req.user!.id)) throw notFound('Demo slot');
   const phones = isStaff(req) || !!s.demo_share_phone_with_host;
   const kids = await query(`SELECT b.id, b.status, b.grade, b.trainer_interests, b.trainer_note, b.robot_photo_id IS NOT NULL AS has_photo, b.confirmed_at IS NOT NULL AS confirmed, b.certificate_id IS NOT NULL AS has_certificate, b.payment_status, l.id AS learner_id, l.full_name,
@@ -60,7 +60,7 @@ hostDesk.get('/host/slots/:id/roster', wrap(async (req, res) => {
       (SELECT pa.mobile FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id WHERE lp.learner_id = l.id ORDER BY lp.is_primary DESC LIMIT 1) AS parent_mobile
     FROM demo_bookings b JOIN learners l ON l.id = b.learner_id WHERE b.slot_id = $1 AND b.status IN ('booked','attended','no_show') ORDER BY l.full_name`, [id]);
   const courses = await query(`SELECT id, name FROM courses WHERE org_id = $1 AND deleted_at IS NULL AND status = 'active' ORDER BY name`, [orgId]);
-  ok(res, { slot: { id: s.id, title: s.title, starts_at: s.starts_at, ends_at: s.ends_at, location: s.location, online: !!s.online, capacity: s.capacity, course_id: s.course_id }, courses, can_manage: isManager(req) || s.host_user_id === req.user!.id,
+  ok(res, { slot: { id: s.id, title: s.title, starts_at: s.starts_at, ends_at: s.ends_at, location: s.location, online: !!s.online, capacity: s.capacity, course_id: s.course_id, kind: s.kind, camp_days: s.camp_days == null ? null : Number(s.camp_days) }, courses, can_manage: isManager(req) || s.host_user_id === req.user!.id,
     children: kids.map((k) => ({ ...k, learner_id: isStaff(req) ? k.learner_id : undefined, parent_name: phones ? k.parent_name : null, parent_mobile: phones ? k.parent_mobile : null, interests: String(k.trainer_interests ?? '').split(',').filter(Boolean), has_photo: !!k.has_photo, has_certificate: !!k.has_certificate, confirmed: !!k.confirmed })) });
 }));
 hostDesk.post('/host/bookings/:id/status', limit('demo host', 120), wrap(async (req, res) => {
@@ -243,15 +243,30 @@ export const WA_JOURNEY = [
     body: 'Hi {{1}}, how was {{2}}\'s workshop? Tell us in 10 seconds here: {{3}}. Thank you for helping us improve!', tokens: ['parent_name', 'learner_first_name', 'feedback_link'] },
   { key: 'enrol', kind: 'demo_enrol_pending', offset: 3, label: 'Finish enrolling', use_case: 'follow_up', template: 'demo_enrol_reminder',
     body: 'Hi {{1}}, {{2}}\'s seat in {{3}} is waiting. You can finish enrolling here: {{4}}. Reply here if you have any questions.', tokens: ['parent_name', 'learner_first_name', 'course_name', 'enrol_link'] },
+  // Phase 30
+  { key: 'review', kind: 'demo_review_ask', offset: 24, label: 'Google review request', use_case: 'follow_up', template: 'demo_review_request',
+    body: 'Hi {{1}}, thank you for the kind rating for {{2}}\'s workshop! Would you share it on Google? It takes a minute: {{3}}. It helps other parents find us.', tokens: ['parent_name', 'learner_first_name', 'review_link'] },
+  { key: 'renewal', kind: 'course_renewal', offset: 21, label: 'Course renewal', use_case: 'follow_up', template: 'course_renewal_offer',
+    body: 'Hi {{1}}, {{2}}\'s {{3}} batch ends on {{4}}. The next step is {{5}}, and you can keep the seat here: {{6}}. Reply here if you have any questions.', tokens: ['parent_name', 'learner_first_name', 'course_name', 'batch_end_date', 'next_course_name', 'renewal_link'] },
+  { key: 'progress', kind: 'weekly_progress', offset: 0, label: 'Weekly progress note', use_case: 'follow_up', template: 'weekly_progress_note',
+    body: 'Hi {{1}}, here is {{2}}\'s update from this week: {{3}} See the photo and attendance here: {{4}}. Have a great week!', tokens: ['parent_name', 'learner_first_name', 'progress_note', 'progress_link'] },
+  { key: 'winback_enquired', kind: 'reengage_enquired', offset: 30, label: 'Win back: enquired, never booked', use_case: 'follow_up', template: 'winback_next_workshop', manual: true, category: 'Marketing',
+    body: 'Hi {{1}}, our next robot workshop for {{2}} is on {{3}}. Book a seat here: {{4}}. Reply STOP if you do not want these messages.', tokens: ['parent_name', 'learner_first_name', 'next_demo', 'booking_link'] },
+  { key: 'winback_no_show', kind: 'reengage_no_show', offset: 30, label: 'Win back: missed or did not pay', use_case: 'follow_up', template: 'winback_next_workshop', manual: true, category: 'Marketing',
+    body: 'Hi {{1}}, our next robot workshop for {{2}} is on {{3}}. Book a seat here: {{4}}. Reply STOP if you do not want these messages.', tokens: ['parent_name', 'learner_first_name', 'next_demo', 'booking_link'] },
+  { key: 'winback_attended', kind: 'reengage_attended', offset: 30, label: 'Win back: attended, did not join', use_case: 'follow_up', template: 'winback_next_workshop', manual: true, category: 'Marketing',
+    body: 'Hi {{1}}, our next robot workshop for {{2}} is on {{3}}. Book a seat here: {{4}}. Reply STOP if you do not want these messages.', tokens: ['parent_name', 'learner_first_name', 'next_demo', 'booking_link'] },
+  { key: 'winback_alumni', kind: 'reengage_alumni', offset: 60, label: 'Win back: past students', use_case: 'follow_up', template: 'winback_next_workshop', manual: true, category: 'Marketing',
+    body: 'Hi {{1}}, our next robot workshop for {{2}} is on {{3}}. Book a seat here: {{4}}. Reply STOP if you do not want these messages.', tokens: ['parent_name', 'learner_first_name', 'next_demo', 'booking_link'] },
 ] as const;
-const TOKEN_LABEL: Record<string, string> = { parent_name: 'Parent name', learner_first_name: 'Child first name', demo_title: 'Session', demo_date: 'Date', demo_time: 'Time', demo_where: 'Place', manage_link: 'Booking link', map_link: 'Map link', next_step_link: 'Next-step link', booking_link: 'Booking page link', feedback_link: 'Feedback link', course_name: 'Course', enrol_link: 'Enrolment payment link' };
+const TOKEN_LABEL: Record<string, string> = { parent_name: 'Parent name', learner_first_name: 'Child first name', demo_title: 'Session', demo_date: 'Date', demo_time: 'Time', demo_where: 'Place', manage_link: 'Booking link', map_link: 'Map link', next_step_link: 'Next-step link', booking_link: 'Booking page link', feedback_link: 'Feedback link', course_name: 'Course', enrol_link: 'Enrolment payment link', review_link: 'Google review link', batch_end_date: 'Batch end date', next_course_name: 'Next course', renewal_link: 'Renewal link', progress_note: 'Trainer\'s note', progress_link: 'Progress page link', next_demo: 'Next workshop date' };
 const waRuleName = (label: string) => `Demo WhatsApp: ${label}`;
 
 staffDesk.get('/whatsapp-journey', wrap(async (req, res) => {
   const orgId = orgIdOf(req);
   const rules = await query(`SELECT r.name, r.enabled, t.aisensy_campaign_name FROM reminder_rules r LEFT JOIN whatsapp_templates t ON t.id = r.template_id WHERE r.org_id = $1 AND r.channel = 'whatsapp' AND r.name LIKE 'Demo WhatsApp: %'`, [orgId]);
   const { isConfigured } = await import('../comms/aisensy.js');
-  ok(res, { whatsapp_configured: isConfigured(), messages: WA_JOURNEY.map((m) => { const r = rules.find((x) => x.name === waRuleName(m.label)); return { key: m.key, label: m.label, template: m.template, buttons: (m as any).buttons ?? [], body: m.body, variables: m.tokens.map((t) => TOKEN_LABEL[t] ?? t), set_up: !!r, enabled: !!r?.enabled, campaign: r?.aisensy_campaign_name ?? null, update: !!r && r.aisensy_campaign_name !== m.template }; }) });
+  ok(res, { whatsapp_configured: isConfigured(), messages: WA_JOURNEY.map((m) => { const r = rules.find((x) => x.name === waRuleName(m.label)); return { key: m.key, label: m.label, template: m.template, buttons: (m as any).buttons ?? [], category: (m as any).category ?? 'Utility', manual: !!(m as any).manual, body: m.body, variables: m.tokens.map((t) => TOKEN_LABEL[t] ?? t), set_up: !!r, enabled: !!r?.enabled, campaign: r?.aisensy_campaign_name ?? null, update: !!r && r.aisensy_campaign_name !== m.template }; }) });
 }));
 staffDesk.post('/whatsapp-journey', requirePerm('comms:manage'), wrap(async (req, res) => {
   const b = parse(z.object({ items: z.array(z.object({ key: z.string(), campaign: z.string().trim().min(2).max(160).regex(/^[\w .-]+$/, 'Use the template name exactly as approved (letters, digits and underscores).') })).min(1).max(10) }), req.body);
@@ -264,9 +279,10 @@ staffDesk.post('/whatsapp-journey', requirePerm('comms:manage'), wrap(async (req
     else { tpl = { id: newId() }; await exec(`INSERT INTO whatsapp_templates (id, org_id, name, aisensy_campaign_name, use_case, body_preview, variable_names, status, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8)`, [tpl.id, orgId, tplName, it.campaign, m.use_case, m.body, JSON.stringify(m.tokens.map((t) => TOKEN_LABEL[t] ?? t)), req.user!.id]); }
     const vars = JSON.stringify(m.tokens.map((t) => `{${t}}`));
     const rule = await queryOne(`SELECT id FROM reminder_rules WHERE org_id = $1 AND name = $2`, [orgId, waRuleName(m.label)]);
-    if (rule) await exec(`UPDATE reminder_rules SET template_id = $2, variables = $3, enabled = TRUE WHERE id = $1`, [rule.id, tpl.id, vars]);
-    else await exec(`INSERT INTO reminder_rules (id, org_id, name, kind, channel, email_subject, email_body, template_id, audience, variables, offset_value, repeat_days, max_sends, send_from_hour, send_to_hour, enabled, created_by) VALUES ($1,$2,$3,$4,'whatsapp',NULL,NULL,$5,'parents',$6,$7,NULL,1,8,21,TRUE,$8)`,
-      [newId(), orgId, waRuleName(m.label), m.kind, tpl.id, vars, m.offset, req.user!.id]);
+    const on = !(m as any).manual;    // win-back messages are sent with Run now (or switched on later), never by just saving the name
+    if (rule) await exec(`UPDATE reminder_rules SET template_id = $2, variables = $3, enabled = IF($4, TRUE, enabled) WHERE id = $1`, [rule.id, tpl.id, vars, on]);
+    else await exec(`INSERT INTO reminder_rules (id, org_id, name, kind, channel, email_subject, email_body, template_id, audience, variables, offset_value, repeat_days, max_sends, send_from_hour, send_to_hour, enabled, created_by) VALUES ($1,$2,$3,$4,'whatsapp',NULL,NULL,$5,'parents',$6,$7,NULL,1,8,21,$9,$8)`,
+      [newId(), orgId, waRuleName(m.label), m.kind, tpl.id, vars, m.offset, req.user!.id, on]);
     done.push(m.label);
   }
   await audit({ orgId, actor: req.user, action: 'demo.whatsapp_journey_set', entityType: 'organization', entityId: orgId, next: { messages: done }, req });

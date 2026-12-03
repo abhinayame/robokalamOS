@@ -57,6 +57,7 @@ import { staffAds } from './modules/demo/ads.js';
 import { staffAvail } from './modules/demo/avail.js';
 import { hostDesk, staffDesk } from './modules/demo/desk.js';
 import { staffSmart } from './modules/demo/smart.js';
+import { publicGrow, staffGrow } from './modules/demo/grow.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
 import lmsManage from './modules/lms/manage.js';
@@ -130,6 +131,7 @@ export function createApp() {
   app.use('/api/public', publicEnrol);                 // Phase 26: enrol and pay online from the parent's link
   app.use('/api/public', publicMore);                  // Phase 26: feedback, partner school banner and report
   app.use('/api/public', publicAfter);                 // Phase 25: robot share page (parent opt-in), certificate, share switch
+  app.use('/api/public', publicGrow);                  // Phase 30: renewal, progress, check-in and owner-report pages; kit and review links (signed, no login)
   app.use('/api/public', publicFunnel);                // Phase 24: enquiries + the parent's signed self-service link (before publicDemo: /demo/manage/* must not match /demo/:slug)
   app.use('/api/public', publicDemo);                  // demo class booking page (opt-in per organization): honeypot, rate limits, no data returned about existing people
   app.use('/api/public', publicVerify);                // certificate check: only the name, course and date on the certificate
@@ -170,6 +172,7 @@ export function createApp() {
   app.use('/api/live', liveRoutes);
   app.use('/api/branding', brandingAdmin);
   app.use('/api/admissions', admissionRoutes);
+  app.use('/api/demo', staffGrow);                    // Phase 30: retention, highlights, win-back, kit, check-in, camps, owner report (before demoRoutes: teachers use highlights and camp days)
   app.use('/api/demo', hostDesk);                     // Phase 28: the teacher's own demo sessions (before demoRoutes, like staffAvail)
   app.use('/api/demo', staffAvail);                   // Phase 27: recurring demo hours (before demoRoutes: teachers with demo:host have no crm:read)
   app.use('/api/demo', demoRoutes);

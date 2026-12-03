@@ -48,6 +48,7 @@ const schema = z.object({
   META_VERIFY_TOKEN: z.preprocess(blank, z.string().min(8).optional()),  // you choose it; Meta echoes it when you save the webhook
   META_API_BASE: z.preprocess(blank, z.string().url().default('https://graph.facebook.com')),   // tests point this at a stand-in
   META_API_VERSION: z.preprocess(blank, z.string().regex(/^v\d+\.\d+$/).default('v21.0')),
+  META_WABA_ID: z.preprocess(blank, z.string().regex(/^\d{5,25}$/, 'digits only').optional()),   // WhatsApp Business Account id (Click-to-WhatsApp ad conversions)
   META_TEMPLATE_LANGUAGE: z.preprocess(blank, z.string().regex(/^[a-z]{2}(_[A-Z]{2})?$/).default('en')),
   WHATSAPP_RATE_PER_SECOND: z.coerce.number().min(0.1).max(50).default(5),
   // The campaign sender runs inside this process. Set to false to run it elsewhere.

@@ -61,6 +61,9 @@ import DemoRun from './pages/DemoRun';
 import DemoHours from './pages/DemoHours';
 import DemoMy from './pages/DemoMy';
 import PartnerReport from './pages/PartnerReport';
+import { CheckinPage, OwnerReportPage, ProgressPage, RenewPage } from './pages/GrowPublic';
+import DemoKeep from './pages/DemoKeep';
+import Highlights from './pages/Highlights';
 import Payroll from './pages/Payroll';
 import Certificates from './pages/Certificates';
 import MyCertificates from './pages/MyCertificates';
@@ -81,6 +84,10 @@ export default function App() {
   const loc = useLocation();
   // Pages that work without signing in (certificate check, password reset).
   if (loc.pathname === '/verify' || loc.pathname.startsWith('/verify/')) return <Routes><Route path="/verify/:code?" element={<VerifyCertificate />} /></Routes>;
+  if (loc.pathname.startsWith('/renew/')) return <Routes><Route path="/renew/:token" element={<RenewPage />} /></Routes>;
+  if (loc.pathname.startsWith('/week/')) return <Routes><Route path="/week/:token" element={<ProgressPage />} /></Routes>;
+  if (loc.pathname.startsWith('/checkin/')) return <Routes><Route path="/checkin/:token" element={<CheckinPage />} /></Routes>;
+  if (loc.pathname.startsWith('/owner-report/')) return <Routes><Route path="/owner-report/:token" element={<OwnerReportPage />} /></Routes>;
   if (loc.pathname.startsWith('/partner/')) return <Routes><Route path="/partner/:token" element={<PartnerReport />} /></Routes>;
   if (loc.pathname.startsWith('/robot/')) return <Routes><Route path="/robot/:token" element={<RobotShare />} /></Routes>;
   if (loc.pathname.startsWith('/book-demo/')) return <Routes><Route path="/book-demo/manage/:token" element={<DemoManage />} /><Route path="/book-demo/:slug" element={<DemoBooking />} /></Routes>;
@@ -107,6 +114,8 @@ export default function App() {
         <Route path="portfolio/review" element={<Guard perm="portfolio:review"><PortfolioReview /></Guard>} />
         <Route path="demo" element={<Guard perm="crm:read"><Demo /></Guard>} />
         <Route path="demo/calls" element={<Guard perm="crm:read"><DemoCalls /></Guard>} />
+        <Route path="demo/keep" element={<Guard perm="crm:read"><DemoKeep /></Guard>} />
+        <Route path="highlights" element={<Guard perm="classroom:manage"><Highlights /></Guard>} />
         <Route path="demo/hours" element={<Guard perm="demo:host"><DemoHours /></Guard>} />
         <Route path="demo/run/:slotId" element={<DemoRun />} />
         <Route path="demo/my" element={<Guard perm="demo:host"><DemoMy /></Guard>} />

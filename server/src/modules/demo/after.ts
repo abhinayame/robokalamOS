@@ -16,7 +16,8 @@ import { brandFor, sendPdf } from '../certificates/routes.js';
 import { CLOSED_STATUSES, createFollowUp, logCrmActivity, syncNextFollowUp } from '../crm/service.js';
 import { changeStatus } from '../crm/routes.js';
 import { rupees } from '../fees/money.js';
-import { parseManageToken } from './funnel.js';
+import { manageToken, parseManageToken } from './funnel.js';
+const trackLink = (id: string, what: 'kit' | 'review') => `${appUrl()}/api/public/demo/manage/${manageToken(id)}/${what}`;
 import { referralSummary } from './growth.js';
 
 /**
@@ -91,8 +92,11 @@ export async function afterBlocks(b: { id: string; org_id: string; learner_id: s
     const e = await enrolOffers(b.org_id, b.id, planOut.batches);
     planOut.enrol = e.offers; planOut.enrolment = e.enrolment;
     const fb = await queryOne(`SELECT b.feedback_score, o.google_review_url FROM demo_bookings b JOIN organizations o ON o.id = b.org_id WHERE b.id = $1`, [b.id]);
-    out.feedback = { score: fb?.feedback_score ?? null, review_url: fb?.feedback_score != null && Number(fb.feedback_score) >= 9 ? (fb?.google_review_url ?? null) : null };
+    out.feedback = { score: fb?.feedback_score ?? null, review_url: fb?.feedback_score != null && Number(fb.feedback_score) >= 9 && fb?.google_review_url ? trackLink(b.id, 'review') : null };
   }
+  // Phase 30: the kit the child used, so they can keep building at home (opened through a counted link)
+  const kit = await queryOne(`SELECT demo_kit_name, demo_kit_url, demo_kit_price FROM organizations WHERE id = $1`, [b.org_id]);
+  out.kit = kit?.demo_kit_url ? { name: kit.demo_kit_name || 'The robot kit', price: kit.demo_kit_price != null ? Number(kit.demo_kit_price) / 100 : null, url: trackLink(b.id, 'kit') } : null;
   out.share = { enabled: !!x?.share_enabled, url: shareUrl(b.id), has_photo: !!x?.robot_photo_id, certificate: cert ? { code: cert.code, verify_url: `${appUrl()}/verify/${cert.code}` } : null };
   return out;
 }

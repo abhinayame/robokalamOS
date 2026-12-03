@@ -17,7 +17,7 @@ import { publicBook } from './routes.js';
  * Replies are free-form messages inside the 24-hour window the parent just opened, so they need the WhatsApp Cloud API (Meta).
  * Returns true when the message was fully handled here (nothing for the counsellor to follow up).
  */
-export interface ChatMessage { phone: string; text: string; replyId?: string | null; name?: string | null }
+export interface ChatMessage { phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null }
 
 const norm = (s: string) => s.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9 ]+/g, ' ').trim().replace(/\s+/g, ' ');
 const CONFIRM = /^(yes|yes well be there|well be there|we will be there|ill be there|i will be there|yes coming|coming|we are coming|confirm|confirmed|ok|okay|sure)$/;
@@ -79,11 +79,14 @@ const endSession = (e164: string) => exec(`DELETE FROM wa_chat_sessions WHERE ph
 
 async function bot(m: ChatMessage, e164: string, o: any): Promise<boolean> {
   const t = norm(m.text);
+  // Phase 30: a parent who came from a Click-to-WhatsApp ad keeps that ad through the conversation, so the booking is credited to it
+  const prev = await getSession(e164);
+  const ad = m.adRef ?? (prev ? JSON.parse(String(prev.data || '{}')).ad ?? null : null);
   if (m.replyId?.startsWith('bk:')) {
     const slotId = m.replyId.slice(3);
     const s = await queryOne(`SELECT id, title, starts_at FROM demo_slots WHERE id = $1 AND org_id = $2 AND status = 'open'`, [slotId, o.id]);
     if (!s) { await sendSlots(e164, o, 'That time is no longer available.'); return true; }
-    await setSession(e164, o.id, 'child', { slot_id: s.id, name: m.name ?? null });
+    await setSession(e164, o.id, 'child', { slot_id: s.id, name: m.name ?? null, ad });
     await reply(e164, { type: 'text', text: `Great choice: ${s.title}, ${when(s.starts_at, o.timezone)}. What is your child's name? (Reply "exit" to stop.)` });
     return true;
   }
@@ -104,7 +107,7 @@ async function bot(m: ChatMessage, e164: string, o: any): Promise<boolean> {
       await endSession(e164);
       const parent = String(m.name ?? data.name ?? '').replace(/[^\p{L} .'-]/gu, '').trim().slice(0, 80);
       try {
-        const r = await publicBook(o, { slot_id: data.slot_id, child_name: data.child_name, parent_name: parent.length >= 2 ? parent : 'Parent', mobile: e164, email: null, grade: g, source: 'whatsapp', campaign: null, promo_code: null, invite: null, school: null, ad: null } as any, 'WhatsApp');
+        const r = await publicBook(o, { slot_id: data.slot_id, child_name: data.child_name, parent_name: parent.length >= 2 ? parent : 'Parent', mobile: e164, email: null, grade: g, source: data.ad ? 'whatsapp_ad' : 'whatsapp', campaign: data.ad?.headline ?? null, promo_code: null, invite: null, school: null, ad: data.ad ? { ctwa_clid: data.ad.ctwa_clid ?? null, ad_id: data.ad.ad_id ?? null } : null } as any, 'WhatsApp');
         const first = String(data.child_name).split(' ')[0];
         await reply(e164, { type: 'text', text: r.status === 'pending_payment' && r.pay_url
           ? `Almost done! Pay ${rupee(r.price * 100)} here to confirm ${first}'s seat: ${r.pay_url}\nThe seat is held for a short time. You'll get the confirmation here as soon as it is paid.`
@@ -125,6 +128,7 @@ async function bot(m: ChatMessage, e164: string, o: any): Promise<boolean> {
       await reply(e164, { type: 'text', text: `Hello from ${o.brand_app_name || o.name}! 👋 ${String(live.child).split(/\s+/)[0]} is booked for ${live.title} on ${when(live.starts_at, o.timezone)}. Your booking details: ${manageUrl(live.id)}\nTo book for another child, reply "Book".` });
       return true;
     }
+    if (ad) await setSession(e164, o.id, 'pick', { ad });
     await sendSlots(e164, o, `Hello from ${o.brand_app_name || o.name}! 👋`); return true;
   }
   return false;

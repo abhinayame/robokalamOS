@@ -87,8 +87,10 @@ describe('owner summary and trainer digests', () => {
     const s = (await admin.get('/api/demo/weekly-summary')).body.data;
     expect(s).toMatchObject({ booked: 2 }); expect(s.next_week).toBeDefined();
     expect((await t1.post('/api/demo/weekly-summary/send')).status).toBe(403);
-    mail.sent = []; expect((await admin.post('/api/demo/weekly-summary/send')).body.data.sent).toBe(1);
-    await drain(); const m = mail.sent.find((x) => x.to === 'owner@robo.test'); expect(m?.subject).toContain('demo week'); expect(m?.text).toContain('seats booked');
+    expect((await admin.post('/api/demo/weekly-summary/send')).body.data.sent).toBe(1);
+    // read the queued e-mail itself: other test files drain the shared outbox with their own fake mailbox
+    const m = await queryOne(`SELECT subject, body_text FROM email_outbox WHERE org_id = $1 AND to_email = 'owner@robo.test' AND subject LIKE '%demo week%' ORDER BY created_at DESC LIMIT 1`, [w.orgId]);
+    expect(m?.subject).toContain('demo week'); expect(m?.body_text).toContain('seats booked');
   });
   it('e-mails each trainer the evening before about sessions with children', async () => {
     const s3 = (await admin.post('/api/demo/slots', { title: 'Tomorrow robot', starts_at: iso(26 * H), ends_at: iso(27 * H), capacity: 5, host_user_id: w.teachers.t1.id })).body.data.id;
