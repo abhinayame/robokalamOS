@@ -19,3 +19,6 @@ export const whenLabel = (iso: string) => { const p = dayParts(iso); return `${p
 export const rupee = (v: number | string) => `₹${Number(v).toLocaleString('en-IN')}`;
 export const bandOf = (s: { grade_min?: number | null; grade_max?: number | null }) =>
   s.grade_min && s.grade_max ? `Grades ${s.grade_min}–${s.grade_max}` : s.grade_min ? `Grade ${s.grade_min}+` : s.grade_max ? `Up to grade ${s.grade_max}` : '';
+
+/** The languages bots can speak (Phase 37). */
+export const LANG_LABEL: Record<string, string> = { en: 'English', te: 'తెలుగు Telugu', hi: 'हिंदी Hindi' };

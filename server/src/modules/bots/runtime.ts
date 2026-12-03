@@ -11,12 +11,14 @@ import { createPayLink } from '../fees/paylinks.js';
 import { isConfigured as paymentsConfigured } from '../fees/razorpay.js';
 import { definitionSchema, run, triggers, type Action, type Definition, type Result, type State } from './engine.js';
 import { channelOf, isSocial, sendMessenger } from './messenger.js';
+import { detectLang, langCommand, saveMedia, type PreparedMedia } from './media.js';
+import { createHash } from 'node:crypto';
 
 /**
  * Phase 31 / 32: running bots on real messages (WhatsApp, Instagram, Facebook), the conversation log, the team inbox (assignment, alerts)
  * and the hand-over to people. Called after STOP/START and the confirm buttons, so bots never get in the way of opt-outs.
  */
-export interface Incoming { phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: unknown }
+export interface Incoming { phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: unknown; media?: PreparedMedia | null }
 interface Org { id: string; name: string; brand_app_name?: string | null; slug?: string; timezone?: string; demo_ai_facts?: string | null }
 
 const summary = (m: SessionMessage) => m.type === 'text' ? m.text : m.type === 'flow' ? `${m.body}\n[form: ${m.button}]` : m.type === 'media' ? `[${m.kind}] ${m.caption ?? m.url}` : m.type === 'buttons' ? `${m.body}\n[${m.buttons.map((b) => b.title).join(' | ')}]` : `${m.body}\n[${m.rows.map((r) => r.title).join(' | ')}]`;
@@ -64,26 +66,44 @@ export async function noteIncoming(orgId: string, m: Incoming) {
   const name = m.name ? String(m.name).slice(0, 80) : null;
   const r: any = await exec(`INSERT INTO wa_contacts (org_id, phone, name, last_in_at, unread, channel) VALUES ($1,$2,$3,NOW(3),1,$4)
       ON DUPLICATE KEY UPDATE name = COALESCE(VALUES(name), name), last_in_at = NOW(3), unread = unread + 1`, [orgId, m.phone, name, channelOf(m.phone)]);
-  await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body) VALUES ($1,$2,'in',$3)`, [orgId, m.phone, String(m.text).slice(0, 4000)]);
+  const mediaId = m.media ? await saveMedia(orgId, m.phone, m.media).catch((e) => { logger.warn({ err: e }, 'media not saved'); return null; }) : null;
+  await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, media_id) VALUES ($1,$2,'in',$3,$4)`, [orgId, m.phone, String(m.text).slice(0, 4000), mediaId]);
+  // Phase 37: the language they write in (Telugu / Hindi script, a voice note, or "Telugu" / "Hindi" / "English") picks the bots they get
+  const lang = langCommand(m.text) ?? detectLang(m.text) ?? (m.media?.transcriptLang === 'te' || m.media?.transcriptLang === 'hi' ? m.media.transcriptLang : null);
+  if (lang) await exec(`UPDATE wa_contacts SET lang = $3 WHERE org_id = $1 AND phone = $2`, [orgId, m.phone, lang]);
   const first = Number(r?.affectedRows ?? 0) === 1;
   const c = await queryOne(`SELECT c.paused_until > NOW(3) AS paused, c.assigned_to, o.inbox_auto_assign FROM wa_contacts c JOIN organizations o ON o.id = c.org_id WHERE c.org_id = $1 AND c.phone = $2`, [orgId, m.phone]);
   if (first && c && !c.assigned_to && c.inbox_auto_assign) { const a = (await counsellorFor(orgId, m.phone)) ?? (await nextAgent(orgId)); if (a) await assign(orgId, m.phone, a, { why: 'New chat' }); }
   else if (c?.assigned_to && c.paused) await pushTo([c.assigned_to], `💬 ${name ?? m.phone}`, String(m.text).slice(0, 120), `/bots/inbox?c=${encodeURIComponent(m.phone)}`);   // they are waiting for a person
   return { first, paused: !!c?.paused };
 }
+/** Phase 37: a photo or file with no words goes to the team (no bot answers it); the person the chat is assigned to gets a push. */
+export async function mediaForTeam(orgId: string, phone: string, what: string) {
+  const c = await queryOne(`SELECT name, assigned_to FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
+  if (c?.assigned_to) await pushTo([c.assigned_to], `${what} from ${c.name ?? phone}`, 'Open the WhatsApp inbox', `/bots/inbox?c=${encodeURIComponent(phone)}`);
+}
 
 // ------------------------------------------------------------------ flows
-interface FlowRow { id: string; name: string; trigger_type: string; keywords: string[]; match_mode: string; definition: Definition; priority: number; active?: boolean }
+interface FlowRow { id: string; name: string; trigger_type: string; keywords: string[]; match_mode: string; definition: Definition; priority: number; active?: boolean; lang: string; ab?: Definition | null; ab_split?: number; ab_started_at?: unknown; variant?: 'A' | 'B' | null }
+const FLOW_COLS = 'id, name, trigger_type, keywords, match_mode, definition, priority, lang, ab_definition, ab_split, ab_started_at';
+const parseDef = (v: unknown) => { try { const d = definitionSchema.safeParse(typeof v === 'string' ? JSON.parse(v) : v); return d.success ? d.data : null; } catch { return null; } };
 const parseFlow = (r: any): FlowRow | null => {
-  const d = definitionSchema.safeParse(typeof r.definition === 'string' ? JSON.parse(r.definition) : r.definition);
-  return d.success ? { ...r, keywords: typeof r.keywords === 'string' ? JSON.parse(r.keywords || '[]') : r.keywords ?? [], definition: d.data } : null;   // a broken flow is skipped, never half-run
+  const d = parseDef(r.definition); if (!d) return null;                              // a broken flow is skipped, never half-run
+  const ab = r.ab_definition && Number(r.ab_split) > 0 ? parseDef(r.ab_definition) : null;
+  return { ...r, lang: r.lang ?? 'en', keywords: typeof r.keywords === 'string' ? JSON.parse(r.keywords || '[]') : r.keywords ?? [], definition: d, ab, ab_split: ab ? Number(r.ab_split) : 0, variant: null };
 };
+/** Phase 37: the version of a bot a conversation gets. B for the test's share of new conversations (the same person always gets the same one). */
+export function pickVariant(flow: { id: string; ab_started_at?: unknown }, phone: string, split: number): 'A' | 'B' {
+  const h = createHash('sha256').update(`${flow.id}:${String(flow.ab_started_at ?? '')}:${phone}`).digest().readUInt16BE(0) % 100;
+  return h < split ? 'B' : 'A';
+}
+const withVariant = (f: FlowRow, v: string | null | undefined): FlowRow => (v === 'B' && f.ab ? { ...f, definition: f.ab, variant: 'B' } : { ...f, variant: f.ab ? 'A' : (v === 'A' ? 'A' : null) });
 async function activeFlows(orgId: string): Promise<FlowRow[]> {
-  const rows = await query(`SELECT id, name, trigger_type, keywords, match_mode, definition, priority FROM wa_flows WHERE org_id = $1 AND active = TRUE ORDER BY priority DESC, created_at`, [orgId]);
+  const rows = await query(`SELECT ${FLOW_COLS} FROM wa_flows WHERE org_id = $1 AND active = TRUE ORDER BY priority DESC, created_at`, [orgId]);
   return rows.map(parseFlow).filter(Boolean) as FlowRow[];
 }
-const event = (orgId: string, flowId: string | null, phone: string, kind: string, step: string | null = null, detail: string | null = null) =>
-  exec(`INSERT INTO wa_flow_events (org_id, flow_id, step_id, phone, kind, detail) VALUES ($1,$2,$3,$4,$5,$6)`, [orgId, flowId, step, phone, kind, detail ? detail.slice(0, 300) : null]).catch(() => undefined);
+const event = (orgId: string, flowId: string | null, phone: string, kind: string, step: string | null = null, detail: string | null = null, variant: string | null = null) =>
+  exec(`INSERT INTO wa_flow_events (org_id, flow_id, step_id, phone, kind, detail, variant) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [orgId, flowId, step, phone, kind, detail ? detail.slice(0, 300) : null, variant]).catch(() => undefined);
 export const logUnmatched = (orgId: string, phone: string, text: string) => event(orgId, null, phone, 'unmatched', null, text);
 
 /** Is it within the school's office hours right now (in its time zone)? */
@@ -100,31 +120,36 @@ async function baseVars(o: Org, phone: string, name?: string | null) {
   const office = isOfficeHours(org ?? {});
   const known = isSocial(phone) ? null : await queryOne(`SELECT 1 AS x FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id
       JOIN learner_batch_memberships m ON m.learner_id = l.id AND m.status = 'active' WHERE l.org_id = $1 AND pa.mobile = $2 AND l.deleted_at IS NULL LIMIT 1`, [o.id, phone]);
-  return { name: String(name ?? '').split(/\s+/)[0] || 'there', phone, org: o.brand_app_name || o.name, _known: known ? '1' : '0', _office: office ? '1' : '0', _flows: !isSocial(phone) && metaReady() ? '1' : '0' };
+  const lang = (await queryOne(`SELECT lang FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [o.id, phone]))?.lang ?? 'en';
+  return { name: String(name ?? '').split(/\s+/)[0] || 'there', phone, org: o.brand_app_name || o.name, _known: known ? '1' : '0', _office: office ? '1' : '0', _flows: !isSocial(phone) && metaReady() ? '1' : '0', _lang: String(lang) };
 }
 
-async function saveSession(o: Org, phone: string, flowId: string, st: State | null, resumeAt: Date | null) {
+async function saveSession(o: Org, phone: string, flowId: string, st: State | null, resumeAt: Date | null, variant: string | null = null) {
   if (!st) return exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [phone]);
-  return exec(`INSERT INTO wa_flow_sessions (phone, org_id, flow_id, step_id, vars, tries, resume_at, enter_step) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-      ON DUPLICATE KEY UPDATE org_id = VALUES(org_id), flow_id = VALUES(flow_id), step_id = VALUES(step_id), vars = VALUES(vars), tries = VALUES(tries), resume_at = VALUES(resume_at), enter_step = VALUES(enter_step), updated_at = NOW(3)`,
-    [phone, o.id, flowId, st.step, JSON.stringify(st.vars), st.tries, resumeAt, !!st.enter]);
+  return exec(`INSERT INTO wa_flow_sessions (phone, org_id, flow_id, step_id, vars, tries, resume_at, enter_step, variant) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      ON DUPLICATE KEY UPDATE org_id = VALUES(org_id), flow_id = VALUES(flow_id), step_id = VALUES(step_id), vars = VALUES(vars), tries = VALUES(tries), resume_at = VALUES(resume_at), enter_step = VALUES(enter_step), variant = VALUES(variant), updated_at = NOW(3)`,
+    [phone, o.id, flowId, st.step, JSON.stringify(st.vars), st.tries, resumeAt, !!st.enter, variant]);
 }
 
 /** Run one flow from a state; keeps going through actions that answer straight away (fees, AI …); a wait stores when to carry on. */
 async function execute(o: Org, phone: string, flow: FlowRow, state: State | null, input: { text: string; replyId?: string | null }, base: Record<string, string>, depth = 0): Promise<void> {
   if (depth > 5) return;                                                         // jump loops stop here
-  if (!state) { await event(o.id, flow.id, phone, 'start'); await exec(`UPDATE wa_flows SET runs = runs + 1 WHERE id = $1`, [flow.id]); }
+  if (!state) {
+    if (flow.ab && !flow.variant) flow = withVariant(flow, pickVariant(flow, phone, flow.ab_split ?? 0));   // Phase 37: A/B test
+    await event(o.id, flow.id, phone, 'start', null, null, flow.variant ?? null); await exec(`UPDATE wa_flows SET runs = runs + 1 WHERE id = $1`, [flow.id]);
+  }
+  const v = flow.variant ?? null;
   let res: Result = run(flow.definition, state, input, base);
   for (let loop = 0; loop < 10; loop++) {
-    for (const s of res.visited) await event(o.id, flow.id, phone, 'step', s);
+    for (const s of res.visited) await event(o.id, flow.id, phone, 'step', s, null, v);
     for (const m of res.out) await send(phone, m as SessionMessage, { flowId: flow.id, orgId: o.id });
     let stop = false;
-    for (const a of res.actions) { await event(o.id, flow.id, phone, 'action', a.step ?? null, a.action); if (await doAction(o, phone, flow, a, depth)) stop = true; }
+    for (const a of res.actions) { await event(o.id, flow.id, phone, 'action', a.step ?? null, a.action, v); if (await doAction(o, phone, flow, a, depth)) stop = true; }
     if (stop) { await saveSession(o, phone, flow.id, null, null); return; }
-    if (typeof res.resume === 'number' && res.state) { await saveSession(o, phone, flow.id, res.state, new Date(Date.now() + res.resume * 1000)); return; }
+    if (typeof res.resume === 'number' && res.state) { await saveSession(o, phone, flow.id, res.state, new Date(Date.now() + res.resume * 1000), v); return; }
     if (res.resume === 'now' && res.state) { res = run(flow.definition, res.state, input, base); continue; }
-    if (!res.state && !res.actions.some((a) => a.action === 'handoff' || a.action === 'booking' || a.action === 'jump')) await event(o.id, flow.id, phone, 'finish');
-    await saveSession(o, phone, flow.id, res.state, null);
+    if (!res.state && !res.actions.some((a) => a.action === 'handoff' || a.action === 'booking' || a.action === 'jump')) await event(o.id, flow.id, phone, 'finish', null, null, v);
+    await saveSession(o, phone, flow.id, res.state, null, v);
     return;
   }
   await saveSession(o, phone, flow.id, null, null);
@@ -154,7 +179,7 @@ async function doAction(o: Org, phone: string, flow: FlowRow, a: Action, depth: 
       }
       case 'handoff': await handOff(o, phone, `${flow.name}${a.vars.last_message ? `: "${a.vars.last_message}"` : ''}`); return true;
       case 'jump': {
-        const r = await queryOne(`SELECT id, name, trigger_type, keywords, match_mode, definition, priority FROM wa_flows WHERE id = $1 AND org_id = $2 AND active = TRUE`, [String(a.params?.flow_id ?? ''), o.id]);
+        const r = await queryOne(`SELECT ${FLOW_COLS} FROM wa_flows WHERE id = $1 AND org_id = $2 AND active = TRUE`, [String(a.params?.flow_id ?? ''), o.id]);
         const f = r ? parseFlow(r) : null; if (!f) return true;
         await saveSession(o, phone, flow.id, null, null);
         await execute(o, phone, f, null, { text: a.vars.last_message ?? '' }, a.vars, depth + 1); return true;
@@ -259,32 +284,52 @@ export async function botsHandle(o: Org, m: Incoming, ctx: { first: boolean }, s
   const flows = await activeFlows(o.id); if (!flows.length) return false;
   const base = await baseVars(o, m.phone, m.name);
   const input = { text: m.text, replyId: m.replyId ?? null };
+  // Phase 37: among the bots that match, the one in the person's language wins (then English, then any)
+  const lang = base._lang || 'en';
+  const pick = (list: FlowRow[]) => list.find((f) => f.lang === lang) ?? list.find((f) => f.lang === 'en') ?? list[0];
   if (stage === 'fallback') {
-    const f = flows.find((x) => x.trigger_type === 'fallback'); if (!f) return false;
+    const f = pick(flows.filter((x) => x.trigger_type === 'fallback')); if (!f) return false;
     await execute(o, m.phone, f, null, input, base); return true;
   }
   const msg = { text: m.text, firstMessage: ctx.first, fromAd: !!m.adRef };
-  const starting = !/^(opt|fld|form):/.test(m.replyId ?? '') ? flows.find((f) => f.trigger_type !== 'fallback' && triggers(f, msg)) : undefined;
-  const sess = await queryOne(`SELECT flow_id, step_id, vars, tries, resume_at, enter_step FROM wa_flow_sessions WHERE phone = $1 AND org_id = $2 AND updated_at > DATE_SUB(NOW(3), INTERVAL 24 HOUR)`, [m.phone, o.id]);
+  const starting = !/^(opt|fld|form):/.test(m.replyId ?? '') ? pick(flows.filter((f) => f.trigger_type !== 'fallback' && triggers(f, msg))) : undefined;
+  const sess = await queryOne(`SELECT flow_id, step_id, vars, tries, resume_at, enter_step, variant FROM wa_flow_sessions WHERE phone = $1 AND org_id = $2 AND updated_at > DATE_SUB(NOW(3), INTERVAL 24 HOUR)`, [m.phone, o.id]);
   const inFlow = sess && !sess.resume_at ? flows.find((f) => f.id === sess.flow_id) : undefined;       // a bot that is only waiting a few minutes does not take the message
   if (inFlow && !(starting && starting.trigger_type === 'keyword' && starting.id !== inFlow.id)) {
-    await execute(o, m.phone, inFlow, { step: sess!.step_id, vars: { ...JSON.parse(String(sess!.vars || '{}')), ...base }, tries: Number(sess!.tries) }, input, base); return true;
+    await execute(o, m.phone, withVariant(inFlow, sess!.variant), { step: sess!.step_id, vars: { ...JSON.parse(String(sess!.vars || '{}')), ...base }, tries: Number(sess!.tries) }, input, base); return true;
   }
   if (starting) { await execute(o, m.phone, starting, null, input, base); return true; }
   return false;
 }
 
+/**
+ * Phase 37: a team member starts a bot for one person from the inbox (a fee reminder, a feedback survey, the enquiry questions …).
+ * WhatsApp only allows it while the 24-hour window is open. Any pause is lifted, so the bot can hear the answers.
+ */
+export async function startFlowFor(orgId: string, phone: string, flowId: string) {
+  const o = await queryOne(`SELECT id, name, brand_app_name, slug, timezone FROM organizations WHERE id = $1`, [orgId]);
+  const r = await queryOne(`SELECT ${FLOW_COLS} FROM wa_flows WHERE id = $1 AND org_id = $2 AND active = TRUE`, [flowId, orgId]);
+  const f = r ? parseFlow(r) : null;
+  if (!o || !f) return false;
+  const c = await queryOne(`SELECT name FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
+  await exec(`UPDATE wa_contacts SET paused_until = NULL WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
+  await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [phone]);
+  const base = await baseVars(o, phone, c?.name);
+  await execute(o, phone, f, null, { text: '' }, base);
+  return true;
+}
+
 /** The worker: carries on bots whose wait step is over. Runs every minute. */
 export async function runBotWaitsOnce() {
-  const due = await query(`SELECT s.phone, s.org_id, s.flow_id, s.step_id, s.vars, o.name, o.brand_app_name, o.slug, o.timezone, c.name AS contact_name, c.paused_until > NOW(3) AS paused
+  const due = await query(`SELECT s.phone, s.org_id, s.flow_id, s.step_id, s.vars, s.variant, o.name, o.brand_app_name, o.slug, o.timezone, c.name AS contact_name, c.paused_until > NOW(3) AS paused
       FROM wa_flow_sessions s JOIN organizations o ON o.id = s.org_id LEFT JOIN wa_contacts c ON c.org_id = s.org_id AND c.phone = s.phone
      WHERE s.resume_at IS NOT NULL AND s.resume_at <= NOW(3) ORDER BY s.resume_at LIMIT 100`);
   let n = 0;
   for (const d of due) {
     await exec(`UPDATE wa_flow_sessions SET resume_at = NULL WHERE phone = $1 AND resume_at IS NOT NULL`, [d.phone]);
     if (d.paused) { await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [d.phone]); continue; }
-    const r = await queryOne(`SELECT id, name, trigger_type, keywords, match_mode, definition, priority FROM wa_flows WHERE id = $1 AND active = TRUE`, [d.flow_id]);
-    const f = r ? parseFlow(r) : null; if (!f) { await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [d.phone]); continue; }
+    const r = await queryOne(`SELECT ${FLOW_COLS} FROM wa_flows WHERE id = $1 AND active = TRUE`, [d.flow_id]);
+    const f = r ? withVariant(parseFlow(r)!, d.variant) : null; if (!f) { await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [d.phone]); continue; }
     // the 24-hour window must still be open for a free-form message
     const open = await queryOne(`SELECT last_in_at > DATE_SUB(NOW(3), INTERVAL 24 HOUR) AS open FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [d.org_id, d.phone]);
     if (!open?.open) { await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [d.phone]); continue; }

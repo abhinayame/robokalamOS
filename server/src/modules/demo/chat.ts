@@ -17,7 +17,7 @@ import { publicBook } from './routes.js';
  * Replies are free-form messages inside the 24-hour window the parent just opened, so they need the WhatsApp Cloud API (Meta).
  * Returns true when the message was fully handled here (nothing for the counsellor to follow up).
  */
-export interface ChatMessage { phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null }
+export interface ChatMessage { phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null; media?: import('../bots/media.js').PreparedMedia | null; mediaOnly?: boolean }
 
 const norm = (s: string) => s.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9 ]+/g, ' ').trim().replace(/\s+/g, ' ');
 const CONFIRM = /^(yes|yes well be there|well be there|we will be there|ill be there|i will be there|yes coming|coming|we are coming|confirm|confirmed|ok|okay|sure)$/;
@@ -162,9 +162,10 @@ export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: bool
     const o = await botOrg(e164); if (!o) return { handled: false, replied: false };
     // Phase 31: the conversation log, the hand-over pause, and the bots built in the bot builder
     const bots = await import('../bots/runtime.js');
-    const incoming = { phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null };
+    const incoming = { phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null, media: m.media ?? null };
     const note = await bots.noteIncoming(o.id, incoming);
     if (note.paused) return { handled: false, replied: false, orgId: o.id };                 // a person is handling this chat
+    if (m.mediaOnly) { await bots.mediaForTeam(o.id, e164, m.text); return { handled: true, replied: false, orgId: o.id }; }   // Phase 37: a photo with no words is for the team
     const s = await getSession(e164);
     const midBooking = !!m.replyId?.startsWith('bk:') || (!!s && s.org_id === o.id && ['child', 'grade'].includes(s.step));
     if (o.demo_wa_bot && midBooking && await bot(m, e164, o)) return { handled: true, replied: true, orgId: o.id };

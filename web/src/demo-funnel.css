@@ -461,6 +461,13 @@
 .rkf-admin .rk-bub-btns button, .rkf-admin .rk-bub-list button { border: 0; border-top: 1px solid #eee; background: #fff; color: #027eb5; font-weight: 600; padding: 6px; cursor: pointer; font: inherit; font-size: 14px; }
 .rkf-admin .rk-bub-btns button:disabled { color: #9ab; cursor: default; }
 .rkf-admin .rk-bub-list { display: grid; border: 1px solid #eee; border-radius: 10px; overflow: hidden; }
+.rkf-admin .rk-media { display: grid; gap: 4px; justify-items: start; }
+.rkf-admin .rk-media-img { border: 0; padding: 0; background: none; cursor: zoom-in; line-height: 0; }
+.rkf-admin .rk-media-img img { display: block; max-height: 260px; border-radius: 8px; }
+.rkf-admin .rk-transcript { border-left: 3px solid rgba(0,0,0,.12); padding-left: 8px; }
+.rkf-admin .rk-media audio { width: 260px; max-width: 100%; height: 36px; }
+.rkf-admin .rk-media video { width: 260px; max-width: 100%; border-radius: 10px; }
+.rkf-admin .rk-bub:has(.rk-media) { min-width: 0; }
 .rkf-admin .rk-sim-input { display: flex; gap: 6px; padding: 8px; background: #f0f0f0; }
 .rkf-admin .rk-sim-input input { flex: 1; border: 0; border-radius: 999px; padding: 9px 14px; font: inherit; font-size: 14px; min-width: 0; }
 .rkf-admin .rk-sim-input button { border: 0; border-radius: 50%; width: 40px; height: 40px; background: #00a884; color: #fff; font-size: 16px; cursor: pointer; }

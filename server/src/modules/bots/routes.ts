@@ -13,6 +13,7 @@ import { definitionSchema, run, stepSchema, type Result, type State } from './en
 import { assign, logOut, send } from './runtime.js';
 import { TEMPLATES } from './templates.js';
 import { sequencesRouter } from './sequences.js';
+import { labRouter, snapshot } from './lab.js';
 import { teamRouter } from './team.js';
 
 /**
@@ -22,18 +23,18 @@ import { teamRouter } from './team.js';
 const router = Router();
 router.use(requireOrg, requireAnyPerm('comms:manage', 'crm:read'));
 const build = requirePerm('comms:manage');
-const TRIGGERS = ['keyword', 'first_message', 'ad', 'fallback'] as const;
+const TRIGGERS = ['keyword', 'first_message', 'ad', 'fallback', 'manual'] as const;   // manual (Phase 37): only started by staff from the inbox
 const flowBody = z.object({
   name: z.string().trim().min(2, 'Name the bot.').max(120), description: z.string().trim().max(300).nullish(),
   trigger_type: z.enum(TRIGGERS), keywords: z.array(z.string().trim().min(1).max(60)).max(40).default([]), match_mode: z.enum(['exact', 'contains']).default('exact'),
-  priority: z.number().int().min(-100).max(100).default(0), definition: definitionSchema, active: z.boolean().optional(),
+  priority: z.number().int().min(-100).max(100).default(0), definition: definitionSchema, active: z.boolean().optional(), lang: z.enum(['en', 'te', 'hi']).default('en'),
 }).refine((b) => b.trigger_type !== 'keyword' || b.keywords.length > 0, { message: 'Add at least one keyword.', path: ['keywords'] });
-const shape = (r: any) => ({ ...r, active: !!r.active, keywords: typeof r.keywords === 'string' ? JSON.parse(r.keywords || '[]') : r.keywords ?? [], definition: typeof r.definition === 'string' ? JSON.parse(r.definition) : r.definition, runs: Number(r.runs) });
+const shape = (r: any) => ({ ...r, ab_definition: r.ab_definition ? JSON.parse(r.ab_definition) : null, ab_split: Number(r.ab_split ?? 0), active: !!r.active, keywords: typeof r.keywords === 'string' ? JSON.parse(r.keywords || '[]') : r.keywords ?? [], definition: typeof r.definition === 'string' ? JSON.parse(r.definition) : r.definition, runs: Number(r.runs) });
 async function own(req: any, id: string) {
   const f = await queryOne(`SELECT * FROM wa_flows WHERE id = $1 AND org_id = $2`, [id, orgIdOf(req)]); if (!f) throw notFound('Bot'); return shape(f);
 }
 
-router.get('/templates', wrap(async (_req, res) => ok(res, TEMPLATES.map((t) => ({ key: t.key, name: t.name, description: t.description, icon: t.icon, trigger_type: t.trigger_type, keywords: t.keywords, steps: t.definition.steps.length })))));
+router.get('/templates', wrap(async (_req, res) => ok(res, TEMPLATES.map((t) => ({ key: t.key, name: t.name, description: t.description, icon: t.icon, trigger_type: t.trigger_type, keywords: t.keywords, lang: t.lang ?? 'en', steps: t.definition.steps.length })))));
 router.get('/flows', wrap(async (req, res) => {
   const rows = await query(`SELECT * FROM wa_flows WHERE org_id = $1 ORDER BY active DESC, priority DESC, created_at`, [orgIdOf(req)]);
   ok(res, { flows: rows.map(shape), replies_possible: sessionReplies() });
@@ -43,18 +44,20 @@ router.post('/flows', build, wrap(async (req, res) => {
   const orgId = orgIdOf(req); const id = newId();
   const t = req.body?.template_key ? TEMPLATES.find((x) => x.key === String(req.body.template_key)) : null;
   if (req.body?.template_key && !t) throw badRequest('Unknown template.');
-  const b = t ? { name: t.name, description: t.description, trigger_type: t.trigger_type, keywords: t.keywords, match_mode: t.match_mode, priority: t.priority, definition: t.definition }
+  const b = t ? { name: t.name, description: t.description, trigger_type: t.trigger_type, keywords: t.keywords, match_mode: t.match_mode, priority: t.priority, definition: t.definition, lang: t.lang ?? 'en' }
     : parse(flowBody, { name: 'New bot', trigger_type: 'keyword', keywords: ['hello'], definition: { steps: [{ id: 'start', type: 'message', text: 'Hi {name}! 👋', next: null }] }, ...req.body });
-  await exec(`INSERT INTO wa_flows (id, org_id, name, description, trigger_type, keywords, match_mode, definition, active, priority, template_key, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,FALSE,$9,$10,$11)`,
-    [id, orgId, b.name, b.description ?? null, b.trigger_type, JSON.stringify(b.keywords), b.match_mode, JSON.stringify(b.definition), b.priority, t?.key ?? null, req.user!.id]);
+  await exec(`INSERT INTO wa_flows (id, org_id, name, description, trigger_type, keywords, match_mode, definition, active, priority, template_key, created_by, lang) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,FALSE,$9,$10,$11,$12)`,
+    [id, orgId, b.name, b.description ?? null, b.trigger_type, JSON.stringify(b.keywords), b.match_mode, JSON.stringify(b.definition), b.priority, t?.key ?? null, req.user!.id, b.lang]);
   await audit({ orgId, actor: req.user, action: 'bot.created', entityType: 'wa_flow', entityId: id, next: { name: b.name, template: t?.key ?? null }, req });
   ok(res, { id }, undefined, 201);
 }));
 router.put('/flows/:id', build, wrap(async (req, res) => {
   const f = await own(req, parse(uuid, req.params.id)); const b = parse(flowBody, req.body);
-  if (b.active && b.trigger_type === 'fallback') await exec(`UPDATE wa_flows SET active = FALSE WHERE org_id = $1 AND trigger_type = 'fallback' AND id <> $2`, [orgIdOf(req), f.id]);   // one fallback at a time
-  await exec(`UPDATE wa_flows SET name = $2, description = $3, trigger_type = $4, keywords = $5, match_mode = $6, definition = $7, priority = $8, active = COALESCE($9, active) WHERE id = $1`,
-    [f.id, b.name, b.description ?? null, b.trigger_type, JSON.stringify(b.keywords), b.match_mode, JSON.stringify(b.definition), b.priority, b.active ?? null]);
+  if (b.active && b.trigger_type === 'fallback') await exec(`UPDATE wa_flows SET active = FALSE WHERE org_id = $1 AND trigger_type = 'fallback' AND lang = $3 AND id <> $2`, [orgIdOf(req), f.id, b.lang]);   // one fallback per language
+  const changed = JSON.stringify([f.name, f.trigger_type, f.keywords, f.match_mode, f.priority, f.lang, f.definition]) !== JSON.stringify([b.name, b.trigger_type, b.keywords, b.match_mode, b.priority, b.lang, b.definition]);
+  if (changed) await snapshot(f, 'Before edit', req.user!.id);                                // Phase 37: every change can be undone
+  await exec(`UPDATE wa_flows SET name = $2, description = $3, trigger_type = $4, keywords = $5, match_mode = $6, definition = $7, priority = $8, active = COALESCE($9, active), lang = $10 WHERE id = $1`,
+    [f.id, b.name, b.description ?? null, b.trigger_type, JSON.stringify(b.keywords), b.match_mode, JSON.stringify(b.definition), b.priority, b.active ?? null, b.lang]);
   await audit({ orgId: orgIdOf(req), actor: req.user, action: 'bot.updated', entityType: 'wa_flow', entityId: f.id, next: { name: b.name, steps: b.definition.steps.length, active: b.active }, req });
   ok(res, { saved: true });
 }));
@@ -76,20 +79,20 @@ router.post('/flows/:id/active', build, wrap(async (req, res) => {
   const f = await own(req, parse(uuid, req.params.id)); const on = parse(z.object({ active: z.boolean() }), req.body).active;
   if (on) { const d = definitionSchema.safeParse(f.definition); if (!d.success) throw badRequest(d.error.issues[0]?.message ?? 'Fix the bot before switching it on.'); }
   if (on && /\[Edit:/i.test(JSON.stringify(f.definition))) throw conflict('Some answers still say [Edit: …]. Fill them in before switching the bot on.', 'NEEDS_EDIT');
-  if (on && f.trigger_type === 'fallback') await exec(`UPDATE wa_flows SET active = FALSE WHERE org_id = $1 AND trigger_type = 'fallback' AND id <> $2`, [orgIdOf(req), f.id]);
+  if (on && f.trigger_type === 'fallback') await exec(`UPDATE wa_flows SET active = FALSE WHERE org_id = $1 AND trigger_type = 'fallback' AND lang = $3 AND id <> $2`, [orgIdOf(req), f.id, f.lang]);
   await exec(`UPDATE wa_flows SET active = $2 WHERE id = $1`, [f.id, on]);
   await audit({ orgId: orgIdOf(req), actor: req.user, action: on ? 'bot.switched_on' : 'bot.switched_off', entityType: 'wa_flow', entityId: f.id, req });
   ok(res, { active: on });
 }));
 router.post('/flows/:id/duplicate', build, wrap(async (req, res) => {
   const f = await own(req, parse(uuid, req.params.id)); const id = newId();
-  await exec(`INSERT INTO wa_flows (id, org_id, name, description, trigger_type, keywords, match_mode, definition, active, priority, template_key, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,FALSE,$9,$10,$11)`,
-    [id, f.org_id, `${f.name} (copy)`.slice(0, 120), f.description, f.trigger_type, JSON.stringify(f.keywords), f.match_mode, JSON.stringify(f.definition), f.priority, f.template_key, req.user!.id]);
+  await exec(`INSERT INTO wa_flows (id, org_id, name, description, trigger_type, keywords, match_mode, definition, active, priority, template_key, created_by, lang) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,FALSE,$9,$10,$11,$12)`,
+    [id, f.org_id, `${f.name} (copy)`.slice(0, 120), f.description, f.trigger_type, JSON.stringify(f.keywords), f.match_mode, JSON.stringify(f.definition), f.priority, f.template_key, req.user!.id, f.lang]);
   ok(res, { id }, undefined, 201);
 }));
 router.delete('/flows/:id', build, wrap(async (req, res) => {
   const f = await own(req, parse(uuid, req.params.id));
-  await exec(`DELETE FROM wa_flow_sessions WHERE flow_id = $1`, [f.id]); await exec(`DELETE FROM wa_flows WHERE id = $1`, [f.id]);
+  await exec(`DELETE FROM wa_flow_sessions WHERE flow_id = $1`, [f.id]); await exec(`DELETE FROM wa_flow_versions WHERE flow_id = $1`, [f.id]); await exec(`DELETE FROM wa_flows WHERE id = $1`, [f.id]);
   await audit({ orgId: orgIdOf(req), actor: req.user, action: 'bot.deleted', entityType: 'wa_flow', entityId: f.id, previous: { name: f.name }, req });
   ok(res, { deleted: true });
 }));
@@ -128,9 +131,10 @@ router.get('/inbox', wrap(async (req, res) => {
 }));
 router.get('/inbox/:phone', wrap(async (req, res) => {
   const phone = parse(z.string().regex(phoneRe), String(req.params.phone)); const orgId = orgIdOf(req);
-  const c = await queryOne(`SELECT c.phone, c.name, c.channel, c.last_in_at, c.paused_until, c.paused_until > NOW(3) AS paused, c.assigned_to, u.full_name AS assignee, c.labels, c.intent FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to WHERE c.org_id = $1 AND c.phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
+  const c = await queryOne(`SELECT c.phone, c.name, c.channel, c.lang, c.last_in_at, c.paused_until, c.paused_until > NOW(3) AS paused, c.assigned_to, u.full_name AS assignee, c.labels, c.intent FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to WHERE c.org_id = $1 AND c.phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
   const notes = await query(`SELECT n.id, n.body, n.created_at, u.full_name AS by_user FROM wa_notes n JOIN users u ON u.id = n.user_id WHERE n.org_id = $1 AND n.phone = $2 ORDER BY n.created_at DESC LIMIT 50`, [orgId, phone]);
-  const msgs = await query(`SELECT w.id, w.direction, w.body, w.created_at, f.name AS bot, u.full_name AS by_user FROM wa_conversation w LEFT JOIN wa_flows f ON f.id = w.flow_id LEFT JOIN users u ON u.id = w.by_user_id
+  const msgs = await query(`SELECT w.id, w.direction, w.body, w.created_at, f.name AS bot, u.full_name AS by_user, w.media_id, md.kind AS media_kind, md.mime_type AS media_mime, md.size_bytes AS media_size, md.file_name AS media_name, md.transcript, md.status AS media_status
+      FROM wa_conversation w LEFT JOIN wa_flows f ON f.id = w.flow_id LEFT JOIN users u ON u.id = w.by_user_id LEFT JOIN wa_media md ON md.id = w.media_id
       WHERE w.org_id = $1 AND w.phone = $2 ORDER BY w.id DESC LIMIT 200`, [orgId, phone]);
   await exec(`UPDATE wa_contacts SET unread = 0 WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
   ok(res, { contact: { ...c, paused: !!c.paused, labels: c.labels ? JSON.parse(c.labels) : [], open: !!c.last_in_at && new Date(c.last_in_at).getTime() > Date.now() - 24 * 3600_000 }, messages: msgs.reverse(), notes });
@@ -303,6 +307,7 @@ router.post('/broadcasts/:id/resend-unread', campaignPerm, wrap(async (req, res)
 }));
 
 router.use(teamRouter);
+router.use(labRouter);
 router.use(sequencesRouter);
 
 export default router;

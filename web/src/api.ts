@@ -93,6 +93,12 @@ export const api = {
     return json<{ data: T; meta?: any }>(res);
   },
   /** GET a protected file (PDF receipt, CSV) with the session; open it in a tab or save it. */
+  /** A file as an object URL (for <img>/<audio> that need the session and org headers). The caller revokes it. */
+  async blobUrl(url: string) {
+    const res = await raw('GET', url);
+    if (!res.ok) await json(res);
+    return URL.createObjectURL(await res.blob());
+  },
   async getFile(url: string, filename: string, inline = false) {
     const res = await raw('GET', url);
     if (!res.ok) await json(res);

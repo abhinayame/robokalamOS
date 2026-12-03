@@ -4,7 +4,7 @@ import type { Definition } from './engine.js';
  * Ready-made bots to start from. Text in [square brackets] is for the school to fill in before switching a bot on.
  * Saved answers used by the actions: child_name, grade, interest, parent_name, email, message (see the enquiry action).
  */
-export interface BotTemplate { key: string; name: string; description: string; icon: string; trigger_type: 'keyword' | 'first_message' | 'ad' | 'fallback'; keywords: string[]; match_mode: 'exact' | 'contains'; priority: number; definition: Definition }
+export interface BotTemplate { key: string; name: string; description: string; icon: string; trigger_type: 'keyword' | 'first_message' | 'ad' | 'fallback' | 'manual'; keywords: string[]; match_mode: 'exact' | 'contains'; priority: number; lang?: 'en' | 'te' | 'hi'; definition: Definition }
 
 export const TEMPLATES: BotTemplate[] = [
   {
@@ -130,6 +130,97 @@ export const TEMPLATES: BotTemplate[] = [
       { id: 'book', type: 'action', name: 'Start booking', action: 'booking', text: null, next: null },
       { id: 'courses', type: 'message', name: 'Courses', text: 'Reply "courses" to tell us about your child, or "fees" for quick answers.', next: null },
       { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'A counsellor will reply here shortly. 🙂', next: null },
+    ] },
+  },
+  // ---------------------------------------------------------------- Phase 37: Telugu and Hindi. Same keywords as the English bots: the person's language picks the bot.
+  {
+    key: 'welcome_menu_te', icon: '👋', name: 'Welcome menu (తెలుగు)', priority: 10, lang: 'te',
+    description: 'The welcome menu in Telugu, for people who write in Telugu (or send "Telugu"). Book a workshop, courses and fees, or talk to a person.',
+    trigger_type: 'keyword', keywords: ['hi', 'hello', 'hey', 'menu', 'start', 'namaste', 'నమస్కారం', 'నమస్తే', 'హాయ్', 'హలో', 'తెలుగు', 'telugu'], match_mode: 'exact',
+    definition: { steps: [
+      { id: 'welcome', type: 'buttons', name: 'Main menu', text: 'నమస్కారం {name}! 👋 {org} కి స్వాగతం. పిల్లల కోసం రోబోటిక్స్, కోడింగ్, AI క్లాసులు నిర్వహిస్తాం. మీకు ఏం కావాలి?',
+        options: [{ label: 'వర్క్‌షాప్ బుక్', next: 'book' }, { label: 'కోర్సులు & ఫీజు', next: 'courses' }, { label: 'మాతో మాట్లాడండి', next: 'human' }] },
+      { id: 'book', type: 'action', name: 'Start booking', action: 'booking', text: null, next: null },
+      { id: 'courses', type: 'list', name: 'Courses', text: 'దేని గురించి తెలుసుకోవాలి?', button: 'ఎంచుకోండి',
+        options: [{ label: 'రోబోటిక్స్ కోర్సులు', next: 'robotics' }, { label: 'కోడింగ్ & AI', next: 'coding' }, { label: 'ఫీజు', next: 'fees' }, { label: 'టైమింగ్స్ & చిరునామా', next: 'where' }] },
+      { id: 'robotics', type: 'message', name: 'Robotics answer', text: '🤖 రోబోటిక్స్: పిల్లలు నిజమైన రోబోట్‌లను తయారు చేసి, కోడ్ చేస్తారు. [Edit: స్థాయిలు, తరగతులు, వ్యవధి]', next: 'more' },
+      { id: 'coding', type: 'message', name: 'Coding answer', text: '💻 కోడింగ్ & AI: బ్లాక్ కోడింగ్ నుండి Python, చిన్న AI ప్రాజెక్టుల వరకు. [Edit: స్థాయిలు, తరగతులు, వ్యవధి]', next: 'more' },
+      { id: 'fees', type: 'message', name: 'Fees answer', text: '💰 మొదటి రోబో వర్క్‌షాప్ ₹299. [Edit: కోర్సు ఫీజు, వాయిదాలు]', next: 'more' },
+      { id: 'where', type: 'message', name: 'Where answer', text: '📍 [Edit: మీ సెంటర్ చిరునామా, Google Maps లింక్] సోమవారం నుండి శనివారం, ఉదయం 9 నుండి సాయంత్రం 7 వరకు.', next: 'more' },
+      { id: 'more', type: 'buttons', name: 'Anything else?', text: 'ఇంకా ఏమైనా?', options: [{ label: 'వర్క్‌షాప్ బుక్', next: 'book' }, { label: 'మాతో మాట్లాడండి', next: 'human' }, { label: 'వద్దు, ధన్యవాదాలు', next: 'bye' }] },
+      { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'సరే! మా కౌన్సెలర్ త్వరలో ఇక్కడ మీకు మెసేజ్ చేస్తారు. 🙂', next: null },
+      { id: 'bye', type: 'end', name: 'Goodbye', text: 'ధన్యవాదాలు! ఎప్పుడైనా "Hi" అని మెసేజ్ చేయండి. 🤖' },
+    ] },
+  },
+  {
+    key: 'welcome_menu_hi', icon: '👋', name: 'Welcome menu (हिंदी)', priority: 10, lang: 'hi',
+    description: 'The welcome menu in Hindi, for people who write in Hindi (or send "Hindi"). Book a workshop, courses and fees, or talk to a person.',
+    trigger_type: 'keyword', keywords: ['hi', 'hello', 'hey', 'menu', 'start', 'namaste', 'नमस्ते', 'नमस्कार', 'हाय', 'हेलो', 'हिंदी', 'हिन्दी', 'hindi'], match_mode: 'exact',
+    definition: { steps: [
+      { id: 'welcome', type: 'buttons', name: 'Main menu', text: 'नमस्ते {name}! 👋 {org} में आपका स्वागत है। हम बच्चों के लिए रोबोटिक्स, कोडिंग और AI की क्लास चलाते हैं। आप क्या करना चाहेंगे?',
+        options: [{ label: 'वर्कशॉप बुक करें', next: 'book' }, { label: 'कोर्स और फीस', next: 'courses' }, { label: 'हमसे बात करें', next: 'human' }] },
+      { id: 'book', type: 'action', name: 'Start booking', action: 'booking', text: null, next: null },
+      { id: 'courses', type: 'list', name: 'Courses', text: 'आप किसके बारे में जानना चाहेंगे?', button: 'चुनें',
+        options: [{ label: 'रोबोटिक्स कोर्स', next: 'robotics' }, { label: 'कोडिंग और AI', next: 'coding' }, { label: 'फीस', next: 'fees' }, { label: 'समय और पता', next: 'where' }] },
+      { id: 'robotics', type: 'message', name: 'Robotics answer', text: '🤖 रोबोटिक्स: बच्चे असली रोबोट बनाते और कोड करते हैं, कदम दर कदम। [Edit: लेवल, कक्षाएँ और अवधि]', next: 'more' },
+      { id: 'coding', type: 'message', name: 'Coding answer', text: '💻 कोडिंग और AI: ब्लॉक कोडिंग से Python और छोटे AI प्रोजेक्ट तक। [Edit: लेवल, कक्षाएँ और अवधि]', next: 'more' },
+      { id: 'fees', type: 'message', name: 'Fees answer', text: '💰 पहली रोबोट वर्कशॉप ₹299 की है। [Edit: कोर्स फीस और किस्तें]', next: 'more' },
+      { id: 'where', type: 'message', name: 'Where answer', text: '📍 [Edit: सेंटर का पता और Google Maps लिंक] सोमवार से शनिवार, सुबह 9 से शाम 7 बजे तक।', next: 'more' },
+      { id: 'more', type: 'buttons', name: 'Anything else?', text: 'और कुछ?', options: [{ label: 'वर्कशॉप बुक करें', next: 'book' }, { label: 'हमसे बात करें', next: 'human' }, { label: 'नहीं, धन्यवाद', next: 'bye' }] },
+      { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'ज़रूर! हमारे काउंसलर जल्द ही यहाँ आपको मैसेज करेंगे। 🙂', next: null },
+      { id: 'bye', type: 'end', name: 'Goodbye', text: 'धन्यवाद! कभी भी "Hi" लिखकर भेजें। 🤖' },
+    ] },
+  },
+  {
+    key: 'parent_help_te', icon: '👨‍👩‍👧', name: 'Parent help desk (తెలుగు)', priority: 15, lang: 'te',
+    description: 'The parent help desk in Telugu: fees due, next class, attendance, progress note and the family page, for families already in a batch.',
+    trigger_type: 'keyword', keywords: ['fees due', 'my fees', 'next class', 'attendance', 'progress', 'help desk', 'family page', 'ఫీజు', 'క్లాస్', 'హాజరు', 'సహాయం', 'ప్రోగ్రెస్'], match_mode: 'contains',
+    definition: { steps: [
+      { id: 'check', type: 'condition', name: 'Enrolled family?', rules: [{ when: 'known_parent', next: 'menu' }], else_next: 'new' },
+      { id: 'menu', type: 'list', name: 'Help desk menu', text: 'నమస్కారం {name}! 👋 ఏం చూడాలనుకుంటున్నారు?', button: 'ఎంచుకోండి',
+        options: [{ label: 'బకాయి ఫీజు', next: 'fees' }, { label: 'తదుపరి క్లాస్', next: 'next_class' }, { label: 'హాజరు', next: 'attendance' }, { label: 'ప్రోగ్రెస్ నోట్', next: 'progress' }, { label: 'మా ఫ్యామిలీ పేజీ', next: 'home' }, { label: 'సెంటర్‌తో మాట్లాడండి', next: 'human' }] },
+      { id: 'fees', type: 'action', name: 'Fees due', action: 'fees', text: null, next: 'more' },
+      { id: 'next_class', type: 'action', name: 'Next class', action: 'next_class', text: null, next: 'more' },
+      { id: 'attendance', type: 'action', name: 'Attendance', action: 'attendance', text: null, next: 'more' },
+      { id: 'progress', type: 'action', name: 'Progress note', action: 'progress', text: null, next: 'more' },
+      { id: 'home', type: 'action', name: 'Family page link', action: 'home', text: null, next: 'more' },
+      { id: 'more', type: 'buttons', name: 'Anything else?', text: 'ఇంకా ఏమైనా?', options: [{ label: 'మెనూకి వెళ్ళండి', next: 'menu' }, { label: 'సెంటర్‌తో మాట్లాడండి', next: 'human' }, { label: 'వద్దు, ధన్యవాదాలు', next: 'bye' }] },
+      { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'సరే! సెంటర్ నుండి ఎవరైనా త్వరలో ఇక్కడ జవాబిస్తారు. 🙂', next: null },
+      { id: 'new', type: 'buttons', name: 'Not enrolled yet', text: 'ఈ మెనూ ఇప్పటికే బ్యాచ్‌లో ఉన్న కుటుంబాల కోసం. మేము ఎలా సహాయం చేయగలం?', options: [{ label: 'వర్క్‌షాప్ బుక్', next: 'book' }, { label: 'మాతో మాట్లాడండి', next: 'human' }] },
+      { id: 'book', type: 'action', name: 'Start booking', action: 'booking', text: null, next: null },
+      { id: 'bye', type: 'end', name: 'Goodbye', text: 'ధన్యవాదాలు! ఎప్పుడైనా "సహాయం" అని మెసేజ్ చేయండి. 🤖' },
+    ] },
+  },
+  {
+    key: 'parent_help_hi', icon: '👨‍👩‍👧', name: 'Parent help desk (हिंदी)', priority: 15, lang: 'hi',
+    description: 'The parent help desk in Hindi: fees due, next class, attendance, progress note and the family page, for families already in a batch.',
+    trigger_type: 'keyword', keywords: ['fees due', 'my fees', 'next class', 'attendance', 'progress', 'help desk', 'family page', 'फीस', 'क्लास', 'हाजिरी', 'मदद', 'प्रोग्रेस'], match_mode: 'contains',
+    definition: { steps: [
+      { id: 'check', type: 'condition', name: 'Enrolled family?', rules: [{ when: 'known_parent', next: 'menu' }], else_next: 'new' },
+      { id: 'menu', type: 'list', name: 'Help desk menu', text: 'नमस्ते {name}! 👋 आप क्या देखना चाहेंगे?', button: 'चुनें',
+        options: [{ label: 'बकाया फीस', next: 'fees' }, { label: 'अगली क्लास', next: 'next_class' }, { label: 'हाजिरी', next: 'attendance' }, { label: 'प्रोग्रेस नोट', next: 'progress' }, { label: 'हमारा फैमिली पेज', next: 'home' }, { label: 'सेंटर से बात करें', next: 'human' }] },
+      { id: 'fees', type: 'action', name: 'Fees due', action: 'fees', text: null, next: 'more' },
+      { id: 'next_class', type: 'action', name: 'Next class', action: 'next_class', text: null, next: 'more' },
+      { id: 'attendance', type: 'action', name: 'Attendance', action: 'attendance', text: null, next: 'more' },
+      { id: 'progress', type: 'action', name: 'Progress note', action: 'progress', text: null, next: 'more' },
+      { id: 'home', type: 'action', name: 'Family page link', action: 'home', text: null, next: 'more' },
+      { id: 'more', type: 'buttons', name: 'Anything else?', text: 'और कुछ?', options: [{ label: 'मेन्यू पर वापस', next: 'menu' }, { label: 'सेंटर से बात करें', next: 'human' }, { label: 'नहीं, धन्यवाद', next: 'bye' }] },
+      { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'ज़रूर! सेंटर से कोई जल्द ही यहाँ जवाब देगा। 🙂', next: null },
+      { id: 'new', type: 'buttons', name: 'Not enrolled yet', text: 'यह मेन्यू उन परिवारों के लिए है जो पहले से किसी बैच में हैं। हम आपकी कैसे मदद करें?', options: [{ label: 'वर्कशॉप बुक करें', next: 'book' }, { label: 'हमसे बात करें', next: 'human' }] },
+      { id: 'book', type: 'action', name: 'Start booking', action: 'booking', text: null, next: null },
+      { id: 'bye', type: 'end', name: 'Goodbye', text: 'धन्यवाद! कभी भी "मदद" लिखकर भेजें। 🤖' },
+    ] },
+  },
+  {
+    key: 'fee_reminder_manual', icon: '💰', name: 'Fee reminder (started by staff)', priority: 0,
+    description: 'Started from the inbox by a team member: shows the fees due with a pay link and offers to talk to the centre. No keyword starts it.',
+    trigger_type: 'manual', keywords: [], match_mode: 'exact',
+    definition: { steps: [
+      { id: 'intro', type: 'message', name: 'Intro', text: 'Hi {name}! A quick note from {org} about fees.', next: 'fees' },
+      { id: 'fees', type: 'action', name: 'Fees due', action: 'fees', text: null, next: 'more' },
+      { id: 'more', type: 'buttons', name: 'Anything else?', text: 'Any questions about this?', options: [{ label: 'All clear, thanks', next: 'bye' }, { label: 'Talk to the centre', next: 'human' }] },
+      { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'Sure! Someone from the centre will reply here shortly. 🙂', next: null },
+      { id: 'bye', type: 'end', name: 'Goodbye', text: 'Thank you! 🙏' },
     ] },
   },
 ];

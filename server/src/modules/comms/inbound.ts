@@ -3,9 +3,10 @@ import { exec, newId, query, queryOne, tx, type Db } from '../../db/pool.js';
 import { notifyUsers } from '../../lib/notify.js';
 import { changeStatus } from '../crm/routes.js';
 import { createFollowUp, logCrmActivity } from '../crm/service.js';
+import { mediaText, prepareMedia, type InboundMedia, type PreparedMedia } from '../bots/media.js';
 
 export type Intent = 'stop' | 'start' | 'interested' | 'other';
-export interface InboundMessage { providerId: string; phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null }
+export interface InboundMessage { providerId: string; phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null; media?: InboundMedia | null }
 
 /** Plain keywords only: a message is a STOP only when that is all it says, so "please don't stop the class" is never an opt-out. */
 export function classify(text: string): Intent {
@@ -38,9 +39,13 @@ export async function processInbound(messages: InboundMessage[]) {
       catch (e: any) { if (e?.errno === 1062) { out.duplicate++; return false; } throw e; }
     });
     if (!fresh) continue;
+    // Phase 37: photos / voice notes / documents are fetched (Meta keeps them only briefly); a voice note becomes text the bots can read
+    let prepared: PreparedMedia | null = null;
+    if (m.media) { prepared = await prepareMedia(m.media); m.text = mediaText(m.media, prepared); }
+    const mediaOnly = !!m.media && !prepared?.transcript && !m.media.caption?.trim();      // a photo with no words: for the team, not the bots
     // Phase 29: button taps ("We'll be there" / "Can't make it"), booking inside WhatsApp and AI answers. STOP / START always keep their meaning.
     if (intent !== 'stop' && intent !== 'start') {
-      const demo = await (await import('../demo/chat.js')).handleDemoInbound({ phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null });
+      const demo = await (await import('../demo/chat.js')).handleDemoInbound({ phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null, media: prepared, mediaOnly });
       if (demo.replied) out.replied++;
       if (demo.handled) {
         out.demo++;
@@ -82,19 +87,22 @@ export async function processInbound(messages: InboundMessage[]) {
   return out;
 }
 
-/** Meta: entry[].changes[].value.messages[]. Text, button and quick-reply messages carry text; media is recorded as "[media]". */
+/** Meta: entry[].changes[].value.messages[]. Text, button and quick-reply messages carry text; media carries its id (Phase 37). */
 export function parseMetaInbound(body: any): InboundMessage[] {
   const out: InboundMessage[] = [];
   for (const e of Array.isArray(body?.entry) ? body.entry : []) for (const c of Array.isArray(e?.changes) ? e.changes : []) for (const m of Array.isArray(c?.value?.messages) ? c.value.messages : []) {
     if (!m?.from) continue;
     // Phase 33: a submitted WhatsApp form arrives as nfm_reply; its flow_token says which bot step it answers
     const nfm = m.interactive?.nfm_reply?.response_json ? (() => { try { const j = JSON.parse(String(m.interactive.nfm_reply.response_json)); return j && typeof j === 'object' ? j : null; } catch { return null; } })() : null;
-    const text = nfm ? JSON.stringify(nfm).slice(0, 4000) : m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? '[media]';
+    // Phase 37: photos, voice notes, videos, documents and stickers carry a media id (fetched later) and maybe a caption
+    const mk = ['image', 'audio', 'video', 'document', 'sticker'].includes(m.type) && m[m.type]?.id ? m.type as InboundMedia['kind'] : null;
+    const media: InboundMedia | null = mk ? { kind: mk, id: String(m[mk].id).slice(0, 128), mime: m[mk].mime_type ? String(m[mk].mime_type).slice(0, 100) : null, caption: m[mk].caption ? String(m[mk].caption).slice(0, 1000) : null, filename: m[mk].filename ? String(m[mk].filename).slice(0, 200) : null, voice: !!m[mk].voice } : null;
+    const text = nfm ? JSON.stringify(nfm).slice(0, 4000) : m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? (media ? media.caption ?? '[media]' : '[media]');
     const replyId = nfm ? (typeof nfm.flow_token === 'string' && /^form:[\w-]{1,40}$/.test(nfm.flow_token) ? nfm.flow_token : null) : m.interactive?.list_reply?.id ?? m.interactive?.button_reply?.id ?? m.button?.payload ?? null;
     const name = (Array.isArray(c?.value?.contacts) ? c.value.contacts : []).find((x: any) => String(x?.wa_id) === String(m.from))?.profile?.name ?? null;
     // Click-to-WhatsApp ads: the first message carries the ad it came from
     const ref = m.referral && (m.referral.ctwa_clid || m.referral.source_type === 'ad') ? { ctwa_clid: m.referral.ctwa_clid ? String(m.referral.ctwa_clid).slice(0, 300) : undefined, ad_id: /^\d+$/.test(String(m.referral.source_id ?? '')) ? String(m.referral.source_id) : undefined, headline: m.referral.headline ? String(m.referral.headline).slice(0, 120) : undefined } : null;
-    out.push({ providerId: String(m.id ?? createHash('sha256').update(JSON.stringify(m)).digest('hex')), phone: String(m.from), text: String(text), replyId: replyId ? String(replyId) : null, name: name ? String(name).slice(0, 80) : null, adRef: ref });
+    out.push({ providerId: String(m.id ?? createHash('sha256').update(JSON.stringify(m)).digest('hex')), phone: String(m.from), text: String(text), replyId: replyId ? String(replyId) : null, name: name ? String(name).slice(0, 80) : null, adRef: ref, media });
   }
   return out;
 }
