@@ -9,7 +9,7 @@ export interface Me {
 interface AuthCtx {
   me: Me | null; loading: boolean; offline: boolean;
   login(email: string, password: string): Promise<void>; logout(): Promise<void>; reload(): Promise<void>;
-  can(...perms: string[]): boolean; hasRole(...roles: string[]): boolean;
+  can(...perms: string[]): boolean; canAny(...perms: string[]): boolean; hasRole(...roles: string[]): boolean;
   activeOrg: string | null; chooseOrg(id: string | null): void;
 }
 const Ctx = createContext<AuthCtx>(null as any);
@@ -40,6 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async login(email, password) { await api.post('/api/auth/login', { email, password }); await reload(); },
     async logout() { try { await api.post('/api/auth/logout'); } finally { setMe(null); setActiveOrg(null); setOrgState(null); } },
     can: (...p) => !!me && (me.roles.includes('super_admin') || p.every((x) => me.permissions.includes(x))),
+    canAny: (...p) => !!me && (me.roles.includes('super_admin') || p.some((x) => me.permissions.includes(x))),
     hasRole: (...r) => !!me && r.some((x) => me.roles.includes(x)),
     chooseOrg(id) { setActiveOrg(id); setOrgState(id); },
   }), [me, loading, offline, activeOrg, reload]);

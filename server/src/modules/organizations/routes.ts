@@ -6,6 +6,7 @@ import { conflict, notFound, badRequest } from '../../lib/errors.js';
 import { ok, paging, parse, uuid, wrap } from '../../lib/http.js';
 import { generatePassword, hashPassword, passwordProblem } from '../../lib/security.js';
 import { requireOrg, requirePerm, requireSuperAdmin } from '../../middleware/auth.js';
+import { startTrial } from '../billing/plans.js';
 
 const router = Router();
 
@@ -62,6 +63,9 @@ router.post('/', requireSuperAdmin, wrap(async (req, res) => {
       `INSERT INTO user_roles (id, user_id, role_id, org_id) SELECT $1, $2, id, $3 FROM roles WHERE code = 'org_admin'`,
       [newId(), userId, orgId], db,
     );
+    // Phase 44: the first admin also owns the organization (billing, other owners); a new organization starts on the trial.
+    await exec(`INSERT INTO user_roles (id, user_id, role_id, org_id) SELECT $1, $2, id, $3 FROM roles WHERE code = 'owner'`, [newId(), userId, orgId], db);
+    await startTrial(orgId, db);
     await audit({ orgId: org!.id, actor: req.user, action: 'organization.created', entityType: 'organization', entityId: org!.id, next: { name: org!.name, slug: org!.slug, admin: user!.email }, req }, db);
     return { org, user };
   });

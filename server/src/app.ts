@@ -36,6 +36,8 @@ import { linkRedirect } from './modules/engage/campaigns.js';
 import { shopHooks } from './modules/engage/shop/index.js';
 import { linkOpen, widgetJs } from './modules/engage/links.js';
 import { apiV1 } from './modules/engage/developers.js';
+import { billingHooks, billingRouter, platformRouter } from './modules/billing/index.js';
+import { metricsHandler, opsRouter } from './modules/system/ops.js';
 import { publicReport } from './modules/engage/reports.js';
 import webhookRoutes from './modules/comms/webhook.js';
 import announcementRoutes from './modules/comms/announcements.js';
@@ -139,12 +141,14 @@ export function createApp() {
     catch (e) { logger.error({ err: e }, 'health check failed'); res.status(503).json({ ok: false, error: { code: 'DB_DOWN', message: 'Database unavailable.' } }); }
   });
 
+  app.get('/metrics', (req, res, next) => { metricsHandler(req, res).catch(next); });   // Phase 44: Prometheus; 404 unless METRICS_TOKEN is set and sent as a bearer token
   app.use('/api/health', healthRouter);
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/webhooks', razorpayWebhook);
   app.use('/api/webhooks', zoomWebhook);
   app.use('/api/v1', apiV1);                           // Phase 43: developer REST API (API keys with scopes; not a login: only /api/v1)
   app.get('/api/engage-report/:token', limit('link', 60), (req, res, next) => { publicReport(req, res).catch(next); });   // Phase 43: e-mailed report links
+  app.use('/api/webhooks', billingHooks);             // Phase 44: Robokalam plan subscriptions (Razorpay signed webhook)
   app.use('/api/webhooks', shopHooks);                // Phase 43: order payments (Razorpay, Cashfree) and store orders (Shopify, WooCommerce)
   app.use('/api/webhooks', connWebhookRouter);         // Phase 38: one webhook URL per connected WhatsApp number              // public: guarded by a secret in the URL, not by a login
   app.use('/api/public', publicGrowth);                // Phase 25: price check (promo / invite) and the waitlist
@@ -164,6 +168,9 @@ export function createApp() {
   app.use('/api/auth', authRoutes);
   app.use('/api', authenticate);                       // everything below requires a valid session
   app.use('/api/organizations', orgRoutes);
+  app.use('/api/billing', billingRouter);              // Phase 44: plan, usage, invoices
+  app.use('/api/platform', platformRouter);            // Phase 44: plans and subscriptions (super admin)
+  app.use('/api/platform', opsRouter);                 // Phase 44: platform health and alerts (super admin)
   app.use('/api/learners', learnerRoutes);
   app.use('/api/parents', parentRoutes);
   app.use('/api/batches', batchRoutes);

@@ -9,12 +9,14 @@ import { ok, parse, wrap } from '../../lib/http.js';
 import { logger } from '../../lib/logger.js';
 import { callOut, OutboundError } from '../../lib/outbound.js';
 import { limit } from '../../middleware/limits.js';
-import { orgIdOf, requirePerm } from '../../middleware/auth.js';
+import { orgIdOf, requireAnyPerm, requirePerm } from '../../middleware/auth.js';
 import { toE164 } from './contacts.js';
 import { runWithCtx } from './context.js';
 import { recordConsent } from './overview.js';
 import { hint, open, seal } from './secrets.js';
 import { emit, EVENTS } from './workflows.js';
+import { beat } from '../system/ops.js';
+import { assertWithin } from '../billing/plans.js';
 
 /**
  * Phase 43: for developers. API keys (shown once, stored as a SHA-256 hash, limited to scopes, one organization each) for a small REST
@@ -24,7 +26,7 @@ import { emit, EVENTS } from './workflows.js';
  */
 export const devRouter = Router();          // under /api/engage (staff)
 export const apiV1 = Router();               // /api/v1 (API keys)
-const manage = requirePerm('engage:manage');
+const manage = requireAnyPerm('engage:manage', 'engage:developer');
 const uuid = z.string().uuid();
 const j = <T>(v: unknown, d: T): T => { if (v == null) return d; if (typeof v !== 'string') return v as T; try { return JSON.parse(v) as T; } catch { return d; } };
 export const SCOPES = ['contacts:read', 'contacts:write', 'messages:send', 'orders:read', 'orders:write', 'events:write'] as const;
@@ -35,6 +37,7 @@ const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 devRouter.get('/dev/api-keys', manage, wrap(async (req, res) => ok(res, (await query(`SELECT k.id, k.name, k.prefix, k.scopes, k.last_used_at, k.revoked_at, k.created_at, u.full_name AS created_by_name FROM dev_api_keys k LEFT JOIN users u ON u.id = k.created_by WHERE k.org_id = $1 ORDER BY k.revoked_at IS NULL DESC, k.created_at DESC`, [orgIdOf(req)])).map((k: any) => ({ ...k, scopes: j(k.scopes, []) })))));
 devRouter.post('/dev/api-keys', manage, limit('api key', 20), wrap(async (req, res) => {
   const b = parse(z.object({ name: z.string().trim().min(2).max(80), scopes: z.array(z.enum(SCOPES)).min(1, 'Pick at least one permission.') }), req.body); const orgId = orgIdOf(req);
+  await assertWithin(orgId, 'api_keys');
   if (Number((await queryOne(`SELECT COUNT(*) AS n FROM dev_api_keys WHERE org_id = $1 AND revoked_at IS NULL`, [orgId])).n) >= 20) throw conflict('An organization can have at most 20 active keys. Revoke one first.', 'TOO_MANY');
   const key = `rkos_live_${crypto.randomBytes(24).toString('base64url')}`; const id = newId();
   await exec(`INSERT INTO dev_api_keys (id, org_id, name, prefix, key_hash, scopes, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [id, orgId, b.name, key.slice(0, 12), sha(key), JSON.stringify([...new Set(b.scopes)]), req.user!.id]);
@@ -80,6 +83,7 @@ apiV1.post('/contacts', apiLimit, apiKey('contacts:write'), wrap(async (req, res
   const orgId = org(req); const phone = toE164(b.phone); if (!phone) throw badRequest('Send the phone with the country code, e.g. +919876543210.');
   const cur = await queryOne(`SELECT labels FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
   const had = j<string[]>(cur?.labels, []); const added = (b.labels ?? []).filter((l) => !had.includes(l)); const labels = [...had, ...added];
+  if (!cur) await assertWithin(orgId, 'contacts');
   if (!cur) await exec(`INSERT INTO wa_contacts (org_id, phone, name, email, city, labels, channel, source) VALUES ($1,$2,$3,$4,$5,$6,'whatsapp','api')`, [orgId, phone, b.name ?? null, b.email ?? null, b.city ?? null, labels.length ? JSON.stringify(labels) : null]);
   else await exec(`UPDATE wa_contacts SET name = COALESCE($3, name), email = COALESCE($4, email), city = COALESCE($5, city), labels = $6 WHERE org_id = $1 AND phone = $2`, [orgId, phone, b.name ?? null, b.email ?? null, b.city ?? null, labels.length ? JSON.stringify(labels) : null]);
   if (b.opt_in_purpose) await recordConsent(orgId, phone, 'opt_in', 'api', b.opt_in_purpose, `API key ${(req as any).apiKeyId}`, null);
@@ -204,7 +208,7 @@ export async function queueWebhooks(orgId: string, event: string, phone: string 
     if (!c || Date.now() - c.at > 30_000) { c = { at: Date.now(), hooks: await query(`SELECT id, org_id, events FROM dev_webhooks WHERE org_id = $1 AND active = TRUE`, [orgId]) }; hookCache.set(orgId, c); }
     const ids: number[] = [];
     for (const h of c.hooks) if (j<string[]>(h.events, []).includes(event)) ids.push(await enqueue(h, event, phone, data));
-    if (ids.length && env.NODE_ENV !== 'test') setTimeout(() => { void runDeliveriesOnce().catch(() => undefined); }, 200);
+    if (ids.length && env.NODE_ENV !== 'test') setTimeout(() => { void runDeliveriesOnce().then(() => beat('webhooks')).catch(() => undefined); }, 200);
     return ids;
   } catch (e) { logger.warn({ err: e }, 'webhook not queued'); return []; }
 }

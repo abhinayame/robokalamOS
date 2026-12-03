@@ -34,3 +34,8 @@ export function snapshot() {
     last_server_error: state.lastError,
   };
 }
+
+/** Raw counters for the Prometheus endpoint and the alert rules (Phase 44). */
+export function counters() {
+  return { total: state.total, byClass: { ...state.byClass }, slow: state.slow, buckets: [...state.buckets], bounds: BUCKETS, routes: [...state.routes.entries()].map(([route, r]) => ({ route, ...r })) };
+}

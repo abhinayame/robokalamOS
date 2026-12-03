@@ -5,7 +5,12 @@ import { useAuth } from '../auth';
 import { Avatar, Badge, Empty, ErrorState, Field, Modal, PageHead, Pager, SkeletonRows, StatusBadge, fieldErrors, useAction, useDebounced, useFetch, useToast } from '../components/ui';
 import { cap, fmtDateTime } from '../format';
 
-const ROLES = [['org_admin', 'Organization admin'], ['branch_admin', 'Branch admin'], ['teacher', 'Teacher'], ['counsellor', 'Counsellor'], ['accountant', 'Accountant']];
+const ROLES: [string, string, string][] = [
+  ['owner', 'Owner', 'Everything, plus billing and other owners'], ['org_admin', 'Organization admin', 'Everything inside the organization'], ['branch_admin', 'Branch admin', 'One branch'],
+  ['teacher', 'Teacher', 'Own batches'], ['counsellor', 'Counsellor', 'Leads and follow-ups'], ['accountant', 'Accountant', 'Fees and payments'],
+  ['marketing_manager', 'Marketing manager', 'WhatsApp campaigns, templates, workflows, links'], ['sales_manager', 'Sales manager', 'Shop, orders, contacts'],
+  ['support_manager', 'Support manager', 'Team inbox and AI agents'], ['agent', 'Agent', 'Answers chats in the team inbox'], ['analyst', 'Analyst', 'Reports, read only'], ['developer', 'Developer', 'API keys and webhooks'],
+];
 
 export default function Users() {
   const { me } = useAuth();
@@ -44,8 +49,9 @@ export default function Users() {
 function BranchRoles({ value, onChange }: { value: { role: string; branch_id?: string | null }[]; onChange: (v: { role: string; branch_id?: string | null }[]) => void }) {
   const branches = useFetch(() => api.get('/api/branches').then((r) => r.data as any[]), []);
   const has = (r: string) => value.find((x) => x.role === r);
-  return <div className="stack-s">{ROLES.map(([r, label]) => (
-    <div key={r} className="row"><label className="row gap-s grow"><input type="checkbox" checked={!!has(r)} onChange={() => onChange(has(r) ? value.filter((x) => x.role !== r) : [...value, { role: r, branch_id: null }])} /> {label}</label>
+  const { hasRole } = useAuth(); const owner = hasRole('owner', 'super_admin');
+  return <div className="stack-s">{ROLES.filter(([r]) => r !== 'owner' || owner || has(r)).map(([r, label, hint]) => (
+    <div key={r} className="row"><label className="row gap-s grow"><input type="checkbox" disabled={r === 'owner' && !owner} checked={!!has(r)} onChange={() => onChange(has(r) ? value.filter((x) => x.role !== r) : [...value, { role: r, branch_id: null }])} /> {label} <span className="small muted">{hint}</span></label>
       {has(r) && ['branch_admin', 'counsellor', 'accountant'].includes(r) && <select className="select" style={{ width: 180 }} value={has(r)!.branch_id ?? ''} onChange={(e) => onChange(value.map((x) => x.role === r ? { ...x, branch_id: e.target.value || null } : x))} aria-label={`${label} branch`}><option value="">{r === 'branch_admin' ? 'Choose branch…' : 'Whole organization'}</option>{(branches.data ?? []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}</div>))}</div>;
 }
 

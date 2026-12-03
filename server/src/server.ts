@@ -18,6 +18,8 @@ import { startCampaignSender, stopCampaignSender } from './modules/engage/campai
 import { startWorkflowWorker, stopWorkflowWorker } from './modules/engage/workflows.js';
 import { startDeliveryWorker, stopDeliveryWorker } from './modules/engage/developers.js';
 import { startReportWorker, stopReportWorker } from './modules/engage/reports.js';
+import { startBillingWorker, stopBillingWorker } from './modules/billing/index.js';
+import { startOpsMonitor, stopOpsMonitor } from './modules/system/ops.js';
 
 async function main() {
   // Hosts such as Hostinger start the app with a single command, so the server prepares its own database.
@@ -39,6 +41,8 @@ async function main() {
   startWorkflowWorker();
   startDeliveryWorker();                 // Phase 43: outgoing webhooks
   startReportWorker();                   // Phase 43: scheduled reports
+  startBillingWorker();                  // Phase 44: usage history
+  startOpsMonitor();                     // Phase 44: alert rules
   startReminders();
   startDemoFunnelWorker();
   startEmailWorker();
@@ -54,7 +58,7 @@ async function main() {
     stopCampaignSender();
     stopWorkflowWorker();
     stopDeliveryWorker();
-    stopReportWorker();
+    stopReportWorker(); stopBillingWorker(); stopOpsMonitor();
     stopReminders(); stopDemoFunnelWorker();
     stopEmailWorker();
     stopPushWorker();

@@ -12,7 +12,7 @@ function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {
 
 // ------------------------------------------------------------------ click-to-chat links
 export function LinksTab() {
-  const { can } = useAuth(); const manage = can('engage:manage');
+  const { canAny } = useAuth(); const manage = canAny('engage:manage', 'engage:marketing');
   const d = useFetch(() => api.get('/api/engage/wa-links').then((r) => r.data), []); const [edit, setEdit] = useState<any | null>(null); const [qr, setQr] = useState<any | null>(null); const { run, busy } = useAction();
   return <>
     <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}><p className="muted small" style={{ margin: 0, flex: 1 }}>A link, QR code or website button that opens WhatsApp with your number and a ready message. Clicks are counted by our short link when someone opens it — not by WhatsApp, and a click does not mean a message was sent.</p>
@@ -74,7 +74,7 @@ export function FormsTab() {
 // ------------------------------------------------------------------ reports
 const day = (d: Date) => d.toISOString().slice(0, 10);
 export function ReportsTab() {
-  const { can } = useAuth(); const manage = can('engage:manage');
+  const { canAny } = useAuth(); const manage = canAny('engage:manage', 'engage:marketing');
   const [range, setRange] = useState({ from: day(new Date(Date.now() - 29 * 86_400_000)), to: day(new Date()) });
   const d = useFetch(() => api.get(`/api/engage/report${qs(range)}`).then((r) => r.data), [range.from, range.to]);
   const exp = (format: string) => void api.getFile(`/api/engage/report/export${qs({ ...range, format })}`, `engage-report-${range.from}-to-${range.to}.${format}`);
@@ -120,8 +120,8 @@ function ScheduleForm({ s, onClose, onSaved }: { s: any; onClose: () => void; on
 const SCOPES: [string, string][] = [['contacts:read', 'Read contacts'], ['contacts:write', 'Add and update contacts'], ['messages:send', 'Send approved templates'], ['orders:read', 'Read orders'], ['orders:write', 'Create orders'], ['events:write', 'Send custom events (start workflows)']];
 const HOOK_EVENTS: [string, string][] = [['message.received', 'A message comes in'], ['contact.created', 'A new contact'], ['contact.label_added', 'A label is added'], ['contact.opted_in', 'Opt-in'], ['contact.opted_out', 'Opt-out'], ['conversation.status_changed', 'A chat is opened or closed'], ['campaign.link_clicked', 'A campaign link is clicked'], ['order.created', 'An order is placed'], ['order.paid', 'An order is paid'], ['form.submitted', 'A WhatsApp form is submitted'], ['custom', 'Custom events']];
 export function DevelopersTab() {
-  const { can } = useAuth();
-  if (!can('engage:manage')) return <div className="card"><Empty icon="🔒" title="Only managers can see developer settings" /></div>;
+  const { canAny } = useAuth();
+  if (!canAny('engage:manage', 'engage:developer')) return <div className="card"><Empty icon="🔒" title="Only managers can see developer settings" /></div>;
   return <><ApiKeys /><Webhooks /></>;
 }
 function Shown({ title, value, note, onClose }: { title: string; value: string; note: string; onClose: () => void }) {

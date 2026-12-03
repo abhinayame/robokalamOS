@@ -11,6 +11,7 @@ import { csvCell } from '../../lib/security.js';
 import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requirePerm } from '../../middleware/auth.js';
 import { recordConsent } from './overview.js';
+import { assertWithin } from '../billing/plans.js';
 
 /**
  * Phase 39: contacts. wa_contacts stays the one contact record (the inbox, bots and campaigns already use it); this adds a profile
@@ -179,6 +180,7 @@ contactsRouter.post('/contacts', manage, wrap(async (req, res) => {
   const b = parse(contactBody.extend({ phone: z.string().trim().min(8).max(24), opt_in_purpose: z.string().trim().min(2).max(120).nullish() }), req.body);
   const orgId = orgIdOf(req); const phone = toE164(b.phone); if (!phone) throw badRequest('Enter a mobile number with the country code (e.g. +91 98765 43210).');
   if (await queryOne(`SELECT 1 AS x FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone])) throw conflict('This number is already a contact.', 'DUPLICATE', { phone });
+  await assertWithin(orgId, 'contacts');
   const custom = b.custom ? cleanCustom(await fieldsOf(orgId), b.custom) : null;
   await exec(`INSERT INTO wa_contacts (org_id, phone, name, email, city, labels, custom, channel, source) VALUES ($1,$2,$3,$4,$5,$6,$7,'whatsapp','manual')`,
     [orgId, phone, b.name ?? null, b.email || null, b.city || null, b.labels?.length ? JSON.stringify([...new Set(b.labels)]) : null, custom && Object.keys(custom).length ? JSON.stringify(custom) : null]);
@@ -267,6 +269,7 @@ contactsRouter.post('/contacts/import', manage, limit('contacts import', 20), wr
     todo.push({ phone, name: cell.name ? cell.name.slice(0, 80) : null, email, city: cell.city ? cell.city.slice(0, 80) : null, labels, custom, isNew });
   });
   if (!b.dry_run) {
+    await assertWithin(orgId, 'contacts', todo.filter((t) => t.isNew).length);   // Phase 44: the whole file fits the plan, or nothing is imported
     for (const t of todo) {
       if (t.isNew) {
         await exec(`INSERT INTO wa_contacts (org_id, phone, name, email, city, labels, custom, channel, source) VALUES ($1,$2,$3,$4,$5,$6,$7,'whatsapp','import')`,

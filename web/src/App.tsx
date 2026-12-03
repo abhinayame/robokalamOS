@@ -5,6 +5,8 @@ import { Skeleton } from './components/ui';
 import Account from './pages/Account';
 import Audit from './pages/Audit';
 import SystemStatus from './pages/SystemStatus';
+import Billing from './pages/Billing';
+import { PlatformBilling, PlatformHealth } from './pages/Platform';
 import Fees from './pages/Fees';
 import Branding from './pages/Branding';
 import MyFees from './pages/MyFees';
@@ -195,8 +197,11 @@ export default function App() {
         <Route path="settings/catalog" element={<Guard perm="catalog:read"><Catalog /></Guard>} />
         <Route path="settings/users" element={<Guard perm="user:manage"><Users /></Guard>} />
         <Route path="settings/system" element={<Guard perm="system:read"><SystemStatus /></Guard>} />
+        <Route path="settings/billing" element={<Guard perm="billing:read"><Billing /></Guard>} />
         <Route path="settings/audit" element={<Guard perm="audit:read"><Audit /></Guard>} />
         <Route path="organizations" element={<Guard roles={['super_admin']}><Organizations /></Guard>} />
+        <Route path="platform/billing" element={<Guard roles={['super_admin']}><PlatformBilling /></Guard>} />
+        <Route path="platform/health" element={<Guard roles={['super_admin']}><PlatformHealth /></Guard>} />
         <Route path="account" element={<Account />} />
         <Route path="*" element={<ErrorState error={new ApiError(404, 'NOT_FOUND', 'That page does not exist.')} />} />
       </Route>

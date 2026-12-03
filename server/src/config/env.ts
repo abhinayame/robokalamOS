@@ -81,6 +81,11 @@ const schema = z.object({
   OPENAI_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
   // Phase 42: Gemini for AI agents (optional; organizations can also save their own keys). Backend only.
   GEMINI_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
+  // Phase 44: Robokalam's own subscription billing (a separate Razorpay account from any school's fee collection), and monitoring
+  SAAS_RAZORPAY_KEY_ID: z.preprocess(blank, z.string().optional()),
+  SAAS_RAZORPAY_KEY_SECRET: z.preprocess(blank, z.string().optional()),
+  SAAS_RAZORPAY_WEBHOOK_SECRET: z.preprocess(blank, z.string().min(8, 'must be at least 8 characters').optional()),
+  METRICS_TOKEN: z.preprocess(blank, z.string().min(24, 'must be at least 24 characters').optional()),
   WA_MEDIA_MAX_MB: z.coerce.number().int().min(1).max(64).default(16),
   // Zoom (Server-to-Server OAuth app): creates meetings and receives join/leave/recording webhooks. Backend only.
   ZOOM_ACCOUNT_ID: z.preprocess(blank, z.string().optional()),

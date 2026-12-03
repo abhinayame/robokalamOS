@@ -81,7 +81,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     const isSuperAdmin = roles.includes('super_admin');
     const access: Access = { orgWide: isSuperAdmin, branchIds: [], teacher: false, ownLearnerIds: [] };
     for (const r of roleRows) {
-      if (['org_admin', 'counsellor', 'accountant'].includes(r.code)) {
+      if (['owner', 'org_admin', 'counsellor', 'accountant', 'marketing_manager', 'sales_manager', 'support_manager', 'agent', 'analyst', 'developer'].includes(r.code)) {
         if (r.branch_id) access.branchIds.push(r.branch_id); else access.orgWide = true;
       } else if (r.code === 'branch_admin') {
         if (r.branch_id) access.branchIds.push(r.branch_id);   // a branch admin without a branch has no scope

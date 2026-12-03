@@ -13,6 +13,7 @@ import { limit } from '../../middleware/limits.js';
 import { currentCtx } from './context.js';
 import { CAPS, health, subscribeWebhooks, type Creds, type ProviderName } from './providers.js';
 import { hint, open, seal } from './secrets.js';
+import { assertWithin } from '../billing/plans.js';
 
 /**
  * Phase 38: WhatsApp numbers an organization connects (manual connect: WhatsApp Business Account id, phone number id and a system-user token).
@@ -89,6 +90,7 @@ const body = z.object({
 
 connRouter.post('/connections', manage, limit('engage connect', 20), wrap(async (req, res) => {
   const b = parse(body, req.body); const orgId = orgIdOf(req); const id = newId();
+  await assertWithin(orgId, 'wa_numbers');             // Phase 44: plan limit
   if (b.phone_number_id && await connByPhoneId(b.phone_number_id)) throw conflict('This number is already connected (here or in another organization). Disconnect it there first.', 'NUMBER_TAKEN');
   const creds: Creds = { id, orgId, provider: b.provider, phoneNumberId: b.phone_number_id ?? null, wabaId: b.waba_id ?? null, token: b.token };
   const h = await health(creds);

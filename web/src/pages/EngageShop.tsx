@@ -10,7 +10,7 @@ const SRC: Record<string, string> = { manual: 'Team', whatsapp_cart: 'WhatsApp c
 const Status = ({ s }: { s: string }) => <Badge tone={ST[s]?.[1] ?? ''}>{ST[s]?.[0] ?? s}</Badge>;
 
 export function ShopTab() {
-  const { can } = useAuth(); const manage = can('engage:manage');
+  const { canAny } = useAuth(); const manage = canAny('engage:manage', 'engage:sales');
   const [tab, setTab] = useState<'orders' | 'catalog' | 'stores' | 'settings'>('orders');
   return <>
     <Tabs tabs={[{ id: 'orders' as const, label: 'Orders' }, { id: 'catalog' as const, label: 'Catalog' }, { id: 'stores' as const, label: 'Online stores' }, { id: 'settings' as const, label: 'Payments' }]} value={tab} onChange={setTab} />

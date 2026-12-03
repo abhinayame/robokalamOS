@@ -87,3 +87,31 @@ Security issues: email the platform owner directly; do not open a public issue w
 ## Fees pro (Phase 21)
 - Discounts need `fee:discount`; an owner can cap what the accounts team may give. Payment corrections and cancellations need `payment:edit`, keep the old values in a history, and are audited. A cancelled payment is never deleted.
 - Receipts are rendered on demand from live data in the school's chosen design; a receipt that was corrected or cancelled says so. Receipt previews are staff-only.
+
+## Phase 44 review (SaaS, roles, monitoring)
+Reviewed 4 December 2026 against the code in this release. Findings and what was done:
+
+- **Route guards:** every new route has a permission or super-admin guard. The hardening test still fails on any unguarded route. One new allow-list entry: the signed plan webhook.
+  - `/api/billing` needs `billing:read` / `billing:manage`.
+  - `/api/platform/*` is super admin only.
+  - `/metrics` returns 404 unless the bearer token matches `METRICS_TOKEN`. The comparison is constant-time, and the endpoint is off when the token is unset.
+- **New roles widen nothing by default:** each new role gets an explicit, minimal permission list.
+  - Engage write access is split by area (`engage:marketing`, `engage:sales`, `engage:support`, `engage:developer`). Each route accepts either the old `engage:manage` or its own area permission.
+  - Only an owner (or super admin) can grant, change or disable an owner, and the last owner cannot be removed (409 `LAST_OWNER`). An organization admin can no longer make themselves owner.
+- **Payments can't be faked:**
+  - A plan becomes active only from an HMAC-verified Razorpay webhook (raw body, constant-time compare) or from a server-side read of the Razorpay API.
+  - A webhook for a subscription id we did not create is ignored. Repeated payments are recorded once (unique key on the payment id).
+  - The browser only ever receives Razorpay's hosted checkout URL. The plan payment keys stay on the server and are separate from organizations' own shop keys.
+- **Org isolation:** invoices, events and usage are always read with the caller's `org_id`. Another organization's invoice PDF returns 404 (tested).
+- **Limits fail closed for new work, open for existing work.** An unusable subscription blocks additions and sending (402) but never reading, deleting or receiving messages, so a billing problem can't cause data loss or missed customer messages.
+- **Alert e-mails** go only to the addresses the super admin sets. They contain counts and worker names, never personal data.
+- **Audit:** plan edits, platform settings and hand-set subscriptions are audited with before and after values.
+- **Dependencies:** `npm audit --omit=dev` on this branch.
+  - Server: 7 advisories (2 high: `body-parser` DoS on compressed bodies with trailing bytes, `zod` memory on oversized collections; 5 moderate: `nodemailer` address parsing, `qs`, `ip-address`, `@stablelib/ed25519` via `standardwebhooks`).
+  - Web: `react-router` (high), which applies to server-side rendering only. This app renders in the browser, so it doesn't apply.
+
+  Fixed in this release with `npm audit fix` (patch and minor updates inside the existing version ranges, no `--force`): `zod` 4.6.7, `nodemailer`, `body-parser`/`express`, `qs`, `ip-address`, `react-router` 7.18.7. The full test suite passes on the updated lock file.
+  - After the fix: web 0 advisories. Server: 2 moderate remain, both `@stablelib/ed25519` signature malleability, pulled in by `standardwebhooks` (a dependency of a dependency, with no fix inside its version range). It concerns verifying Ed25519 webhook signatures. Our webhooks use HMAC-SHA256, so it is not reachable from our code. Re-check before each release.
+- **Known limits (accepted):**
+  - the general per-IP limiter is per Node process;
+  - `/metrics` shows route paths but no personal data.

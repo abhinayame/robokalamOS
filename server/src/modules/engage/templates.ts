@@ -6,7 +6,7 @@ import { audit } from '../../lib/audit.js';
 import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { normalizeMobile } from '../../lib/phone.js';
-import { orgIdOf, requirePerm } from '../../middleware/auth.js';
+import { orgIdOf, requireAnyPerm, requirePerm } from '../../middleware/auth.js';
 import { limit } from '../../middleware/limits.js';
 import { credsOf, type ConnRow } from './connections.js';
 import { createTemplate, deleteTemplate, graph, listTemplates, sendRaw, type Creds, type MetaTemplate } from './providers.js';
@@ -17,7 +17,7 @@ import { createTemplate, deleteTemplate, graph, listTemplates, sendRaw, type Cre
  * approval / rejection arrives by webhook (and on the next sync). Only APPROVED templates are active for sending.
  */
 const read = requirePerm('engage:read');
-const manage = requirePerm('engage:manage');
+const manage = requireAnyPerm('engage:manage', 'engage:marketing');
 export const tplRouter = Router();
 
 const bodyText = (components: any[]) => String(components.find((c) => c.type === 'BODY')?.text ?? '');

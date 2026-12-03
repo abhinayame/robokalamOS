@@ -57,6 +57,7 @@ describe('every route says who may call it', () => {
     'modules/engage/developers.ts: GET /orders/:number': 'developer API: apiKey(\'orders:read\')',
     'modules/engage/developers.ts: POST /orders': 'developer API: apiKey(\'orders:write\'); prices come from the catalog',
     'modules/engage/developers.ts: POST /events': 'developer API: apiKey(\'events:write\')',
+    'modules/billing/index.ts: POST /billing/razorpay': 'plan subscription webhook (Phase 44): HMAC with SAAS_RAZORPAY_WEBHOOK_SECRET over the raw body; only our stored subscription ids are matched',
     'modules/engage/shop/index.ts: POST /shop/:orgId/razorpay': 'payment webhook: HMAC signature with the organization\'s Razorpay webhook secret over the raw body',
     'modules/engage/shop/index.ts: POST /shop/:orgId/cashfree': 'payment webhook: Cashfree signature over timestamp + raw body, then the link is re-read from the Cashfree API',
     'modules/engage/shop/index.ts: POST /store/:storeId': 'store webhook: Shopify/WooCommerce HMAC with the store\'s webhook secret over the raw body',

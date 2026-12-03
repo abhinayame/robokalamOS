@@ -7,11 +7,13 @@ import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, wrap } from '../../lib/http.js';
 import { logger } from '../../lib/logger.js';
 import { limit } from '../../middleware/limits.js';
-import { orgIdOf, requirePerm } from '../../middleware/auth.js';
+import { orgIdOf, requireAnyPerm, requirePerm } from '../../middleware/auth.js';
 import { assignTeam, changeLabels, emailStep, fillVars, httpStep, setContactField, templateStep, type StepResult } from './actions.js';
 import { toE164 } from './contacts.js';
 import { publish } from './events.js';
 import { hint, open, seal } from './secrets.js';
+import { beat } from '../system/ops.js';
+import { assertWithin } from '../billing/plans.js';
 
 /**
  * Phase 41: workflows. Things that happen (a message, a new contact, a label, an opt-in, a chat resolved, a campaign link clicked, or a
@@ -23,7 +25,7 @@ import { hint, open, seal } from './secrets.js';
  * can retry or discard it. Workflows are edited as a draft and published as a new version.
  */
 export const workflowsRouter = Router();
-const read = requirePerm('engage:read'); const manage = requirePerm('engage:manage');
+const read = requirePerm('engage:read'); const manage = requireAnyPerm('engage:manage', 'engage:marketing');
 const uuid = z.string().uuid();
 const j = <T>(v: unknown, d: T): T => { if (v == null) return d; if (typeof v !== 'string') return v as T; try { return JSON.parse(v) as T; } catch { return d; } };
 
@@ -93,7 +95,7 @@ export async function emit(orgId: string | null | undefined, type: EventType, ph
       ?? await queryOne(`SELECT 1 AS x FROM wf_runs WHERE org_id = $1 AND status = 'waiting' AND wait_event = $2 LIMIT 1`, [orgId, type]);
     if (!any) { hasWorkflows.set(orgId, Date.now()); return; }
     await exec(`INSERT INTO wf_events (org_id, type, phone, data) VALUES ($1,$2,$3,$4)`, [orgId, type, phone, JSON.stringify(data).slice(0, 8000)]);
-    if (env.NODE_ENV !== 'test' && !kickTimer) kickTimer = setTimeout(() => { kickTimer = null; void runWorkflowsOnce().catch((e) => logger.warn({ err: e }, 'workflow pass failed')); }, 300);
+    if (env.NODE_ENV !== 'test' && !kickTimer) kickTimer = setTimeout(() => { kickTimer = null; void runWorkflowsOnce().then(() => beat('workflows')).catch((e) => logger.warn({ err: e }, 'workflow pass failed')); }, 300);
   } catch (e) { logger.warn({ err: e }, 'workflow event not recorded'); }
 }
 export const forgetWorkflowCache = (orgId: string) => hasWorkflows.delete(orgId);
@@ -310,6 +312,7 @@ workflowsRouter.post('/workflows/:id/publish', manage, wrap(async (req, res) => 
   if (!draft) throw conflict('There are no unpublished changes.', 'NO_DRAFT');
   const d = publishSchema.safeParse(draft); if (!d.success) throw badRequest(d.error.issues[0]?.message ?? 'The workflow has a problem.');
   await checkRefs(w.org_id, d.data.nodes);
+  if (w.status !== 'active' && w.status !== 'paused') await assertWithin(w.org_id, 'workflows');
   await exec(`UPDATE wa_workflows SET definition = $2, draft_definition = NULL, version = version + 1, status = IF(status = 'paused', 'paused', 'active'), published_at = NOW(3), published_by = $3 WHERE id = $1`, [w.id, JSON.stringify(d.data), req.user!.id]);
   forgetWorkflowCache(w.org_id);
   await audit({ orgId: w.org_id, actor: req.user, action: 'engage.workflow_published', entityType: 'wa_workflow', entityId: w.id, next: { version: Number(w.version) + 1, nodes: d.data.nodes.length }, req });
@@ -319,6 +322,7 @@ workflowsRouter.delete('/workflows/:id/draft', manage, wrap(async (req, res) => 
 workflowsRouter.post('/workflows/:id/status', manage, wrap(async (req, res) => {
   const w = await own(req, parse(uuid, req.params.id)); const b = parse(z.object({ status: z.enum(['active', 'paused']) }), req.body);
   if (b.status === 'active' && !Number(w.version)) throw conflict('Publish the workflow first.', 'NOT_PUBLISHED');
+  if (b.status === 'active' && w.status !== 'active') await assertWithin(w.org_id, 'workflows');
   await exec(`UPDATE wa_workflows SET status = $2 WHERE id = $1`, [w.id, b.status]); forgetWorkflowCache(w.org_id);
   await audit({ orgId: w.org_id, actor: req.user, action: b.status === 'active' ? 'engage.workflow_resumed' : 'engage.workflow_paused', entityType: 'wa_workflow', entityId: w.id, req });
   ok(res, { status: b.status });

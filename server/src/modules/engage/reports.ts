@@ -10,9 +10,10 @@ import { audit } from '../../lib/audit.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 import { ok, parse, wrap } from '../../lib/http.js';
 import { logger } from '../../lib/logger.js';
-import { orgIdOf, requirePerm } from '../../middleware/auth.js';
+import { orgIdOf, requireAnyPerm, requirePerm } from '../../middleware/auth.js';
 import { queueMessage, validEmail } from '../email/outbox.js';
 import { dayStart } from './overview.js';
+import { beat } from '../system/ops.js';
 
 /**
  * Phase 43: one report across WhatsApp Engage — messages by WhatsApp's own delivery statuses, contacts and consent, campaigns,
@@ -21,7 +22,7 @@ import { dayStart } from './overview.js';
  * revenue counts only payments a provider confirmed (or cash recorded as collected).
  */
 export const reportsRouter = Router();
-const read = requirePerm('engage:read'); const manage = requirePerm('engage:manage');
+const read = requirePerm('engage:read'); const manage = requireAnyPerm('engage:manage', 'engage:marketing');
 const dayRe = /^\d{4}-\d{2}-\d{2}$/;
 type Row = [string, string | number, string?];
 export interface Report { org: string; from: string; to: string; tz: string; sections: { title: string; note?: string; rows: Row[] }[]; tables: { title: string; head: string[]; rows: (string | number)[][] }[] }
@@ -201,5 +202,5 @@ export async function runReportSchedulesOnce(now = new Date()) {
   return sent;
 }
 let timer: NodeJS.Timeout | null = null;
-export function startReportWorker() { if (!timer) timer = setInterval(() => { void runReportSchedulesOnce().catch((e) => logger.warn({ err: e }, 'report pass failed')); }, 10 * 60_000); }
+export function startReportWorker() { if (!timer) timer = setInterval(() => { void runReportSchedulesOnce().then(() => beat('reports')).catch((e) => logger.warn({ err: e }, 'report pass failed')); }, 10 * 60_000); }
 export function stopReportWorker() { if (timer) clearInterval(timer); timer = null; }
