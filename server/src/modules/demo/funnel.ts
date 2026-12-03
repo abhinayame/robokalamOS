@@ -201,33 +201,7 @@ publicFunnel.post('/demo/:slug/enquire', limit('demo enquiry', 6), wrap(async (r
   const o = await openOrg(String(req.params.slug)); if (!o) throw notFound('Demo page');
   const b = parse(enquiryBody, req.body);
   if (b.website) return void ok(res, { received: true }, undefined, 201);                       // honeypot
-  const mobile = normalizeMobile(b.mobile);
-  if (!mobile) throw badRequest('Enter a valid 10 digit mobile number.', [{ field: 'mobile', message: 'Invalid mobile number.' }]);
-  const recent = await queryOne(`SELECT COUNT(*) AS n FROM crm_leads cl JOIN learner_parents lp ON lp.learner_id = cl.learner_id JOIN parents pa ON pa.id = lp.parent_id WHERE cl.org_id = $1 AND pa.mobile = $2 AND cl.enquiry_at > DATE_SUB(NOW(3), INTERVAL 1 DAY)`, [o.id, mobile]);
-  if (Number(recent!.n) >= 4) throw conflict('We already have your details. Our team will call you soon.', 'RATE_LIMITED');
-  const admin = await actingAdmin(o.id); if (!admin) throw conflict('Enquiries are not available right now. Please call us.', 'UNAVAILABLE');
-  const actor = asActor(admin, o.id);
-  const source = [b.source ?? 'Website', b.campaign].filter(Boolean).join(' · ').slice(0, 80);
-  await tx(async (db) => {
-    const learnerId = await findOrCreateChild(db, o.id, actor, { child_name: b.child_name, parent_name: b.parent_name, mobile, email: b.email ?? null });
-    const created = await ensureLead(db, { orgId: o.id, learnerId, actorId: admin.id, fields: { lead_status: 'new', lead_source: `Enquiry: ${source}`.slice(0, 80) } });
-    await exec(`UPDATE crm_leads SET enquiry_at = COALESCE(enquiry_at, NOW(3)) WHERE learner_id = $1`, [learnerId], db);
-    { // Phase 26: the partner school and the ad ids (no contact details) for conversion tracking
-      const { adIdsSchema, trackAd } = await import('./ads.js'); const { partnerByCode } = await import('./more.js');
-      const ad = adIdsSchema.safeParse(b.ad).success ? adIdsSchema.parse(b.ad) : null; const school = await partnerByCode(o.id, b.school, db);
-      const ids = ad ? { ...ad, ua: (req.get('user-agent') ?? '').slice(0, 300) || undefined } : null;
-      await exec(`UPDATE crm_leads SET ad_ids = COALESCE(ad_ids, $2), partner_id = COALESCE(partner_id, $3) WHERE learner_id = $1`, [learnerId, ids ? JSON.stringify(ids) : null, school?.id ?? null], db);
-      await trackAd(db, { orgId: o.id, eventId: `lead:${learnerId}`, name: 'lead', learnerId, adIds: ids });
-    }
-    const lead = await queryOne(`SELECT counsellor_user_id, lead_status FROM crm_leads WHERE learner_id = $1`, [learnerId], db);
-    if (lead && !lead.counsellor_user_id && !CLOSED_STATUSES.includes(lead.lead_status)) {
-      const c = await nextCounsellor(o.id, db);
-      if (c) { await exec(`UPDATE crm_leads SET counsellor_user_id = $2 WHERE learner_id = $1`, [learnerId, c], db); await notifyUsers(db, { orgId: o.id, userIds: [c], kind: 'crm.assigned', title: `New enquiry: ${b.child_name}`, body: `${b.parent_name} · ${mobile}${b.grade ? ` · Grade ${b.grade}` : ''}`, link: `/learners/${learnerId}` }); }
-    }
-    await logCrmActivity(db, { orgId: o.id, learnerId, type: 'note', description: `Website enquiry${b.grade ? ` · Grade ${b.grade}` : ''}${b.interest ? ` · interested in ${b.interest}` : ''}${b.message ? ` · "${b.message}"` : ''} (source: ${source})`, staffId: null, nextFollowUpAt: created ? new Date(Date.now() + 2 * 3600_000) : null });
-    await alertTeam(db, o.id, { key: `enq:${learnerId}:${new Date().toISOString().slice(0, 13)}`, subject: `🎯 New enquiry: ${b.child_name}${b.grade ? ` (Grade ${b.grade})` : ''}`, paragraphs: [`Parent: ${b.parent_name} · ${mobile}${b.email ? ` · ${b.email}` : ''}`, `Source: ${source}`, ...(b.interest ? [`Interest: ${b.interest}`] : []), ...(b.message ? [`Message: ${b.message}`] : [])], link: `${appUrl()}/learners/${learnerId}` });
-    await audit({ orgId: o.id, actor: admin as any, action: 'demo.enquiry_received', entityType: 'learner', entityId: learnerId, next: { source } }, db);
-  });
+  await publicEnquiry(o, b, req.get('user-agent') ?? null);
   ok(res, { received: true }, undefined, 201);
 }));
 
@@ -412,3 +386,34 @@ staffFunnel.post('/journey', requirePerm('comms:manage'), wrap(async (req, res) 
 
 export const holdMinutesOf = async (orgId: string, db?: Db) => (await brandOf(orgId, db)).hold;
 export { paymentsConfigured, orgInfo };
+
+/** The public enquiry, shared by the website form and the WhatsApp bot builder (Phase 31). */
+export async function publicEnquiry(o: { id: string; name: string; brand_app_name?: string | null }, b: z.infer<typeof enquiryBody>, userAgent: string | null = null) {
+  const mobile = normalizeMobile(b.mobile);
+  if (!mobile) throw badRequest('Enter a valid 10 digit mobile number.', [{ field: 'mobile', message: 'Invalid mobile number.' }]);
+  const recent = await queryOne(`SELECT COUNT(*) AS n FROM crm_leads cl JOIN learner_parents lp ON lp.learner_id = cl.learner_id JOIN parents pa ON pa.id = lp.parent_id WHERE cl.org_id = $1 AND pa.mobile = $2 AND cl.enquiry_at > DATE_SUB(NOW(3), INTERVAL 1 DAY)`, [o.id, mobile]);
+  if (Number(recent!.n) >= 4) throw conflict('We already have your details. Our team will call you soon.', 'RATE_LIMITED');
+  const admin = await actingAdmin(o.id); if (!admin) throw conflict('Enquiries are not available right now. Please call us.', 'UNAVAILABLE');
+  const actor = asActor(admin, o.id);
+  const source = [b.source ?? 'Website', b.campaign].filter(Boolean).join(' · ').slice(0, 80);
+  await tx(async (db) => {
+    const learnerId = await findOrCreateChild(db, o.id, actor, { child_name: b.child_name, parent_name: b.parent_name, mobile, email: b.email ?? null });
+    const created = await ensureLead(db, { orgId: o.id, learnerId, actorId: admin.id, fields: { lead_status: 'new', lead_source: `Enquiry: ${source}`.slice(0, 80) } });
+    await exec(`UPDATE crm_leads SET enquiry_at = COALESCE(enquiry_at, NOW(3)) WHERE learner_id = $1`, [learnerId], db);
+    { // Phase 26: the partner school and the ad ids (no contact details) for conversion tracking
+      const { adIdsSchema, trackAd } = await import('./ads.js'); const { partnerByCode } = await import('./more.js');
+      const ad = adIdsSchema.safeParse(b.ad).success ? adIdsSchema.parse(b.ad) : null; const school = await partnerByCode(o.id, b.school, db);
+      const ids = ad ? { ...ad, ua: (userAgent ?? '').slice(0, 300) || undefined } : null;
+      await exec(`UPDATE crm_leads SET ad_ids = COALESCE(ad_ids, $2), partner_id = COALESCE(partner_id, $3) WHERE learner_id = $1`, [learnerId, ids ? JSON.stringify(ids) : null, school?.id ?? null], db);
+      await trackAd(db, { orgId: o.id, eventId: `lead:${learnerId}`, name: 'lead', learnerId, adIds: ids });
+    }
+    const lead = await queryOne(`SELECT counsellor_user_id, lead_status FROM crm_leads WHERE learner_id = $1`, [learnerId], db);
+    if (lead && !lead.counsellor_user_id && !CLOSED_STATUSES.includes(lead.lead_status)) {
+      const c = await nextCounsellor(o.id, db);
+      if (c) { await exec(`UPDATE crm_leads SET counsellor_user_id = $2 WHERE learner_id = $1`, [learnerId, c], db); await notifyUsers(db, { orgId: o.id, userIds: [c], kind: 'crm.assigned', title: `New enquiry: ${b.child_name}`, body: `${b.parent_name} · ${mobile}${b.grade ? ` · Grade ${b.grade}` : ''}`, link: `/learners/${learnerId}` }); }
+    }
+    await logCrmActivity(db, { orgId: o.id, learnerId, type: 'note', description: `Website enquiry${b.grade ? ` · Grade ${b.grade}` : ''}${b.interest ? ` · interested in ${b.interest}` : ''}${b.message ? ` · "${b.message}"` : ''} (source: ${source})`, staffId: null, nextFollowUpAt: created ? new Date(Date.now() + 2 * 3600_000) : null });
+    await alertTeam(db, o.id, { key: `enq:${learnerId}:${new Date().toISOString().slice(0, 13)}`, subject: `🎯 New enquiry: ${b.child_name}${b.grade ? ` (Grade ${b.grade})` : ''}`, paragraphs: [`Parent: ${b.parent_name} · ${mobile}${b.email ? ` · ${b.email}` : ''}`, `Source: ${source}`, ...(b.interest ? [`Interest: ${b.interest}`] : []), ...(b.message ? [`Message: ${b.message}`] : [])], link: `${appUrl()}/learners/${learnerId}` });
+    await audit({ orgId: o.id, actor: admin as any, action: 'demo.enquiry_received', entityType: 'learner', entityId: learnerId, next: { source } }, db);
+  });
+}

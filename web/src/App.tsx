@@ -64,6 +64,9 @@ import PartnerReport from './pages/PartnerReport';
 import { CheckinPage, OwnerReportPage, ProgressPage, RenewPage } from './pages/GrowPublic';
 import DemoKeep from './pages/DemoKeep';
 import Highlights from './pages/Highlights';
+import Bots from './pages/Bots';
+import BotEditor from './pages/BotEditor';
+import BotInbox from './pages/BotInbox';
 import Payroll from './pages/Payroll';
 import Certificates from './pages/Certificates';
 import MyCertificates from './pages/MyCertificates';
@@ -116,6 +119,9 @@ export default function App() {
         <Route path="demo/calls" element={<Guard perm="crm:read"><DemoCalls /></Guard>} />
         <Route path="demo/keep" element={<Guard perm="crm:read"><DemoKeep /></Guard>} />
         <Route path="highlights" element={<Guard perm="classroom:manage"><Highlights /></Guard>} />
+        <Route path="bots" element={<Guard perm="crm:read"><Bots /></Guard>} />
+        <Route path="bots/inbox" element={<Guard perm="crm:read"><BotInbox /></Guard>} />
+        <Route path="bots/:id" element={<Guard perm="crm:read"><BotEditor /></Guard>} />
         <Route path="demo/hours" element={<Guard perm="demo:host"><DemoHours /></Guard>} />
         <Route path="demo/run/:slotId" element={<DemoRun />} />
         <Route path="demo/my" element={<Guard perm="demo:host"><DemoMy /></Guard>} />

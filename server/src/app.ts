@@ -58,6 +58,7 @@ import { staffAvail } from './modules/demo/avail.js';
 import { hostDesk, staffDesk } from './modules/demo/desk.js';
 import { staffSmart } from './modules/demo/smart.js';
 import { publicGrow, staffGrow } from './modules/demo/grow.js';
+import botRoutes from './modules/bots/routes.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
 import lmsManage from './modules/lms/manage.js';
@@ -156,6 +157,7 @@ export function createApp() {
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/crm', crmRoutes);
   app.use('/api/whatsapp', whatsappRoutes);
+  app.use('/api/bots', botRoutes);                     // Phase 31: no-code WhatsApp bot builder and the team inbox
   app.use('/api/reports', reportRoutes);
   app.use('/api/announcements', announcementRoutes);
   app.use('/api/tags', tagsRouter);
