@@ -13,6 +13,7 @@ import { startReminders, stopReminders } from './modules/reminders/engine.js';
 import { startDemoFunnelWorker, stopDemoFunnelWorker } from './modules/demo/funnel.js';
 import { resumeImports } from './modules/import/runner.js';
 import { preflight } from './lib/preflight.js';
+import { startEngageMonitor, stopEngageMonitor } from './modules/engage/connections.js';
 
 async function main() {
   // Hosts such as Hostinger start the app with a single command, so the server prepares its own database.
@@ -29,6 +30,7 @@ async function main() {
   const server = app.listen(env.PORT, () => logger.info(`Robokalam Learner OS API listening on :${env.PORT} (${env.NODE_ENV})`));
 
   startCommsWorker();
+  startEngageMonitor();
   startReminders();
   startDemoFunnelWorker();
   startEmailWorker();
@@ -40,6 +42,7 @@ async function main() {
   const shutdown = (sig: string) => {
     logger.info(`${sig} received, shutting down`);
     stopCommsWorker();
+    stopEngageMonitor();
     stopReminders(); stopDemoFunnelWorker();
     stopEmailWorker();
     stopPushWorker();

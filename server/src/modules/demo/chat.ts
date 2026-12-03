@@ -17,7 +17,7 @@ import { publicBook } from './routes.js';
  * Replies are free-form messages inside the 24-hour window the parent just opened, so they need the WhatsApp Cloud API (Meta).
  * Returns true when the message was fully handled here (nothing for the counsellor to follow up).
  */
-export interface ChatMessage { phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null; media?: import('../bots/media.js').PreparedMedia | null; mediaOnly?: boolean }
+export interface ChatMessage { phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null; media?: import('../bots/media.js').PreparedMedia | null; orgId?: string | null; mediaOnly?: boolean }
 
 const norm = (s: string) => s.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9 ]+/g, ' ').trim().replace(/\s+/g, ' ');
 const CONFIRM = /^(yes|yes well be there|well be there|we will be there|ill be there|i will be there|yes coming|coming|we are coming|confirm|confirmed|ok|okay|sure)$/;
@@ -27,7 +27,7 @@ export const rsvpOf = (text: string): 'confirm' | 'decline' | null => { const t 
 
 const when = (d: unknown, tz: string) => new Intl.DateTimeFormat('en-IN', { timeZone: tz || 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(String(d)));
 const rupee = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN')}`;
-const reply = async (phone: string, m: SessionMessage) => { const r = await sendSessionMessage(phone, m); if (!r.ok) logger.warn({ code: r.code }, 'WhatsApp reply not sent'); await (await import('../bots/runtime.js')).logOut(phone, m); return r.ok; };
+const reply = async (phone: string, m: SessionMessage) => { const r = await sendSessionMessage(phone, m); if (!r.ok) logger.warn({ code: r.code }, 'WhatsApp reply not sent'); await (await import('../bots/runtime.js')).logOut(phone, m, { result: r }); return r.ok; };
 
 /** The family's next live booking within 3 days (the one a reminder was about). */
 async function nextBooking(e164: string) {
@@ -54,7 +54,9 @@ async function rsvp(e164: string, kind: 'confirm' | 'decline') {
 }
 
 // ------------------------------------------------------------------ booking inside WhatsApp
-async function botOrg(e164: string) {
+async function botOrg(e164: string, orgId: string | null = null) {
+  // Phase 38: a message to an organization's own number always belongs to it (its inbox and bots), whatever else is switched on
+  if (orgId) return queryOne(`SELECT id, name, brand_app_name, brand_color, slug, timezone, demo_wa_bot, demo_ai_replies, demo_ai_facts FROM organizations WHERE id = $1 AND status = 'active' AND deleted_at IS NULL`, [orgId]);
   const known = await queryOne(`SELECT o.id FROM organizations o WHERE o.id IN (SELECT l.org_id FROM learners l WHERE l.mobile = $1 UNION SELECT pa.org_id FROM parents pa WHERE pa.mobile = $1)
       AND o.status = 'active' AND o.deleted_at IS NULL AND o.demo_booking_enabled = TRUE AND (o.demo_wa_bot = TRUE OR o.demo_ai_replies = TRUE OR EXISTS (SELECT 1 FROM wa_flows f WHERE f.org_id = o.id AND f.active = TRUE)) ORDER BY o.created_at LIMIT 1`, [e164]).catch(() => null);
   return queryOne(`SELECT id, name, brand_app_name, brand_color, slug, timezone, demo_wa_bot, demo_ai_replies, demo_ai_facts FROM organizations
@@ -159,7 +161,7 @@ export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: bool
     const r = rsvpOf(m.replyId ?? m.text);
     if (r) { const b = await nextBooking(e164); if (b && await rsvp(e164, r)) return { handled: true, replied: true, orgId: b.org_id }; }
     if (!sessionReplies()) return { handled: false, replied: false };
-    const o = await botOrg(e164); if (!o) return { handled: false, replied: false };
+    const o = await botOrg(e164, m.orgId ?? null); if (!o) return { handled: false, replied: false };
     // Phase 31: the conversation log, the hand-over pause, and the bots built in the bot builder
     const bots = await import('../bots/runtime.js');
     const incoming = { phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null, media: m.media ?? null };

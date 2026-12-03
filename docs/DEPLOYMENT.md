@@ -51,6 +51,7 @@ Optional / feature variables:
 |---|---|
 | `AISENSY_API_KEY`, `AISENSY_WA_NUMBER` | Your AiSensy project API key and WhatsApp number. **Set only here, never in chat, code or the browser.** Empty = the app sends nothing and says so on the Communication screen |
 | `WHATSAPP_PROVIDER`, `META_WA_TOKEN`, `META_PHONE_NUMBER_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN`, `META_TEMPLATE_LANGUAGE`, `META_API_VERSION` | Use Meta's WhatsApp Cloud API instead of AiSensy (see `PHASE-14-META-CLOUD-API.md`). Default provider is AiSensy |
+| `ENGAGE_SECRET_KEY`, `META_APP_ID` | WhatsApp Engage (Phase 38). `ENGAGE_SECRET_KEY` (32+ characters) encrypts the access tokens of numbers organizations connect; set it once and keep it (derived from `JWT_SECRET` if empty). `META_APP_ID` is needed only for media headers in new templates |
 | `AISENSY_WEBHOOK_SECRET` | 16+ random characters. Delivery callbacks are accepted only at `/api/webhooks/aisensy/<this value>`; put that full URL in AiSensy's webhook settings |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Razorpay API key pair (use *test mode* keys first). Set only here. Empty = no online fee payments, manual receipts only |
 | `RAZORPAY_WEBHOOK_SECRET` | A secret you choose (8+ chars); enter the same value in Razorpay → Webhooks with URL `https://<domain>/api/webhooks/razorpay`, event *Payment Link: paid* |

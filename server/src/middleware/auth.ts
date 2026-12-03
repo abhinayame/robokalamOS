@@ -1,3 +1,4 @@
+import { waCtx } from '../modules/engage/context.js';
 import type { NextFunction, Request, Response } from 'express';
 import { query, queryOne } from '../db/pool.js';
 import { forbidden, unauthorized, badRequest } from '../lib/errors.js';
@@ -141,6 +142,7 @@ export const requireSuperAdmin = (req: Request, _res: Response, next: NextFuncti
 /** Org-scoped routes need a tenant; super admins must send X-Org-Id. */
 export const requireOrg = (req: Request, _res: Response, next: NextFunction) => {
   if (!req.orgId) return next(badRequest('Select an organization first (X-Org-Id header).'));
+  waCtx.enterWith({ orgId: req.orgId });         // Phase 38: messages sent while handling this request go out from this organization's number
   next();
 };
 

@@ -4,7 +4,6 @@ import { env } from '../../config/env.js';
 import { limit } from '../../middleware/limits.js';
 import { logger } from '../../lib/logger.js';
 import { processWebhook } from './delivery.js';
-import { parseMetaInbound, processInbound } from './inbound.js';
 
 /**
  * Delivery-status webhooks from AiSensy. Public by necessity, so it only accepts a request whose URL carries the
@@ -46,7 +45,8 @@ router.post('/meta', limit('webhook', 600), async (req, res) => {
     catch (e) { logger.error({ err: e }, 'social webhook processing failed'); res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: 'Could not process the event.' } }); }
     return;
   }
-  try { const inbound = parseMetaInbound(req.body); res.json({ ok: true, data: { ...(await processWebhook(req.body, 'meta')), inbound: inbound.length ? await processInbound(inbound) : null } }); }
+  // Phase 38: messages and statuses are routed to the organization that connected the number (by phone number id); others work as before
+  try { const { handleMetaBody } = await import('../engage/webhook.js'); res.json({ ok: true, data: await handleMetaBody(req.body, null) }); }
   catch (e) { logger.error({ err: e }, 'meta webhook processing failed'); res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: 'Could not process the event.' } }); }
 });
 export default router;

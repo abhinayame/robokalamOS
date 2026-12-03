@@ -18,6 +18,7 @@ const schema = z.object({
   DATABASE_SSL: z.enum(['true', 'false']).default('false'),
   DATABASE_POOL_MAX: z.coerce.number().default(10),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+  ENGAGE_SECRET_KEY: z.preprocess(blank, z.string().min(32, 'ENGAGE_SECRET_KEY must be at least 32 characters').optional()),   // Phase 38: encrypts WhatsApp tokens at rest
   ACCESS_TOKEN_TTL_MIN: z.coerce.number().default(15),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(7),
   BCRYPT_COST: z.coerce.number().min(4).max(15).default(12),
@@ -48,6 +49,7 @@ const schema = z.object({
   META_VERIFY_TOKEN: z.preprocess(blank, z.string().min(8).optional()),  // you choose it; Meta echoes it when you save the webhook
   META_API_BASE: z.preprocess(blank, z.string().url().default('https://graph.facebook.com')),   // tests point this at a stand-in
   META_API_VERSION: z.preprocess(blank, z.string().regex(/^v\d+\.\d+$/).default('v21.0')),
+  META_APP_ID: z.preprocess(blank, z.string().regex(/^\d{5,25}$/, 'digits only').optional()),   // Phase 38: needed to upload sample files for photo / video / document template headers
   META_WABA_ID: z.preprocess(blank, z.string().regex(/^\d{5,25}$/, 'digits only').optional()),   // WhatsApp Business Account id (Click-to-WhatsApp ad conversions)
   META_PAGE_TOKEN: z.preprocess(blank, z.string().min(20).optional()),   // Phase 32: Page access token for Instagram / Facebook messages
   META_PAGE_ORG: z.preprocess(blank, z.string().regex(/^[a-z0-9-]{2,80}$/, 'a school slug').optional()),   // which school Instagram / Facebook messages belong to (default: the first school with bots on)

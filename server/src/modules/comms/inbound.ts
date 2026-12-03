@@ -3,10 +3,11 @@ import { exec, newId, query, queryOne, tx, type Db } from '../../db/pool.js';
 import { notifyUsers } from '../../lib/notify.js';
 import { changeStatus } from '../crm/routes.js';
 import { createFollowUp, logCrmActivity } from '../crm/service.js';
+import { runWithCtx } from '../engage/context.js';
 import { mediaText, prepareMedia, type InboundMedia, type PreparedMedia } from '../bots/media.js';
 
 export type Intent = 'stop' | 'start' | 'interested' | 'other';
-export interface InboundMessage { providerId: string; phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null; media?: InboundMedia | null }
+export interface InboundMessage { providerId: string; phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null; media?: InboundMedia | null; orgId?: string | null; connectionId?: string | null }
 
 /** Plain keywords only: a message is a STOP only when that is all it says, so "please don't stop the class" is never an opt-out. */
 export function classify(text: string): Intent {
@@ -32,39 +33,45 @@ async function who(e164: string, db: Db): Promise<Match[]> {
 export async function processInbound(messages: InboundMessage[]) {
   const out = { received: messages.length, duplicate: 0, opted_out: 0, opted_in: 0, lead_updates: 0, logged: 0, demo: 0, replied: 0 };
   for (const m of messages) {
-    const digits = m.phone.replace(/\D/g, ''); if (digits.length < 10) { out.logged++; continue; }
+    // Phase 38: a message that arrived on an organization's own number belongs to that organization only (replies go out from that number)
+    if (m.orgId) await runWithCtx({ orgId: m.orgId, connectionId: m.connectionId ?? undefined }, () => one(m)); else await one(m);
+  }
+  return out;
+  async function one(m: InboundMessage) {
+    const digits = m.phone.replace(/\D/g, ''); if (digits.length < 10) { out.logged++; return; }
     const e164 = `+${digits}`; const intent = classify(m.text); const key = `meta-in:${m.providerId}`.slice(0, 190);
     const fresh = await tx(async (db) => {
       try { await exec(`INSERT INTO webhook_events (provider, event_key, payload, outcome) VALUES ('meta',$1,$2,'inbound')`, [key, JSON.stringify({ phone: e164.replace(/\d(?=\d{4})/g, '•'), intent })], db); return true; }
       catch (e: any) { if (e?.errno === 1062) { out.duplicate++; return false; } throw e; }
     });
-    if (!fresh) continue;
+    if (!fresh) return;
     // Phase 37: photos / voice notes / documents are fetched (Meta keeps them only briefly); a voice note becomes text the bots can read
     let prepared: PreparedMedia | null = null;
     if (m.media) { prepared = await prepareMedia(m.media); m.text = mediaText(m.media, prepared); }
     const mediaOnly = !!m.media && !prepared?.transcript && !m.media.caption?.trim();      // a photo with no words: for the team, not the bots
     // Phase 29: button taps ("We'll be there" / "Can't make it"), booking inside WhatsApp and AI answers. STOP / START always keep their meaning.
     if (intent !== 'stop' && intent !== 'start') {
-      const demo = await (await import('../demo/chat.js')).handleDemoInbound({ phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null, media: prepared, mediaOnly });
+      const demo = await (await import('../demo/chat.js')).handleDemoInbound({ phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null, media: prepared, mediaOnly, orgId: m.orgId ?? null });
       if (demo.replied) out.replied++;
       if (demo.handled) {
         out.demo++;
         // shown in Communication → Replies, so the team can see what the assistant handled
         if (demo.orgId) await exec(`INSERT IGNORE INTO whatsapp_inbound (id, org_id, phone, learner_id, provider_message_id, body, intent, outcome) VALUES ($1,$2,$3,NULL,$4,$5,$6,'assistant')`, [newId(), demo.orgId, e164, m.providerId, m.text.slice(0, 1000), intent]).catch(() => undefined);
-        continue;
+        return;
       }
     }
     await tx(async (db) => {
-      const people = await who(e164, db); const orgs = [...new Set(people.map((p) => p.org_id))];
+      const people = (await who(e164, db)).filter((p) => !m.orgId || p.org_id === m.orgId); const orgs = [...new Set(people.map((p) => p.org_id))];
       const body = m.text.slice(0, 1000);
       const log = async (orgId: string | null, learnerId: string | null, outcome: string) => exec(`INSERT INTO whatsapp_inbound (id, org_id, phone, learner_id, provider_message_id, body, intent, outcome) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [newId(), orgId, e164, learnerId, m.providerId, body, intent, outcome], db);
-      if (!people.length) { await log(null, null, 'unknown_number'); out.logged++; return; }
+      if (!people.length && m.orgId && (intent === 'stop' || intent === 'start')) { people.push({ org_id: m.orgId, learner_id: '' } as Match); orgs.push(m.orgId); }   // a contact of this number, not a learner
+      if (!people.length) { await log(m.orgId ?? null, null, 'unknown_number'); out.logged++; return; }
       if (intent === 'stop') {
-        for (const o of orgs) { await exec(`INSERT IGNORE INTO whatsapp_optouts (id, org_id, phone, reason) VALUES ($1,$2,$3,'Replied STOP on WhatsApp')`, [newId(), o, e164], db); await log(o, null, 'opted_out'); }
+        for (const o of orgs) { await exec(`INSERT IGNORE INTO whatsapp_optouts (id, org_id, phone, reason) VALUES ($1,$2,$3,'Replied STOP on WhatsApp')`, [newId(), o, e164], db); await consent(db, o, e164, 'opt_out'); await log(o, null, 'opted_out'); }
         out.opted_out++; return;
       }
       if (intent === 'start') {
-        for (const o of orgs) { await exec(`DELETE FROM whatsapp_optouts WHERE org_id = $1 AND phone = $2`, [o, e164], db); await log(o, null, 'opted_in'); }
+        for (const o of orgs) { await exec(`DELETE FROM whatsapp_optouts WHERE org_id = $1 AND phone = $2`, [o, e164], db); await consent(db, o, e164, 'opt_in'); await log(o, null, 'opted_in'); }
         out.opted_in++; return;
       }
       // Only STOP and START apply across schools. Anything else is shown only when exactly one school knows this number, so one school never reads another's conversation.
@@ -84,8 +91,9 @@ export async function processInbound(messages: InboundMessage[]) {
       }
     });
   }
-  return out;
 }
+/** Phase 38: every opt-in / opt-out is kept with where it came from. */
+const consent = (db: Db, orgId: string, phone: string, status: 'opt_in' | 'opt_out') => exec(`INSERT INTO wa_consents (org_id, phone, status, source, purpose) VALUES ($1,$2,$3,'whatsapp_keyword',$4)`, [orgId, phone, status, status === 'opt_out' ? 'Replied STOP' : 'Replied START'], db);
 
 /** Meta: entry[].changes[].value.messages[]. Text, button and quick-reply messages carry text; media carries its id (Phase 37). */
 export function parseMetaInbound(body: any): InboundMessage[] {
