@@ -55,6 +55,10 @@ describe('the bot engine', () => {
     expect(r.actions[0]).toMatchObject({ action: 'enquiry', vars: { child_name: 'Aarav', grade: '5', interest_choice: 'Robotics', time_choice: 'Evening' } });
     expect(r.out.at(-1)).toMatchObject({ text: expect.stringContaining('call you in the Evening about Robotics for Aarav') });
   });
+  it('keeps where each step sits on the canvas', () => {
+    const d = definitionSchema.parse({ steps: [{ id: 'a', type: 'message', text: 'x', next: null, pos: { x: 120, y: -40 } }] });
+    expect(d.steps[0]!.pos).toEqual({ x: 120, y: -40 });
+  });
   it('rejects broken bots: missing steps, too many buttons', () => {
     expect(definitionSchema.safeParse({ steps: [{ id: 'a', type: 'message', text: 'x', next: 'nope' }] }).success).toBe(false);
     expect(definitionSchema.safeParse({ steps: [{ id: 'a', type: 'buttons', text: 'x', options: [1, 2, 3, 4].map((n) => ({ label: `B${n}`, next: null })) }] }).success).toBe(false);

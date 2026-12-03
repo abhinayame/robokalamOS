@@ -6,6 +6,18 @@ Migration `033_bots.sql` is additive. It adds four tables:
 - `wa_contacts`: everyone who wrote, with first seen, last message, unread count and bot pause.
 - `wa_conversation`: both sides of every chat.
 
+## The drag-and-drop canvas (Phase 31b)
+- **🎨 Canvas** is the default view of a bot, built on React Flow:
+  - Every step is a card on a dotted canvas, with a ▶ Start badge on the first one.
+  - Each button or list option has its own dot on the right; drag from it to the step it should lead to. Message, question and action steps have a **Then** dot.
+  - Drag a step type from the palette on the left onto the canvas, or click it to add it in the middle.
+  - Click a line and press Delete to unlink it. Selecting a step and pressing Delete removes it.
+  - **✨ Tidy up** lays the steps out again, left to right.
+- **Side panel:** clicking a step opens its fields there (text, options, question type, action, **Make this the start**, Duplicate, Delete). With nothing selected, the panel shows the 📱 phone simulator.
+- **Navigation:** zoom controls and a mini-map.
+- **Saving:** each step's position is saved with the bot (optional `pos` on every step). Bots without positions are laid out automatically.
+- **☰ List** is still available as the simpler list view.
+
 ## The bot builder (`/bots`, menu: WhatsApp bots)
 - **Triggers:**
   - **keywords**: whole message, or "anywhere in the message";
