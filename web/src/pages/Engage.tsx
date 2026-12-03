@@ -7,13 +7,15 @@ import { fmtDateTime, fmtMoney, fmtNum } from '../format';
 import { ContactsTab } from './EngageContacts';
 import { CampaignsTab } from './EngageCampaigns';
 import { WorkflowsTab } from './EngageWorkflows';
+import { AgentsTab } from './EngageAgents';
 
-type Tab = 'overview' | 'contacts' | 'campaigns' | 'workflows' | 'numbers' | 'templates' | 'teams' | 'consent';
+type Tab = 'overview' | 'contacts' | 'campaigns' | 'workflows' | 'agents' | 'numbers' | 'templates' | 'teams' | 'consent';
 const TABS: { id: Tab; label: string; path: string }[] = [
   { id: 'overview', label: '📊 Overview', path: '/engage' },
   { id: 'contacts', label: '👥 Contacts', path: '/engage/contacts' },
   { id: 'campaigns', label: '📣 Campaigns', path: '/engage/campaigns' },
   { id: 'workflows', label: '🧭 Workflows', path: '/engage/workflows' },
+  { id: 'agents', label: '🤖 AI agents', path: '/engage/agents' },
   { id: 'numbers', label: '📱 Numbers', path: '/engage/numbers' },
   { id: 'templates', label: '🧾 Templates', path: '/engage/templates' },
   { id: 'teams', label: '🧑‍🤝‍🧑 Teams', path: '/engage/teams' },
@@ -28,7 +30,7 @@ export default function Engage() {
     <PageHead title="WhatsApp Engage" sub="Your WhatsApp numbers, message templates, opt-ins and how conversations and messages are going." actions={<div className="row wrap" style={{ gap: 6 }}>
       <Link className="btn" to="/bots/inbox">💬 Team inbox</Link><Link className="btn" to="/bots">🤖 Bots</Link><Link className="btn" to="/bots/broadcasts">📣 Broadcasts</Link></div>} />
     <Tabs tabs={TABS.map(({ id, label }) => ({ id, label }))} value={tab} onChange={(t) => nav(TABS.find((x) => x.id === t)!.path)} />
-    <div style={{ marginTop: 12 }}>{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'campaigns' && <CampaignsTab />}{tab === 'workflows' && <WorkflowsTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <Templates />}{tab === 'consent' && <Consent />}</div>
+    <div style={{ marginTop: 12 }}>{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'campaigns' && <CampaignsTab />}{tab === 'workflows' && <WorkflowsTab />}{tab === 'agents' && <AgentsTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <Templates />}{tab === 'consent' && <Consent />}</div>
   </>;
 }
 

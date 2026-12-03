@@ -10,6 +10,7 @@ import { contactsRouter } from './contacts.js';
 import { inboxRouter } from './inbox.js';
 import { campaignsRouter } from './campaigns.js';
 import { workflowsRouter } from './workflows.js';
+import { agentsRouter } from './agents.js';
 
 /** Phase 38: WhatsApp Engage (mounted at /api/engage). */
 const router = Router();
@@ -21,6 +22,7 @@ router.use(contactsRouter);   // Phase 39
 router.use(inboxRouter);
 router.use(campaignsRouter);  // Phase 40
 router.use(workflowsRouter);  // Phase 41
+router.use(agentsRouter);     // Phase 42
 export default router;
 
 setConnectionHooks({

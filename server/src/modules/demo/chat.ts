@@ -173,6 +173,8 @@ export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: bool
     if (o.demo_wa_bot && midBooking && await bot(m, e164, o)) return { handled: true, replied: true, orgId: o.id };
     if (await bots.botsHandle(o, incoming, { first: note.first }, 'main')) return { handled: true, replied: true, orgId: o.id };
     if (o.demo_wa_bot && await bot(m, e164, o)) return { handled: true, replied: true, orgId: o.id };
+    // Phase 42: the number's AI agent answers from the knowledge base, or hands the chat to a person
+    if (await (await import('../engage/agents.js')).agentHandle(o, e164, m.text)) return { handled: true, replied: true, orgId: o.id };
     const ai = await aiAnswer(m, e164, o);
     if (ai) return { handled: false, replied: true };
     await bots.logUnmatched(o.id, e164, m.text);                                         // for bot analytics: what nothing understood

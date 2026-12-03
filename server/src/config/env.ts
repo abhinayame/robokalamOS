@@ -75,6 +75,8 @@ const schema = z.object({
   TRANSCRIBE_PROVIDER: z.preprocess(blank, z.enum(['sarvam', 'openai', 'off']).default('off')),
   SARVAM_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
   OPENAI_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
+  // Phase 42: Gemini for AI agents (optional; organizations can also save their own keys). Backend only.
+  GEMINI_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
   WA_MEDIA_MAX_MB: z.coerce.number().int().min(1).max(64).default(16),
   // Zoom (Server-to-Server OAuth app): creates meetings and receives join/leave/recording webhooks. Backend only.
   ZOOM_ACCOUNT_ID: z.preprocess(blank, z.string().optional()),
