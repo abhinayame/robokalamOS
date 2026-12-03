@@ -55,7 +55,7 @@ router.get('/learners/:id/report.pdf', view, limit('report pdf', 30), wrap(async
   doc.end();
 }));
 
-function pdfReport(doc: PDFKit.PDFDocument, r: Report, orgName: string, color: string, logo: Buffer | null | undefined, label: string) {
+export function pdfReport(doc: PDFKit.PDFDocument, r: Report, orgName: string, color: string, logo: Buffer | null | undefined, label: string) {
   const W = doc.page.width - 96;
   if (logo) { try { doc.image(logo, 48, 40, { fit: [44, 44] }); } catch { /* skip unreadable logo */ } }
   doc.fillColor(color).font('Helvetica-Bold').fontSize(18).text(orgName, logo ? 100 : 48, 46, { width: W - 60 });
