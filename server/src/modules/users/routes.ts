@@ -8,14 +8,19 @@ import { normalizeMobile } from '../../lib/phone.js';
 import { generatePassword, hashPassword, passwordProblem } from '../../lib/security.js';
 import { orgIdOf, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { autoEnrolStaff } from '../lms/auto.js';
+import { assertWithin } from '../billing/plans.js';
 
 /** Staff roles that can be granted through the API (learner/parent logins have their own endpoints). */
-const STAFF_ROLES = ['org_admin', 'branch_admin', 'teacher', 'counsellor', 'accountant'] as const;
+const STAFF_ROLES = ['owner', 'org_admin', 'branch_admin', 'teacher', 'counsellor', 'accountant',
+  'marketing_manager', 'sales_manager', 'support_manager', 'agent', 'analyst', 'developer'] as const;   // Phase 44 added the owner and team roles
 const roleGrant = z.object({ role: z.enum(STAFF_ROLES), branch_id: uuid.nullish() });
 
 function assertCanGrant(req: Request, grants: z.infer<typeof roleGrant>[]) {
   const u = req.user!;
-  if (u.isSuperAdmin || u.roles.includes('org_admin') && u.access.orgWide) return;
+  if (u.isSuperAdmin || u.roles.includes('owner')) return;
+  // Only an owner (or the platform) can name an owner.
+  if (grants.some((g) => g.role === 'owner')) throw forbidden('Only an owner can make someone an owner.');
+  if (u.roles.includes('org_admin') && u.access.orgWide) return;
   // Branch admins may only create teachers / counsellors / accountants inside their own branches.
   for (const g of grants) {
     if (!['teacher', 'counsellor', 'accountant'].includes(g.role)) throw forbidden('You cannot grant that role.');
@@ -24,6 +29,21 @@ function assertCanGrant(req: Request, grants: z.infer<typeof roleGrant>[]) {
     }
     if (g.branch_id && !u.access.branchIds.includes(g.branch_id)) throw forbidden('You can only grant roles inside your own branch.');
   }
+}
+
+/** An owner can be changed or switched off only by an owner (or the platform), and an organization always keeps at least one owner. */
+async function assertOwnerSafe(req: Request, targetId: string, staysOwner: boolean) {
+  const isOwner = await queryOne(`SELECT 1 AS x FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1 AND r.code = 'owner'`, [targetId]);
+  if (!isOwner || staysOwner) return;
+  if (!req.user!.isSuperAdmin && !req.user!.roles.includes('owner')) throw forbidden('Only an owner can change another owner.');
+  const others = await queryOne(`SELECT COUNT(DISTINCT u.id) AS n FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id
+    WHERE u.org_id = $1 AND u.id <> $2 AND u.deleted_at IS NULL AND u.status = 'active' AND r.code = 'owner'`, [orgIdOf(req), targetId]);
+  if (!Number(others?.n)) throw conflict('The organization must keep at least one owner. Make someone else an owner first.', 'LAST_OWNER');
+}
+/** Switching a disabled staff login back on takes a seat on the plan. */
+async function assertSeat(req: Request, id: string) {
+  const u = await queryOne(`SELECT status FROM users WHERE id = $1 AND org_id = $2`, [id, orgIdOf(req)]);
+  if (u?.status === 'disabled') await assertWithin(orgIdOf(req), 'staff_users');
 }
 
 async function validateBranches(orgId: string, grants: z.infer<typeof roleGrant>[]) {
@@ -84,6 +104,7 @@ async function createStaff(req: Request, forceRole?: z.infer<typeof roleGrant>) 
   const password = body.password ?? generatePassword();
   const problem = passwordProblem(password);
   if (problem) throw badRequest(problem);
+  await assertWithin(orgIdOf(req), 'staff_users');      // Phase 44: plan seats
   const hash = await hashPassword(password);
   const user = await tx(async (db) => {
     if (await queryOne(`SELECT 1 FROM users WHERE email = $1 AND deleted_at IS NULL`, [body.email], db)) throw conflict('A user with this email already exists.', 'DUPLICATE');
@@ -141,6 +162,8 @@ router.patch('/users/:id', requirePerm('user:manage'), wrap(async (req, res) => 
     status: z.enum(['active', 'disabled']).optional(),
   }), req.body);
   if (id === req.user!.id && body.status === 'disabled') throw badRequest('You cannot disable your own account.');
+  if (body.status === 'disabled') await assertOwnerSafe(req, id, false);
+  if (body.status === 'active') await assertSeat(req, id);
   const prev = await queryOne(`SELECT full_name, mobile, status FROM users WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [id, orgIdOf(req)]);
   if (!prev) throw notFound('User');
   let mobile: string | null | undefined = undefined;
@@ -167,6 +190,7 @@ router.put('/users/:id/roles', requirePerm('user:manage'), wrap(async (req, res)
   assertCanGrant(req, roles);
   await validateBranches(orgIdOf(req), roles);
   if (id === req.user!.id) throw badRequest('You cannot change your own roles.');
+  await assertOwnerSafe(req, id, roles.some((g) => g.role === 'owner'));
   const result = await tx(async (db) => {
     const target = await queryOne(`SELECT id FROM users WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL FOR UPDATE`, [id, orgIdOf(req)], db);
     if (!target) throw notFound('User');

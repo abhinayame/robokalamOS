@@ -13,7 +13,7 @@ const REASON: Record<string, string> = { low_confidence: 'Not sure enough', not_
 const Outcome = ({ o, r }: { o: string; r?: string | null }) => <Badge tone={o === 'answered' ? 'ok' : o === 'handover' ? 'warn' : 'bad'}>{o === 'answered' ? 'Answered' : o === 'handover' ? `Handed over${r ? ` · ${REASON[r] ?? r}` : ''}` : `Error${r ? ` · ${REASON[r] ?? r}` : ''}`}</Badge>;
 
 export function AgentsTab() {
-  const { can } = useAuth(); const manage = can('engage:manage');
+  const { canAny } = useAuth(); const manage = canAny('engage:manage', 'engage:support');
   const [tab, setTab] = useState<'agents' | 'knowledge' | 'usage' | 'keys'>('agents');
   return <>
     <Tabs tabs={[{ id: 'agents' as const, label: 'Agents' }, { id: 'knowledge' as const, label: 'Knowledge' }, { id: 'usage' as const, label: 'Usage' }, { id: 'keys' as const, label: 'API keys' }]} value={tab} onChange={setTab} />

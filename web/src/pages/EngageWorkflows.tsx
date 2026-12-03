@@ -24,7 +24,7 @@ const mask = (p: string) => p.replace(/\d(?=\d{4})/g, '•');
 const matchText = (m: any) => (!m ? '' : [m.keyword && `says “${m.keyword}”`, m.label && `label ${m.label}`, m.status && `→ ${m.status}`, m.name && `“${m.name}”`].filter(Boolean).join(', '));
 
 export function WorkflowsTab() {
-  const { can } = useAuth(); const manage = can('engage:manage');
+  const { canAny } = useAuth(); const manage = canAny('engage:manage', 'engage:marketing');
   const [tab, setTab] = useState<'list' | 'dead' | 'events' | 'secrets'>('list');
   return <>
     <Tabs tabs={[{ id: 'list' as const, label: 'Workflows' }, { id: 'dead' as const, label: 'Dead letter' }, { id: 'events' as const, label: 'Recent events' }, { id: 'secrets' as const, label: 'Secrets' }]} value={tab} onChange={setTab} />
@@ -163,7 +163,7 @@ const wfTypes = { wf: WfNode };
 const EDGE: Record<string, any> = { err: { stroke: '#e5484d', strokeDasharray: '6 4' }, timeout: { stroke: '#ff9f1c', strokeDasharray: '6 4' }, else: { stroke: '#ff9f1c', strokeDasharray: '6 4' } };
 
 export function WorkflowBuilder() {
-  const { id = '' } = useParams(); const { can } = useAuth(); const manage = can('engage:manage'); const toast = useToast();
+  const { id = '' } = useParams(); const { canAny } = useAuth(); const manage = canAny('engage:manage', 'engage:marketing'); const toast = useToast();
   const q = useFetch(() => api.get(`/api/engage/workflows/${id}`).then((r) => r.data), [id]);
   const [w, setW] = useState<any>(null); const [dirty, setDirty] = useState(false); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const [tab, setTab] = useState<'build' | 'runs'>('build'); const [start, setStart] = useState(false);

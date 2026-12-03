@@ -13,7 +13,7 @@ const mainEl = () => document.getElementById('main');
 interface Item { to: string; label: string; icon: string; perm?: string; roles?: string[]; end?: boolean }
 interface Group { label: string; items: Item[] }
 
-const STAFF = ['super_admin', 'org_admin', 'branch_admin', 'counsellor', 'accountant', 'teacher'];
+const STAFF = ['super_admin', 'owner', 'org_admin', 'branch_admin', 'counsellor', 'accountant', 'teacher', 'marketing_manager', 'sales_manager', 'support_manager', 'agent', 'analyst', 'developer'];
 const GROUPS: Group[] = [
   { label: 'Overview', items: [{ to: '/', label: 'Dashboard', icon: '▦', end: true }] },
   { label: 'Learners', items: [
@@ -33,7 +33,7 @@ const GROUPS: Group[] = [
   { label: 'Certificates', items: [{ to: '/question-bank', label: 'Question bank', icon: '❓', perm: 'qbank:manage' }, { to: '/courses', label: 'Courses (LMS)', icon: '📚', perm: 'lms:read' }, { to: '/certificates', label: 'Certificates', icon: '🎓', perm: 'cert:read' }] },
   { label: 'Finance', items: [{ to: '/fees', label: 'Fees', icon: '💰', perm: 'fee:read' }, { to: '/my-fees', label: 'My fees', icon: '🧾', roles: ['learner', 'parent'] }] },
   { label: 'CRM', items: [{ to: '/crm', label: 'Leads', icon: '🎯', perm: 'crm:read', end: true }, { to: '/crm/follow-ups', label: 'Follow-ups', icon: '🔁', perm: 'crm:read' }, { to: '/demo', label: 'Demo classes', icon: '🎈', perm: 'crm:read', end: true }, { to: '/demo/keep', label: 'Keep families', icon: '🔁', perm: 'crm:read' }, { to: '/growth/pages', label: 'Landing pages', icon: '🌐', perm: 'crm:read' }, { to: '/growth/campaigns', label: 'Campaign results', icon: '📈', perm: 'crm:read' }, { to: '/demo/my', label: 'My demo sessions', icon: '👩‍🏫', perm: 'demo:host' }, { to: '/demo/hours', label: 'Demo hours', icon: '🗓️', perm: 'demo:host' }] },
-  { label: 'WhatsApp Engage', items: [{ to: '/engage', label: 'Overview', icon: '📊', perm: 'engage:read', end: true }, { to: '/engage/contacts', label: 'Contacts', icon: '👥', perm: 'engage:read' }, { to: '/engage/campaigns', label: 'Campaigns', icon: '🚀', perm: 'engage:read' }, { to: '/engage/workflows', label: 'Workflows', icon: '🧭', perm: 'engage:read' }, { to: '/engage/agents', label: 'AI agents', icon: '✨', perm: 'engage:read' }, { to: '/engage/shop', label: 'Shop & orders', icon: '🛒', perm: 'engage:read' }, { to: '/engage/links', label: 'Links & QR', icon: '🔗', perm: 'engage:read' }, { to: '/engage/forms', label: 'Form answers', icon: '📝', perm: 'engage:read' }, { to: '/engage/reports', label: 'Reports', icon: '📈', perm: 'engage:read' }, { to: '/engage/developers', label: 'Developers', icon: '🧩', perm: 'engage:manage' }, { to: '/bots/inbox', label: 'Team inbox', icon: '💬', perm: 'crm:read' }, { to: '/bots', label: 'WhatsApp bots', icon: '🤖', perm: 'crm:read', end: true }, { to: '/bots/broadcasts', label: 'Broadcasts', icon: '📣', perm: 'comms:read' }, { to: '/bots/sequences', label: 'Drip sequences', icon: '💧', perm: 'crm:read' }, { to: '/engage/templates', label: 'Templates', icon: '🧾', perm: 'engage:read' }, { to: '/engage/numbers', label: 'Numbers', icon: '📱', perm: 'engage:read' }, { to: '/engage/consent', label: 'Consent', icon: '✅', perm: 'engage:read' }, { to: '/engage/teams', label: 'Teams', icon: '🧑‍🤝‍🧑', perm: 'engage:read' }, { to: '/bots/scorecard', label: 'Team scorecard', icon: '⏱', perm: 'crm:read' }] },
+  { label: 'WhatsApp Engage', items: [{ to: '/engage', label: 'Overview', icon: '📊', perm: 'engage:read', end: true }, { to: '/engage/contacts', label: 'Contacts', icon: '👥', perm: 'engage:read' }, { to: '/engage/campaigns', label: 'Campaigns', icon: '🚀', perm: 'engage:read' }, { to: '/engage/workflows', label: 'Workflows', icon: '🧭', perm: 'engage:read' }, { to: '/engage/agents', label: 'AI agents', icon: '✨', perm: 'engage:read' }, { to: '/engage/shop', label: 'Shop & orders', icon: '🛒', perm: 'engage:read' }, { to: '/engage/links', label: 'Links & QR', icon: '🔗', perm: 'engage:read' }, { to: '/engage/forms', label: 'Form answers', icon: '📝', perm: 'engage:read' }, { to: '/engage/reports', label: 'Reports', icon: '📈', perm: 'engage:read' }, { to: '/engage/developers', label: 'Developers', icon: '🧩', perm: 'engage:manage|engage:developer' }, { to: '/bots/inbox', label: 'Team inbox', icon: '💬', perm: 'crm:read' }, { to: '/bots', label: 'WhatsApp bots', icon: '🤖', perm: 'crm:read', end: true }, { to: '/bots/broadcasts', label: 'Broadcasts', icon: '📣', perm: 'comms:read' }, { to: '/bots/sequences', label: 'Drip sequences', icon: '💧', perm: 'crm:read' }, { to: '/engage/templates', label: 'Templates', icon: '🧾', perm: 'engage:read' }, { to: '/engage/numbers', label: 'Numbers', icon: '📱', perm: 'engage:read' }, { to: '/engage/consent', label: 'Consent', icon: '✅', perm: 'engage:read' }, { to: '/engage/teams', label: 'Teams', icon: '🧑‍🤝‍🧑', perm: 'engage:read' }, { to: '/bots/scorecard', label: 'Team scorecard', icon: '⏱', perm: 'crm:read' }] },
   { label: 'Communication', items: [{ to: '/communication', label: 'Communication', icon: '💬', perm: 'comms:announce' }] },
   { label: 'Insights', items: [{ to: '/analytics', label: 'Compare batches', icon: '📈', perm: 'report:read' }, { to: '/reports', label: 'Reports', icon: '🧾', perm: 'report:read' }] },
   { label: 'Operations', items: [{ to: '/ops?tab=branches', label: 'Branches', icon: '🏢', perm: 'ops:read' }, { to: '/ops?tab=stock', label: 'Kits & stock', icon: '📦', perm: 'inventory:read' }, { to: '/ops?tab=schools', label: 'School programmes', icon: '🏫', perm: 'ops:read' }, { to: '/ops?tab=accounts', label: 'Tally / Zoho export', icon: '📒', perm: 'ops:read' }] },
@@ -45,14 +45,15 @@ const GROUPS: Group[] = [
     { to: '/settings/branding', label: 'Branding', icon: '🎨', perm: 'org:manage' },
     { to: '/settings/reminders', label: 'Auto reminders', icon: '⏰', perm: 'comms:read' },
     { to: '/settings/audit', label: 'Audit Log', icon: '🧾', perm: 'audit:read' },
+    { to: '/settings/billing', label: 'Plan & billing', icon: '💳', perm: 'billing:read' },
     { to: '/settings/system', label: 'System Status', icon: '🩺', perm: 'system:read' },
   ] },
-  { label: 'Platform', items: [{ to: '/organizations', label: 'Organizations', icon: '🏢', roles: ['super_admin'] }] },
+  { label: 'Platform', items: [{ to: '/organizations', label: 'Organizations', icon: '🏢', roles: ['super_admin'] }, { to: '/platform/billing', label: 'Plans & subscriptions', icon: '💳', roles: ['super_admin'] }, { to: '/platform/health', label: 'Platform health', icon: '📡', roles: ['super_admin'] }] },
 ];
 
 export default function Layout(): ReactNode {
   useTableCards(mainEl);
-  const { me, can, hasRole, logout, offline, activeOrg, chooseOrg } = useAuth();
+  const { me, can, canAny, hasRole, logout, offline, activeOrg, chooseOrg } = useAuth();
   const { brand } = useBrand();
   const inst = useInstall();
   const [open, setOpen] = useState(false);
@@ -65,10 +66,10 @@ export default function Layout(): ReactNode {
   useEffect(() => { setOpen(false); }, [loc.pathname, loc.search]);
   useEffect(() => { if (hasRole('super_admin')) api.get('/api/organizations?page_size=100').then((r) => setOrgs(r.data)).catch(() => {}); }, []); // eslint-disable-line
 
-  const visible = (i: Item) => (i.perm ? can(i.perm) : true) && (i.roles ? hasRole(...i.roles) : true) && !(i.to === '/settings/catalog' && !can('catalog:read'));
+  const visible = (i: Item) => (i.perm ? canAny(...i.perm.split('|')) : true) && (i.roles ? hasRole(...i.roles) : true) && !(i.to === '/settings/catalog' && !can('catalog:read'));
   const groups = GROUPS.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length);
 
-  const isStaff = hasRole('super_admin', 'org_admin', 'branch_admin', 'counsellor', 'accountant');
+  const isStaff = hasRole('super_admin', 'owner', 'org_admin', 'branch_admin', 'counsellor', 'accountant', 'marketing_manager', 'sales_manager', 'support_manager', 'agent', 'analyst', 'developer');
   const isTeacher = hasRole('teacher');
   const bottom: Item[] = isStaff
     ? [{ to: '/', label: 'Dashboard', icon: '▦', end: true }, { to: '/learners', label: 'Learners', icon: '👥' }, { to: '/batches', label: 'Batches', icon: '🗂️' }, ...(can('crm:read') ? [{ to: '/crm', label: 'CRM', icon: '🎯' }] : [])]
@@ -101,7 +102,7 @@ export default function Layout(): ReactNode {
           <button className="btn menu-btn" onClick={() => setOpen(true)} aria-label="Open menu"><Icon name="menu" size={20} /></button>
           <div className="grow" style={{ fontWeight: 700 }}>{me?.organization?.name ?? (hasRole('super_admin') ? 'Platform' : '')}</div>
           {hasRole('super_admin') && (
-            <select className="select" style={{ width: 200 }} value={activeOrg ?? ''} aria-label="Active organization" onChange={(e) => { chooseOrg(e.target.value || null); nav('/'); setTimeout(() => location.reload(), 0); }}>
+            <select className="select" style={{ width: 200, maxWidth: '34vw', minWidth: 0 }} value={activeOrg ?? ''} aria-label="Active organization" onChange={(e) => { chooseOrg(e.target.value || null); nav('/'); setTimeout(() => location.reload(), 0); }}>
               <option value="">Select organization…</option>{orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
             </select>
           )}

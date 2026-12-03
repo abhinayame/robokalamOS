@@ -6,7 +6,7 @@ import { audit } from '../../../lib/audit.js';
 import { badRequest, conflict, notFound, AppError } from '../../../lib/errors.js';
 import { ok, parse, wrap } from '../../../lib/http.js';
 import { limit } from '../../../middleware/limits.js';
-import { orgIdOf, requirePerm } from '../../../middleware/auth.js';
+import { orgIdOf, requireAnyPerm, requirePerm } from '../../../middleware/auth.js';
 import { fromPaise, rupees, toPaise } from '../../fees/money.js';
 import { toE164 } from '../contacts.js';
 import { runWithCtx } from '../context.js';
@@ -22,7 +22,7 @@ import { fetchStoreProducts, storeOrder, verifyStore } from './stores.js';
  */
 export const shopRouter = Router();
 export const shopHooks = Router();       // public: /api/webhooks/shop/..., /api/webhooks/store/...
-const read = requirePerm('engage:read'); const manage = requirePerm('engage:manage');
+const read = requirePerm('engage:read'); const manage = requireAnyPerm('engage:manage', 'engage:sales');
 const uuid = z.string().uuid();
 const j = <T>(v: unknown, d: T): T => { if (v == null) return d; if (typeof v !== 'string') return v as T; try { return JSON.parse(v) as T; } catch { return d; } };
 export type Item = { product_id: string; sku: string; name: string; price: string; qty: number };

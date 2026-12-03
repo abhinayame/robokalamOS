@@ -6,7 +6,7 @@ import { buildWorld, client, login, mobile, newLearner, PASSWORD, uniq, type Wor
 let w: World; let other: World; let adminId = '';
 let teacher: ReturnType<typeof client>; let acct: ReturnType<typeof client>;
 const month = new Date().toISOString().slice(0, 7);
-const today = new Date().toISOString().slice(0, 10);
+const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });   // the organization's day (IST), not UTC
 
 beforeAll(async () => {
   w = await buildWorld(); other = await buildWorld();
@@ -93,7 +93,7 @@ describe('school programmes', () => {
     const pdf = await w.admin.get(`/api/ops/partner-invoices/${inv.body.data.id}/pdf`); expect(pdf.status).toBe(200);
     expect((await w.admin.put(`/api/ops/partner-invoices/${inv.body.data.id}`, { status: 'void' })).status).toBe(200);
     expect((await w.admin.put(`/api/ops/partner-invoices/${inv.body.data.id}`, { status: 'paid' })).status).toBe(409);
-    const x = await w.admin.get(`/api/ops/export?kind=partner_invoices&format=tally&from=${today}&to=${today}`);
+    const x = await w.admin.get(`/api/ops/export?kind=partner_invoices&format=tally&from=${new Date().toISOString().slice(0, 10) < today ? new Date().toISOString().slice(0, 10) : today}&to=${today}`);
     expect(x.status).toBe(200); expect(x.text).toContain('<VOUCHER VCHTYPE="Sales"'); expect(x.text).toContain('Sunrise High School'); expect(x.headers['x-rows']).toBe('1');   // the void one is left out
     const ren = await w.admin.post(`/api/ops/agreements/${a.body.data.id}/renew`, { end_date: new Date(Date.now() + 400 * 86_400_000).toISOString().slice(0, 10), rate: 650 });
     expect(ren.status).toBe(201);

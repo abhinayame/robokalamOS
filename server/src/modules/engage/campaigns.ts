@@ -14,6 +14,8 @@ import { orgIdOf, requirePerm } from '../../middleware/auth.js';
 import { credsOf, type ConnRow } from './connections.js';
 import { toE164 } from './contacts.js';
 import { sendRaw, type Result } from './providers.js';
+import { beat } from '../system/ops.js';
+import { assertWithin } from '../billing/plans.js';
 
 /**
  * Phase 40: campaigns v2. Any contact (wa_contacts), chosen by a saved segment or rules, is sent an approved template from one of the
@@ -400,6 +402,7 @@ campaignsRouter.post('/campaigns/:id/launch', manage, limit('campaign', 20), wra
   const c = await own(req, parse(uuid, req.params.id)); if (c.status !== 'draft') throw conflict('This campaign has already been launched.', 'NOT_DRAFT');
   const r = await review(c); if (r.problems.length) throw badRequest(r.problems[0], r.problems.map((m) => ({ field: 'campaign', message: m })));
   if (r.recipients !== b.expected_recipients) throw conflict(`The audience changed since you reviewed it: it is now ${r.recipients} people, not ${b.expected_recipients}. Review it again.`, 'AUDIENCE_CHANGED', { recipients: r.recipients });
+  await assertWithin(c.org_id, 'campaign_messages', r.recipients);   // Phase 44: this month's campaign messages
   const repeating = c.recurrence !== 'none';
   const status = repeating ? 'repeating' : c.send_at && new Date(c.send_at) > new Date() ? 'scheduled' : 'running';
   const claimed: any = await exec(`UPDATE wa_campaigns SET status = $2, launched_by = $3, launched_at = NOW(3), est_recipients = $4, est_cost = $5, est_currency = $6, next_run_at = $7 WHERE id = $1 AND status = 'draft'`,
@@ -544,7 +547,7 @@ export async function runCampaignsOnce(opts: { only?: string } = {}) {
 function kick(id: string) { if (env.NODE_ENV !== 'test') void runCampaignsOnce({ only: id }).catch((e) => logger.warn({ err: e }, 'campaign send pass failed')); }
 let timer: NodeJS.Timeout | null = null; let busy = false;
 export function startCampaignSender(everyMs = 15_000) {
-  if (timer) return; timer = setInterval(() => { if (busy) return; busy = true; runCampaignsOnce().catch((e) => logger.warn({ err: e }, 'campaign sender pass failed')).finally(() => { busy = false; }); }, everyMs); timer.unref?.();
+  if (timer) return; timer = setInterval(() => { if (busy) return; busy = true; runCampaignsOnce().then(() => beat('campaigns')).catch((e) => logger.warn({ err: e }, 'campaign sender pass failed')).finally(() => { busy = false; }); }, everyMs); timer.unref?.();
 }
 export function stopCampaignSender() { if (timer) clearInterval(timer); timer = null; }
 

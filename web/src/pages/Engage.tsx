@@ -221,7 +221,7 @@ function WebhookModal({ c, close }: { c: any; close: () => void }) {
 // ------------------------------------------------------------------ templates
 const TSTATUS: Record<string, string> = { APPROVED: 'ok', PENDING: 'warn', IN_APPEAL: 'warn', REJECTED: 'bad', PAUSED: 'warn', DISABLED: 'bad', DELETED: '' };
 function Templates() {
-  const { can } = useAuth(); const manage = can('engage:manage');
+  const { canAny } = useAuth(); const manage = canAny('engage:manage', 'engage:marketing');
   const q = useFetch(() => api.get('/api/engage/templates').then((r) => r.data as any[]), []);
   const conns = useFetch(() => api.get('/api/engage/connections').then((r) => (r.data.connections as any[]).filter((c) => c.provider === 'meta')), []);
   const [filter, setFilter] = useState('all'); const [creating, setCreating] = useState(false); const [sending, setSending] = useState<any>(null); const [viewing, setViewing] = useState<any>(null);

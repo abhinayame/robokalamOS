@@ -65,6 +65,8 @@ export async function buildWorld(slug = `org-${uniq()}`.toLowerCase()): Promise<
   const o = await sa.post('/api/organizations', { name: `Org ${slug}`, slug, admin: { full_name: 'Org Admin', email: adminEmail, password: PASSWORD } });
   if (o.status !== 201) throw new Error(JSON.stringify(o.body));
   const orgId = o.body.data.organization.id;
+  // New organizations start on the limited trial (Phase 44); the shared test world runs without plan limits. tests/phase44 covers the trial.
+  await exec(`UPDATE org_subscriptions SET plan_code = 'enterprise', status = 'active', trial_ends_at = NULL WHERE org_id = $1`, [orgId]);
   const admin = client(await login(adminEmail));
   const mk = async (url: string, body: object) => {
     const r = await admin.post(url, body);

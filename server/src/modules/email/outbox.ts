@@ -5,6 +5,7 @@ import { appUrl } from '../../lib/appurl.js';
 import { logger } from '../../lib/logger.js';
 import { getEmailProvider, isConfigured, type EmailProvider } from './provider.js';
 import { renderEmail } from './template.js';
+import { beat } from '../system/ops.js';
 
 const BACKOFF_MIN = [1, 5, 30];
 export const MAX_ATTEMPTS = BACKOFF_MIN.length + 1;
@@ -70,7 +71,7 @@ export function startEmailWorker() {
   if (env.EMAIL_WORKER !== 'true' || timer) return;
   timer = setInterval(async () => {
     if (busy || !isConfigured()) return; busy = true;
-    try { const s = await runEmailWorkerOnce(); if (s.claimed) logger.info(s, 'email worker pass'); } catch (e) { logger.error({ err: e }, 'email worker pass failed'); } finally { busy = false; }
+    try { const s = await runEmailWorkerOnce(); void beat('email'); if (s.claimed) logger.info(s, 'email worker pass'); } catch (e) { logger.error({ err: e }, 'email worker pass failed'); } finally { busy = false; }
   }, 5000);
   timer.unref();
 }

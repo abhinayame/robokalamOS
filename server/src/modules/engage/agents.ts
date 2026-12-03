@@ -10,9 +10,10 @@ import { callLlm, PROVIDERS, type Provider } from '../../lib/llm.js';
 import { logger } from '../../lib/logger.js';
 import { callOut, OutboundError } from '../../lib/outbound.js';
 import { limit } from '../../middleware/limits.js';
-import { orgIdOf, requirePerm } from '../../middleware/auth.js';
+import { orgIdOf, requireAnyPerm, requirePerm } from '../../middleware/auth.js';
 import { currentCtx } from './context.js';
 import { hint, open, seal } from './secrets.js';
+import { within } from '../billing/plans.js';
 
 /**
  * Phase 42: AI agents for WhatsApp. An agent (per number, or a default for all numbers) answers a customer's question only from the
@@ -23,7 +24,7 @@ import { hint, open, seal } from './secrets.js';
  * customer's language (English, Hindi, Telugu, Urdu) when the agent allows it. Every call is metered (tokens, outcome, reason).
  */
 export const agentsRouter = Router();
-const read = requirePerm('engage:read'); const manage = requirePerm('engage:manage');
+const read = requirePerm('engage:read'); const manage = requireAnyPerm('engage:manage', 'engage:support');
 const uuid = z.string().uuid();
 const LANGS = ['en', 'hi', 'te', 'ur'] as const; type Lang = (typeof LANGS)[number];
 const LANG_NAME: Record<Lang, string> = { en: 'English', hi: 'Hindi', te: 'Telugu', ur: 'Urdu' };
@@ -128,7 +129,9 @@ export async function agentHandle(o: { id: string; name: string }, phone: string
   if (!a) return false;
   const agent = shapeAgent(a);
   const today = Number((await queryOne(`SELECT COUNT(*) AS n FROM ai_usage WHERE agent_id = $1 AND phone = $2 AND outcome = 'answered' AND created_at > DATE_SUB(NOW(3), INTERVAL 1 DAY)`, [agent.id, phone]))?.n ?? 0);
-  const res = today >= 15 ? { outcome: 'handover' as const, reason: 'chat_limit', answer: null, language: detectLanguage(t) } : await answerQuestion(agent, t, { phone });
+  const planOk = today >= 15 || await within(o.id, 'ai_answers');   // Phase 44: over the plan's monthly AI answers, the team takes over (no model call)
+  const res = today >= 15 ? { outcome: 'handover' as const, reason: 'chat_limit', answer: null, language: detectLanguage(t) }
+    : !planOk ? { outcome: 'handover' as const, reason: 'plan_limit', answer: null, language: detectLanguage(t) } : await answerQuestion(agent, t, { phone });
   const bots = await import('../bots/runtime.js');
   if (res.outcome === 'answered' && res.answer) { await bots.send(phone, { type: 'text', text: res.answer }, { orgId: o.id }); return true; }
   if (res.outcome === 'error') return false;            // no key or the provider failed: the normal flow (fallback bot, team) carries on

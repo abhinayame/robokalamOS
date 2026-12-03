@@ -266,7 +266,7 @@ describe('WhatsApp form responses', () => {
 
 describe('reports', () => {
   it('builds one report from real records and exports it as CSV, Excel and PDF', async () => {
-    const day = new Date().toISOString().slice(0, 10);
+    const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });   // the organization's day (IST), not UTC
     const r = await w.admin.get(`/api/engage/report?from=${day}&to=${day}`);
     const sec = (t: string) => Object.fromEntries(r.body.data.sections.find((s: any) => s.title === t).rows);
     expect(sec('Orders and payments')['Orders paid']).toBeGreaterThanOrEqual(5); expect(sec('Click-to-chat links').Clicks).toBe(3);

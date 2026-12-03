@@ -7,7 +7,7 @@ import { appUrl } from '../../lib/appurl.js';
 import { audit } from '../../lib/audit.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 import { ok, parse, wrap } from '../../lib/http.js';
-import { orgIdOf, requirePerm } from '../../middleware/auth.js';
+import { orgIdOf, requireAnyPerm, requirePerm } from '../../middleware/auth.js';
 
 /**
  * Phase 43: click-to-chat. A link opens WhatsApp with the business number and a ready message (wa.me), through our short address so
@@ -15,7 +15,7 @@ import { orgIdOf, requirePerm } from '../../middleware/auth.js';
  * These are clicks on our link, counted by us — not WhatsApp message statuses, and not proof that a message was sent.
  */
 export const linksRouter = Router();
-const read = requirePerm('engage:read'); const manage = requirePerm('engage:manage');
+const read = requirePerm('engage:read'); const manage = requireAnyPerm('engage:manage', 'engage:marketing');
 const uuid = z.string().uuid();
 const j = <T>(v: unknown, d: T): T => { if (v == null) return d; if (typeof v !== 'string') return v as T; try { return JSON.parse(v) as T; } catch { return d; } };
 const ABC = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
