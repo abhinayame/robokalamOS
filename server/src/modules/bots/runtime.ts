@@ -138,6 +138,15 @@ async function doAction(o: Org, phone: string, flow: FlowRow, a: Action, depth: 
         if (isSocial(phone)) await send(phone, { type: 'text', text: `Pick a time and book here: ${appUrl()}/book-demo/${o.slug ?? (await queryOne(`SELECT slug FROM organizations WHERE id = $1`, [o.id]))?.slug ?? ''}` }, { flowId: flow.id, orgId: o.id });
         else await (await import('../demo/chat.js')).startBooking(phone, o);
         return true;
+      case 'camps':                                                                     // Phase 34: holiday camps only, booked inside WhatsApp
+        if (isSocial(phone)) await send(phone, { type: 'text', text: `See the camp dates and book here: ${appUrl()}/book-demo/${o.slug ?? (await queryOne(`SELECT slug FROM organizations WHERE id = $1`, [o.id]))?.slug ?? ''}?utm_source=${channelOf(phone)}&utm_campaign=camps` }, { flowId: flow.id, orgId: o.id });
+        else await (await import('../demo/chat.js')).startBooking(phone, o, 'camp');
+        return true;
+      case 'refer': {                                                                   // Phase 34: the family's invite link
+        const msg = isSocial(phone) ? null : await (await import('../growth/kinds.js')).referralMessage(o.id, phone);
+        await send(phone, { type: 'text', text: msg ?? 'Invite links are for families registered with us. Please message us from the number you registered with.' }, { flowId: flow.id, orgId: o.id });
+        return false;
+      }
       case 'handoff': await handOff(o, phone, `${flow.name}${a.vars.last_message ? `: "${a.vars.last_message}"` : ''}`); return true;
       case 'jump': {
         const r = await queryOne(`SELECT id, name, trigger_type, keywords, match_mode, definition, priority FROM wa_flows WHERE id = $1 AND org_id = $2 AND active = TRUE`, [String(a.params?.flow_id ?? ''), o.id]);

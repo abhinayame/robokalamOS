@@ -67,7 +67,7 @@ describe('rules are validated and protected', () => {
     expect((await teacher.get('/api/reminders/rules')).status).toBe(403);
     expect((await other.admin.get('/api/reminders/rules')).body.data).toHaveLength(0);
     expect((await other.admin.post(`/api/reminders/rules/${ok.body.data.id}/run`)).status).toBe(404);
-    expect((await w.admin.get('/api/reminders/meta')).body.data.kinds).toHaveLength(20);   // 5 + Phase 24 demo journey + Phase 26 feedback + Phase 29 enrolment nudge + Phase 30 (renewal, progress, review, 4 win-back) + Phase 33 receipt
+    expect((await w.admin.get('/api/reminders/meta')).body.data.kinds).toHaveLength(23);   // 5 + Phase 24 demo journey + Phase 26 feedback + Phase 29 enrolment nudge + Phase 30 (renewal, progress, review, 4 win-back) + Phase 33 receipt + Phase 34 referral invite, referral reward, student review
     await w.admin.del(`/api/reminders/rules/${ok.body.data.id}`);
   });
 });

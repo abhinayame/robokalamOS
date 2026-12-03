@@ -14,7 +14,7 @@ const name = z.string().max(60).nullish();
 const text = (max: number) => z.string().trim().min(1, 'Write the message.').max(max);
 const option = (max: number) => z.object({ label: z.string().trim().min(1, 'Name the option.').max(max, `Keep option names to ${max} characters (a WhatsApp limit).`), next });
 const varName = z.string().trim().min(1).max(30).regex(/^[a-z_][a-z0-9_]*$/, 'Use lowercase letters, digits and _ (e.g. child_name).');
-export const ACTIONS = ['enquiry', 'booking', 'handoff', 'fees', 'next_class', 'attendance', 'progress'] as const;
+export const ACTIONS = ['enquiry', 'booking', 'handoff', 'fees', 'next_class', 'attendance', 'progress', 'camps', 'refer'] as const;
 export const LEAD_STATUSES = ['new', 'contacted', 'interested', 'follow_up', 'demo_scheduled', 'demo_attended', 'converted', 'not_interested', 'lost'] as const;
 export const CONDITIONS = ['known_parent', 'new_contact', 'office_hours', 'after_hours', 'answer_is', 'answer_contains', 'grade_between'] as const;
 export const FIELD_KINDS = ['text', 'name', 'number', 'grade', 'email', 'phone', 'choice', 'date'] as const;
@@ -214,7 +214,7 @@ export function run(def: Definition, state: State | null, input: Input, base: Re
       case 'action': {
         if (s.text) out.push({ type: 'text', text: fill(s.text, vars) });
         actions.push({ action: s.action, vars: { ...vars }, step: s.id });
-        if (s.action === 'booking' || s.action === 'handoff') return { out, state: null, actions, visited };   // the booking or a person takes over the chat
+        if (s.action === 'booking' || s.action === 'handoff' || s.action === 'camps') return { out, state: null, actions, visited };   // the booking or a person takes over the chat
         return pause(s.next, 'now');                                     // the runtime sends the answer (fees, classes …), then carries on
       }
       case 'form': out.push(...enterForm(s, vars)); return { out, state: { step: s.id, vars, tries: 0 }, actions, visited };

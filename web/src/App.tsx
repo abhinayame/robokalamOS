@@ -70,6 +70,9 @@ import BotInbox from './pages/BotInbox';
 import Broadcasts from './pages/Broadcasts';
 import Sequences from './pages/Sequences';
 import TeamScorecard from './pages/TeamScorecard';
+import LandingPages, { LandingEditor } from './pages/LandingPages';
+import LandingPublic from './pages/LandingRender';
+import CampaignResults from './pages/CampaignResults';
 import Payroll from './pages/Payroll';
 import Certificates from './pages/Certificates';
 import MyCertificates from './pages/MyCertificates';
@@ -96,6 +99,7 @@ export default function App() {
   if (loc.pathname.startsWith('/owner-report/')) return <Routes><Route path="/owner-report/:token" element={<OwnerReportPage />} /></Routes>;
   if (loc.pathname.startsWith('/partner/')) return <Routes><Route path="/partner/:token" element={<PartnerReport />} /></Routes>;
   if (loc.pathname.startsWith('/robot/')) return <Routes><Route path="/robot/:token" element={<RobotShare />} /></Routes>;
+  if (loc.pathname.startsWith('/l/')) return <Routes><Route path="/l/:org/:page" element={<LandingPublic />} /></Routes>;
   if (loc.pathname.startsWith('/book-demo/')) return <Routes><Route path="/book-demo/manage/:token" element={<DemoManage />} /><Route path="/book-demo/:slug" element={<DemoBooking />} /></Routes>;
   if (!me && !loading && loc.pathname === '/forgot-password') return <ForgotPassword />;
   if (!me && !loading && loc.pathname === '/reset-password') return <ResetPassword />;
@@ -127,6 +131,9 @@ export default function App() {
         <Route path="bots/broadcasts" element={<Guard perm="comms:read"><Broadcasts /></Guard>} />
         <Route path="bots/sequences" element={<Guard perm="crm:read"><Sequences /></Guard>} />
         <Route path="bots/scorecard" element={<Guard perm="crm:read"><TeamScorecard /></Guard>} />
+        <Route path="growth/pages" element={<Guard perm="crm:read"><LandingPages /></Guard>} />
+        <Route path="growth/pages/:id" element={<Guard perm="crm:read"><LandingEditor /></Guard>} />
+        <Route path="growth/campaigns" element={<Guard perm="crm:read"><CampaignResults /></Guard>} />
         <Route path="bots/:id" element={<Guard perm="crm:read"><BotEditor /></Guard>} />
         <Route path="demo/hours" element={<Guard perm="demo:host"><DemoHours /></Guard>} />
         <Route path="demo/run/:slotId" element={<DemoRun />} />
