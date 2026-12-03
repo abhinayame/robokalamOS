@@ -8,16 +8,17 @@ import { z } from 'zod';
  */
 const id = z.string().trim().min(1).max(40).regex(/^[\w-]+$/, 'Step ids use letters, digits, - and _.');
 const next = id.nullish();
+const pos = z.object({ x: z.number().finite().min(-100000).max(100000), y: z.number().finite().min(-100000).max(100000) }).nullish();   // where the step sits on the canvas
 const text = (max: number) => z.string().trim().min(1, 'Write the message.').max(max);
 const option = (max: number) => z.object({ label: z.string().trim().min(1, 'Name the option.').max(max, `Keep option names to ${max} characters (a WhatsApp limit).`), next });
 export const stepSchema = z.discriminatedUnion('type', [
-  z.object({ id, type: z.literal('message'), name: z.string().max(60).nullish(), text: text(4000), next }),
-  z.object({ id, type: z.literal('buttons'), name: z.string().max(60).nullish(), text: text(1024), options: z.array(option(20)).min(1).max(3, 'WhatsApp allows up to 3 buttons. Use a list for more.') }),
-  z.object({ id, type: z.literal('list'), name: z.string().max(60).nullish(), text: text(1024), button: z.string().trim().min(1).max(20).default('Choose'), options: z.array(option(24)).min(1).max(10, 'WhatsApp lists hold up to 10 options.') }),
-  z.object({ id, type: z.literal('question'), name: z.string().max(60).nullish(), text: text(1024), save_as: z.string().trim().min(1).max(30).regex(/^[a-z][a-z0-9_]*$/, 'Use lowercase letters, digits and _ (e.g. child_name).'),
+  z.object({ id, pos, type: z.literal('message'), name: z.string().max(60).nullish(), text: text(4000), next }),
+  z.object({ id, pos, type: z.literal('buttons'), name: z.string().max(60).nullish(), text: text(1024), options: z.array(option(20)).min(1).max(3, 'WhatsApp allows up to 3 buttons. Use a list for more.') }),
+  z.object({ id, pos, type: z.literal('list'), name: z.string().max(60).nullish(), text: text(1024), button: z.string().trim().min(1).max(20).default('Choose'), options: z.array(option(24)).min(1).max(10, 'WhatsApp lists hold up to 10 options.') }),
+  z.object({ id, pos, type: z.literal('question'), name: z.string().max(60).nullish(), text: text(1024), save_as: z.string().trim().min(1).max(30).regex(/^[a-z][a-z0-9_]*$/, 'Use lowercase letters, digits and _ (e.g. child_name).'),
     kind: z.enum(['text', 'name', 'number', 'grade', 'email']).default('text'), next }),
-  z.object({ id, type: z.literal('action'), name: z.string().max(60).nullish(), action: z.enum(['enquiry', 'booking', 'handoff']), text: z.string().trim().max(1000).nullish(), next }),
-  z.object({ id, type: z.literal('end'), name: z.string().max(60).nullish(), text: z.string().trim().max(4000).nullish() }),
+  z.object({ id, pos, type: z.literal('action'), name: z.string().max(60).nullish(), action: z.enum(['enquiry', 'booking', 'handoff']), text: z.string().trim().max(1000).nullish(), next }),
+  z.object({ id, pos, type: z.literal('end'), name: z.string().max(60).nullish(), text: z.string().trim().max(4000).nullish() }),
 ]);
 export type Step = z.infer<typeof stepSchema>;
 export const definitionSchema = z.object({ steps: z.array(stepSchema).min(1, 'Add at least one step.').max(60) }).superRefine((d, ctx) => {
