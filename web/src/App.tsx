@@ -75,6 +75,7 @@ import LandingPublic from './pages/LandingRender';
 import CampaignResults from './pages/CampaignResults';
 import ParentHome, { ShowcasePage } from './pages/ParentHome';
 import FamilyDesk from './pages/FamilyDesk';
+import Operations from './pages/Operations';
 import Payroll from './pages/Payroll';
 import Certificates from './pages/Certificates';
 import MyCertificates from './pages/MyCertificates';
@@ -139,6 +140,7 @@ export default function App() {
         <Route path="growth/pages/:id" element={<Guard perm="crm:read"><LandingEditor /></Guard>} />
         <Route path="growth/campaigns" element={<Guard perm="crm:read"><CampaignResults /></Guard>} />
         <Route path="family" element={<Guard perm="attendance:read"><FamilyDesk /></Guard>} />
+        <Route path="ops" element={<Guard roles={['super_admin', 'org_admin', 'branch_admin', 'accountant', 'teacher']}><Operations /></Guard>} />
         <Route path="bots/:id" element={<Guard perm="crm:read"><BotEditor /></Guard>} />
         <Route path="demo/hours" element={<Guard perm="demo:host"><DemoHours /></Guard>} />
         <Route path="demo/run/:slotId" element={<DemoRun />} />

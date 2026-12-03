@@ -22,7 +22,7 @@ const nextMonth = (m: string) => { const [y, mm] = m.split('-').map(Number); ret
  * One row per teacher for the month. A class counts for every teacher who was on the batch the day it was held (lead or assistant), and only
  * classes marked completed count as taught. Hours come from the class's start and end. This is an ESTIMATE for the accountant, not a payslip.
  */
-async function summary(req: any, m: string) {
+export async function summary(req: any, m: string) {
   const orgId = orgIdOf(req); const org = await orgInfo(orgId);
   const from = zonedToUtc(`${m}-01`, '00:00', org.tz); const to = zonedToUtc(nextMonth(m), '00:00', org.tz);
   const p = new Params(); const sc = batchScope(req.user, p, 'b');
