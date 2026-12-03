@@ -27,7 +27,7 @@ export const rsvpOf = (text: string): 'confirm' | 'decline' | null => { const t 
 
 const when = (d: unknown, tz: string) => new Intl.DateTimeFormat('en-IN', { timeZone: tz || 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(String(d)));
 const rupee = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN')}`;
-const reply = async (phone: string, m: SessionMessage) => { const r = await sendSessionMessage(phone, m); if (!r.ok) logger.warn({ code: r.code }, 'WhatsApp reply not sent'); return r.ok; };
+const reply = async (phone: string, m: SessionMessage) => { const r = await sendSessionMessage(phone, m); if (!r.ok) logger.warn({ code: r.code }, 'WhatsApp reply not sent'); await (await import('../bots/runtime.js')).logOut(phone, m); return r.ok; };
 
 /** The family's next live booking within 3 days (the one a reminder was about). */
 async function nextBooking(e164: string) {
@@ -56,9 +56,9 @@ async function rsvp(e164: string, kind: 'confirm' | 'decline') {
 // ------------------------------------------------------------------ booking inside WhatsApp
 async function botOrg(e164: string) {
   const known = await queryOne(`SELECT o.id FROM organizations o WHERE o.id IN (SELECT l.org_id FROM learners l WHERE l.mobile = $1 UNION SELECT pa.org_id FROM parents pa WHERE pa.mobile = $1)
-      AND o.status = 'active' AND o.deleted_at IS NULL AND o.demo_booking_enabled = TRUE AND (o.demo_wa_bot = TRUE OR o.demo_ai_replies = TRUE) ORDER BY o.created_at LIMIT 1`, [e164]).catch(() => null);
+      AND o.status = 'active' AND o.deleted_at IS NULL AND o.demo_booking_enabled = TRUE AND (o.demo_wa_bot = TRUE OR o.demo_ai_replies = TRUE OR EXISTS (SELECT 1 FROM wa_flows f WHERE f.org_id = o.id AND f.active = TRUE)) ORDER BY o.created_at LIMIT 1`, [e164]).catch(() => null);
   return queryOne(`SELECT id, name, brand_app_name, brand_color, slug, timezone, demo_wa_bot, demo_ai_replies, demo_ai_facts FROM organizations
-     WHERE ${known ? 'id = $1' : `status = 'active' AND deleted_at IS NULL AND demo_booking_enabled = TRUE AND (demo_wa_bot = TRUE OR demo_ai_replies = TRUE)`} ORDER BY created_at LIMIT 1`, known ? [known.id] : []);
+     WHERE ${known ? 'id = $1' : `status = 'active' AND deleted_at IS NULL AND demo_booking_enabled = TRUE AND (demo_wa_bot = TRUE OR demo_ai_replies = TRUE OR EXISTS (SELECT 1 FROM wa_flows f WHERE f.org_id = organizations.id AND f.active = TRUE))`} ORDER BY created_at LIMIT 1`, known ? [known.id] : []);
 }
 const SEATS = `s.capacity - (SELECT COUNT(*) FROM demo_bookings x WHERE x.slot_id = s.id AND x.status IN ('pending_payment','booked','attended'))`;
 const openSlots = (orgId: string) => query(`SELECT s.id, s.title, s.starts_at, s.location, s.meeting_url IS NOT NULL AS online, s.price_paise, ${SEATS} AS seats_left FROM demo_slots s
@@ -175,11 +175,27 @@ export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: bool
     if (r) { const b = await nextBooking(e164); if (b && await rsvp(e164, r)) return { handled: true, replied: true, orgId: b.org_id }; }
     if (!sessionReplies()) return { handled: false, replied: false };
     const o = await botOrg(e164); if (!o) return { handled: false, replied: false };
+    // Phase 31: the conversation log, the hand-over pause, and the bots built in the bot builder
+    const bots = await import('../bots/runtime.js');
+    const incoming = { phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null };
+    const note = await bots.noteIncoming(o.id, incoming);
+    if (note.paused) return { handled: false, replied: false, orgId: o.id };                 // a person is handling this chat
+    const s = await getSession(e164);
+    const midBooking = !!m.replyId?.startsWith('bk:') || (!!s && s.org_id === o.id && ['child', 'grade'].includes(s.step));
+    if (o.demo_wa_bot && midBooking && await bot(m, e164, o)) return { handled: true, replied: true, orgId: o.id };
+    if (await bots.botsHandle(o, incoming, { first: note.first }, 'main')) return { handled: true, replied: true, orgId: o.id };
     if (o.demo_wa_bot && await bot(m, e164, o)) return { handled: true, replied: true, orgId: o.id };
     const ai = await aiAnswer(m, e164, o);
-    return { handled: false, replied: ai };
+    if (ai) return { handled: false, replied: true };
+    return { handled: false, replied: await bots.botsHandle(o, incoming, { first: note.first }, 'fallback') };
   } catch (e) {
     logger.error({ err: e }, 'demo WhatsApp handling failed');
     return { handled: false, replied: false };
   }
+}
+
+/** Phase 31: a bot's "Book a workshop" step hands over to the workshop booking above. */
+export async function startBooking(e164: string, org: { id: string }) {
+  const o = await queryOne(`SELECT id, name, brand_app_name, brand_color, slug, timezone FROM organizations WHERE id = $1`, [org.id]);
+  if (o) await sendSlots(e164, o, 'Great! 🤖');
 }
