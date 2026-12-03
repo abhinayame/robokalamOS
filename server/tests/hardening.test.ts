@@ -30,6 +30,7 @@ describe('every route says who may call it', () => {
     'modules/comms/webhook.ts': 'guarded by the secret in the URL',
     'modules/live/webhook.ts': 'guarded by the Zoom HMAC signature (and timestamp) over the raw body',
     'modules/fees/webhook.ts': 'guarded by the Razorpay HMAC signature over the raw body',
+    'modules/engage/webhook.ts': 'guarded per connection: the verify token (GET) and the X-Hub-Signature-256 HMAC with the connection app secret (POST)',
     'modules/system/routes.ts': 'health/ready is public by design; the system status router carries system:read',
     'modules/dashboard/routes.ts': 'dashboard:view on the route',
     'modules/classroom/classwork.ts': 'mounted inside classroom/routes.ts, which applies classroom:read; every write calls assertManage on the batch',

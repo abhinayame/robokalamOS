@@ -4,6 +4,7 @@ import { appUrl } from '../../lib/appurl.js';
 import { AppError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { notifyUsers } from '../../lib/notify.js';
+import { currentCtx } from '../engage/context.js';
 import { metaReady, sendSessionMessage, type SendResult, type SessionMessage } from '../comms/aisensy.js';
 import { alertTeam, publicEnquiry } from '../demo/funnel.js';
 import { progressUrl } from '../demo/growtokens.js';
@@ -23,14 +24,17 @@ interface Org { id: string; name: string; brand_app_name?: string | null; slug?:
 
 const summary = (m: SessionMessage) => m.type === 'text' ? m.text : m.type === 'flow' ? `${m.body}\n[form: ${m.button}]` : m.type === 'media' ? `[${m.kind}] ${m.caption ?? m.url}` : m.type === 'buttons' ? `${m.body}\n[${m.buttons.map((b) => b.title).join(' | ')}]` : `${m.body}\n[${m.rows.map((r) => r.title).join(' | ')}]`;
 /** Every reply the business sends in a chat is logged for the team inbox (the organization is the one this person last wrote to). */
-export async function logOut(phone: string, m: SessionMessage, opts: { flowId?: string | null; userId?: string | null; orgId?: string } = {}) {
-  const org = opts.orgId ?? (await queryOne(`SELECT org_id FROM wa_contacts WHERE phone = $1 ORDER BY last_in_at DESC LIMIT 1`, [phone]))?.org_id;
-  if (org) await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, flow_id, by_user_id) VALUES ($1,$2,'out',$3,$4,$5)`, [org, phone, summary(m).slice(0, 4000), opts.flowId ?? null, opts.userId ?? null]).catch(() => undefined);
+export async function logOut(phone: string, m: SessionMessage, opts: { flowId?: string | null; userId?: string | null; orgId?: string; result?: SendResult | null } = {}) {
+  const org = opts.orgId ?? currentCtx().orgId ?? (await queryOne(`SELECT org_id FROM wa_contacts WHERE phone = $1 ORDER BY last_in_at DESC LIMIT 1`, [phone]))?.org_id;
+  // Phase 38: the message id WhatsApp gave it, so delivered / read / failed can be shown on it
+  const r = opts.result; const status = !r ? null : r.ok ? 'sent' : 'failed';
+  if (org) await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, flow_id, by_user_id, connection_id, provider_message_id, status, status_at, error) VALUES ($1,$2,'out',$3,$4,$5,$6,$7,$8,IF($8 IS NULL, NULL, NOW(3)),$9)`,
+    [org, phone, summary(m).slice(0, 4000), opts.flowId ?? null, opts.userId ?? null, r?.via ?? null, r?.ok ? r.providerId : null, status, r && !r.ok ? `${r.code}: ${r.message}`.slice(0, 300) : null]).catch(() => undefined);
 }
 export async function send(phone: string, m: SessionMessage, opts: { flowId?: string | null; userId?: string | null; orgId?: string } = {}): Promise<SendResult> {
   const r = isSocial(phone) ? await sendMessenger(phone, m) : await sendSessionMessage(phone, m);
   if (!r.ok) logger.warn({ code: r.code }, 'reply not sent');
-  await logOut(phone, m, opts);
+  await logOut(phone, m, { ...opts, result: r });
   return r;
 }
 
@@ -64,10 +68,11 @@ export async function assign(orgId: string, phone: string, userId: string | null
 /** Note the person and their message. Returns whether this is the first time they wrote, and whether a person has taken over. */
 export async function noteIncoming(orgId: string, m: Incoming) {
   const name = m.name ? String(m.name).slice(0, 80) : null;
-  const r: any = await exec(`INSERT INTO wa_contacts (org_id, phone, name, last_in_at, unread, channel) VALUES ($1,$2,$3,NOW(3),1,$4)
-      ON DUPLICATE KEY UPDATE name = COALESCE(VALUES(name), name), last_in_at = NOW(3), unread = unread + 1`, [orgId, m.phone, name, channelOf(m.phone)]);
+  const conn = currentCtx().connectionId ?? null;     // Phase 38: the number they wrote to (replies go out from it)
+  const r: any = await exec(`INSERT INTO wa_contacts (org_id, phone, name, last_in_at, unread, channel, connection_id) VALUES ($1,$2,$3,NOW(3),1,$4,$5)
+      ON DUPLICATE KEY UPDATE name = COALESCE(VALUES(name), name), last_in_at = NOW(3), unread = unread + 1, connection_id = COALESCE(VALUES(connection_id), connection_id)`, [orgId, m.phone, name, channelOf(m.phone), conn]);
   const mediaId = m.media ? await saveMedia(orgId, m.phone, m.media).catch((e) => { logger.warn({ err: e }, 'media not saved'); return null; }) : null;
-  await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, media_id) VALUES ($1,$2,'in',$3,$4)`, [orgId, m.phone, String(m.text).slice(0, 4000), mediaId]);
+  await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, media_id, connection_id) VALUES ($1,$2,'in',$3,$4,$5)`, [orgId, m.phone, String(m.text).slice(0, 4000), mediaId, conn]);
   // Phase 37: the language they write in (Telugu / Hindi script, a voice note, or "Telugu" / "Hindi" / "English") picks the bots they get
   const lang = langCommand(m.text) ?? detectLang(m.text) ?? (m.media?.transcriptLang === 'te' || m.media?.transcriptLang === 'hi' ? m.media.transcriptLang : null);
   if (lang) await exec(`UPDATE wa_contacts SET lang = $3 WHERE org_id = $1 AND phone = $2`, [orgId, m.phone, lang]);

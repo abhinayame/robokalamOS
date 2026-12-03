@@ -6,15 +6,24 @@ import { normalizeMobile } from '../../lib/phone.js';
  * AiSensy WhatsApp, backend only. The API key is read from the environment, sent only to AiSensy,
  * and never logged, returned, or stored.
  */
-export interface SendInput { destination: string; campaignName: string; userName: string; templateParams: string[] }
+export interface SendInput { destination: string; campaignName: string; userName: string; templateParams: string[]; language?: string | null }
 export type SendResult =
-  | { ok: true; providerId: string | null }
-  | { ok: false; retriable: boolean; code: string; message: string };
+  | { ok: true; providerId: string | null; via?: string }
+  | { ok: false; retriable: boolean; code: string; message: string; via?: string };
+
+/**
+ * Phase 38: an organization's own connected numbers (WhatsApp Engage). The engage module registers these hooks; when the current work belongs to
+ * an organization with a connected number, messages go out from it. Otherwise the number configured on the server is used, as before.
+ */
+export interface ConnCreds { id: string; orgId: string; provider: 'meta' | 'aisensy'; phoneNumberId: string | null; wabaId: string | null; token: string }
+interface ConnHooks { resolve: (to: string, session: boolean) => Promise<ConnCreds | null>; send: (c: ConnCreds, to: string, payload: Record<string, unknown>) => Promise<SendResult>; hasSession: () => boolean; hasAny: () => boolean }
+let hooks: ConnHooks | null = null;
+export const setConnectionHooks = (h: ConnHooks | null) => { hooks = h; };
 
 export interface WhatsAppProvider { send(m: SendInput): Promise<SendResult> }
 
 export const isMeta = () => env.WHATSAPP_PROVIDER === 'meta';
-export const isConfigured = () => (isMeta() ? !!(env.META_WA_TOKEN && env.META_PHONE_NUMBER_ID) : !!env.AISENSY_API_KEY);
+export const isConfigured = () => (isMeta() ? !!(env.META_WA_TOKEN && env.META_PHONE_NUMBER_ID) : !!env.AISENSY_API_KEY) || !!hooks?.hasAny();
 export const isWebhookConfigured = () => (isMeta() ? !!(env.META_APP_SECRET && env.META_VERIFY_TOKEN) : !!env.AISENSY_WEBHOOK_SECRET);
 export const senderNumberSet = () => (isMeta() ? !!env.META_PHONE_NUMBER_ID : !!env.AISENSY_WA_NUMBER);
 
@@ -84,9 +93,7 @@ export type SessionMessage = { type: 'text'; text: string } | { type: 'list'; bo
   | { type: 'media'; kind: 'image' | 'document' | 'video'; url: string; caption?: string; filename?: string }
   | { type: 'flow'; body: string; button: string; flow_id: string; token: string };
 export const metaReady = () => isMeta() && !!(env.META_WA_TOKEN && env.META_PHONE_NUMBER_ID);
-const metaSession = async (to: string, m: SessionMessage): Promise<SendResult> => {
-  if (!metaReady()) return { ok: false, retriable: false, code: 'NOT_CONFIGURED', message: 'Replies need the WhatsApp Cloud API.' };
-  const payload = m.type === 'text'
+export const sessionPayload = (m: SessionMessage): Record<string, unknown> => m.type === 'text'
     ? { type: 'text', text: { body: m.text.slice(0, 4000), preview_url: true } }
     : m.type === 'media'
     ? { type: m.kind, [m.kind]: { link: m.url, ...(m.caption ? { caption: m.caption.slice(0, 1024) } : {}), ...(m.kind === 'document' && m.filename ? { filename: m.filename.slice(0, 120) } : {}) } }
@@ -95,6 +102,9 @@ const metaSession = async (to: string, m: SessionMessage): Promise<SendResult> =
     : m.type === 'buttons'
     ? { type: 'interactive', interactive: { type: 'button', body: { text: m.body.slice(0, 1024) }, action: { buttons: m.buttons.slice(0, 3).map((b) => ({ type: 'reply', reply: { id: b.id.slice(0, 256), title: b.title.slice(0, 20) } })) } } }
     : { type: 'interactive', interactive: { type: 'list', body: { text: m.body.slice(0, 1000) }, action: { button: m.button.slice(0, 20), sections: [{ title: 'Choose one', rows: m.rows.slice(0, 10).map((r) => ({ id: r.id.slice(0, 200), title: r.title.slice(0, 24), ...(r.description ? { description: r.description.slice(0, 72) } : {}) })) }] } } };
+const metaSession = async (to: string, m: SessionMessage): Promise<SendResult> => {
+  if (!metaReady()) return { ok: false, retriable: false, code: 'NOT_CONFIGURED', message: 'Replies need the WhatsApp Cloud API.' };
+  const payload = sessionPayload(m);
   try {
     const res = await fetch(`${env.META_API_BASE}/${env.META_API_VERSION}/${env.META_PHONE_NUMBER_ID}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.META_WA_TOKEN}` }, body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: to.replace(/\D/g, ''), ...payload }), signal: AbortSignal.timeout(15_000) });
     const j: any = await res.json().catch(() => null);
@@ -103,12 +113,27 @@ const metaSession = async (to: string, m: SessionMessage): Promise<SendResult> =
   } catch (e: any) { return { ok: false, retriable: true, code: 'NETWORK', message: redact(String(e?.message ?? 'Network error')) }; }
 };
 let sessionSender: (to: string, m: SessionMessage) => Promise<SendResult> = metaSession;
-export const sendSessionMessage = (to: string, m: SessionMessage) => sessionSender(to, m);
-export const sessionReplies = () => metaReady() || sessionSender !== metaSession;
+export async function sendSessionMessage(to: string, m: SessionMessage): Promise<SendResult> {
+  if (sessionSender === metaSession && hooks) { const c = await hooks.resolve(to, true); if (c) return hooks.send(c, to, sessionPayload(m)); }
+  return sessionSender(to, m);
+}
+export const sessionReplies = () => metaReady() || sessionSender !== metaSession || !!hooks?.hasSession();
 /** Tests inject a fake; production never calls this. */
 export function setSessionSender(f: ((to: string, m: SessionMessage) => Promise<SendResult>) | null) { sessionSender = f ?? metaSession; }
 
-const builtIn = (): WhatsAppProvider => (isMeta() ? new MetaProvider() : new AiSensyProvider());
+const serverProvider = (): WhatsAppProvider => (isMeta() ? new MetaProvider() : new AiSensyProvider());
+/** Phase 38: templates go out from the organization's own number when it has one (in the template's language), else the server's. */
+class RoutingProvider implements WhatsAppProvider {
+  private fallback = serverProvider();
+  async send(m: SendInput): Promise<SendResult> {
+    const c = hooks ? await hooks.resolve(m.destination, false) : null;
+    if (!c) return this.fallback.send(m);
+    const template: any = { name: m.campaignName, language: { code: m.language || env.META_TEMPLATE_LANGUAGE } };
+    if (m.templateParams.length) template.components = [{ type: 'body', parameters: m.templateParams.map((t) => ({ type: 'text', text: metaText(t) })) }];
+    return hooks!.send(c, m.destination, { type: 'template', template });
+  }
+}
+const builtIn = (): WhatsAppProvider => new RoutingProvider();
 let provider: WhatsAppProvider = builtIn();
 export const getProvider = () => provider;
 /** Tests inject a fake; production never calls this. */

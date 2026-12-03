@@ -89,6 +89,8 @@ import certificateRoutes, { publicVerify } from './modules/certificates/routes.j
 import { adminRouter as brandingAdmin, publicRouter as brandingPublic } from './modules/branding/routes.js';
 import zoomWebhook from './modules/live/webhook.js';
 import razorpayWebhook from './modules/fees/webhook.js';
+import engageRoutes from './modules/engage/index.js';
+import { connWebhookRouter } from './modules/engage/webhook.js';
 
 export function createApp() {
   const app = express();
@@ -134,7 +136,8 @@ export function createApp() {
   app.use('/api/health', healthRouter);
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/webhooks', razorpayWebhook);
-  app.use('/api/webhooks', zoomWebhook);              // public: guarded by a secret in the URL, not by a login
+  app.use('/api/webhooks', zoomWebhook);
+  app.use('/api/webhooks', connWebhookRouter);         // Phase 38: one webhook URL per connected WhatsApp number              // public: guarded by a secret in the URL, not by a login
   app.use('/api/public', publicGrowth);                // Phase 25: price check (promo / invite) and the waitlist
   app.use('/api/public', publicEnrol);                 // Phase 26: enrol and pay online from the parent's link
   app.use('/api/public', publicMore);                  // Phase 26: feedback, partner school banner and report
@@ -197,6 +200,7 @@ export function createApp() {
   app.use('/api/ops', payrollRuns);                    // Phase 36: payroll runs and payslips
   app.use('/api/ops', partnerOps);                     // Phase 36: school programme agreements and invoices
   app.use('/api/ops', accounts);                       // Phase 36: branch dashboard, Tally / Zoho export
+  app.use('/api/engage', engageRoutes);                // Phase 38: WhatsApp Engage (numbers, templates, overview, consent)
   app.use('/api/family', staffFamily);                 // Phase 35: leave, make-up classes, showcase, family links
   app.use('/api/growth', staffGrowthKinds);            // Phase 34: referral settings and numbers
   app.use('/api/demo', staffAds);                      // Phase 26: cost per enrolment, ad spend
