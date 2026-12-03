@@ -97,4 +97,6 @@ export async function recordConsent(orgId: string, phone: string, status: 'opt_i
       await exec(`INSERT INTO wa_contacts (org_id, phone, opted_in_at, channel) VALUES ($1,$2,NOW(3),'whatsapp') ON DUPLICATE KEY UPDATE opted_in_at = NOW(3)`, [orgId, phone], db);
     }
   });
+  const { emit } = await import('./workflows.js');   // Phase 41
+  await emit(orgId, status === 'opt_in' ? 'contact.opted_in' : 'contact.opted_out', phone, { source });
 }

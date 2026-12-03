@@ -568,7 +568,11 @@ export async function linkRedirect(req: Request, res: Response) {
   if (rid36 && s && s === sig(rid36, code) && !BOT_UA.test(String(req.headers['user-agent'] ?? ''))) {
     const rid = parseInt(rid36, 36);
     const r: any = await exec(`UPDATE wa_campaign_recipients SET clicks = clicks + 1, clicked_at = COALESCE(clicked_at, NOW(3)) WHERE id = $1 AND campaign_id = $2`, [rid, l.campaign_id]).catch(() => null);
-    if (r?.affectedRows) await exec(`UPDATE wa_links SET clicks = clicks + 1 WHERE code = $1`, [code]).catch(() => undefined);
+    if (r?.affectedRows) {
+      await exec(`UPDATE wa_links SET clicks = clicks + 1 WHERE code = $1`, [code]).catch(() => undefined);
+      const who = await queryOne(`SELECT c.org_id, r.phone FROM wa_campaign_recipients r JOIN wa_campaigns c ON c.id = r.campaign_id WHERE r.id = $1`, [rid]).catch(() => null);
+      if (who) { const { emit } = await import('./workflows.js'); await emit(who.org_id, 'campaign.link_clicked', who.phone, { campaign_id: l.campaign_id, url: l.url }); }   // Phase 41
+    }
   }
   res.set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer').redirect(302, l.url);
 }
@@ -638,3 +642,22 @@ campaignsRouter.get('/campaigns/:id/export.csv', manage, wrap(async (req, res) =
   await audit({ orgId: c.org_id, actor: req.user, action: 'engage.campaign_exported', entityType: 'wa_campaign', entityId: c.id, next: { rows: rows.length }, req });
   res.set('Content-Type', 'text/csv; charset=utf-8').set('Content-Disposition', `attachment; filename="campaign-${c.id.slice(0, 8)}.csv"`).send('﻿' + lines.join('\r\n'));
 }));
+
+// ------------------------------------------------------------------ one template to one person (Phase 41: bots and workflows)
+/** Sends an approved template from its own number. Never to an opted-out number. The chat shows what was sent. */
+export async function sendTemplateTo(orgId: string, phone: string, templateId: string, values: string[], extra: { header_url?: string | null; button_suffix?: string[] | null } = {}): Promise<Result> {
+  const t = await queryOne(`SELECT * FROM whatsapp_templates WHERE id = $1 AND org_id = $2`, [templateId, orgId]) as Tpl | null;
+  if (!t) return { ok: false, retriable: false, code: 'NO_TEMPLATE', message: 'The template no longer exists.' };
+  if (t.status !== 'active' || (t.meta_status && t.meta_status !== 'APPROVED')) return { ok: false, retriable: false, code: 'NOT_APPROVED', message: `The template "${t.name}" is not approved by Meta.` };
+  if (!t.connection_id) return { ok: false, retriable: false, code: 'NO_NUMBER', message: 'The template is not from a connected number.' };
+  if (!/^\+\d{10,15}$/.test(phone)) return { ok: false, retriable: false, code: 'NOT_WHATSAPP', message: 'Templates can only be sent to WhatsApp numbers.' };
+  if (await queryOne(`SELECT 1 AS x FROM whatsapp_optouts WHERE org_id = $1 AND phone = $2`, [orgId, phone])) return { ok: false, retriable: false, code: 'OPTED_OUT', message: 'This number has opted out.' };
+  const need = templateNeeds(t); if (values.length !== need.body) return { ok: false, retriable: false, code: 'BAD_VALUES', message: `The template needs ${need.body} value(s).` };
+  const conn = await queryOne(`SELECT * FROM wa_connections WHERE id = $1 AND org_id = $2 AND status <> 'disconnected'`, [t.connection_id, orgId]) as ConnRow | null;
+  const creds = conn ? credsOf(conn) : null; if (!creds) return { ok: false, retriable: false, code: 'NO_NUMBER', message: 'The template\'s number is not connected.' };
+  const clean = values.map((v) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim() || '-').map((v) => v.slice(0, 1000));
+  const r = await sender(creds, phone, payloadFor(t, clean, extra));
+  const { logOut } = await import('../bots/runtime.js');
+  await logOut(phone, { type: 'text', text: `[template: ${t.name}] ${clean.join(' · ')}` }, { orgId, result: r });
+  return r;
+}

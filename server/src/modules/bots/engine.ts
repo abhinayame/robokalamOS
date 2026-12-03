@@ -14,6 +14,8 @@ const name = z.string().max(60).nullish();
 const text = (max: number) => z.string().trim().min(1, 'Write the message.').max(max);
 const option = (max: number) => z.object({ label: z.string().trim().min(1, 'Name the option.').max(max, `Keep option names to ${max} characters (a WhatsApp limit).`), next });
 const varName = z.string().trim().min(1).max(30).regex(/^[a-z_][a-z0-9_]*$/, 'Use lowercase letters, digits and _ (e.g. child_name).');
+const httpsUrl = z.string().trim().min(10).max(1000).refine((u) => /^https:\/\/[^\s]+$/i.test(u) || (process.env.OUTBOUND_ALLOW_LOCAL === '1' && /^http:\/\/127\.0\.0\.1[:/]/.test(u)), 'Use an address that starts with https://');
+const header = z.object({ name: z.string().trim().regex(/^[A-Za-z0-9-]{1,60}$/, 'Header names use letters, digits and -.'), value: z.string().max(500) });
 export const ACTIONS = ['enquiry', 'booking', 'handoff', 'fees', 'next_class', 'attendance', 'progress', 'camps', 'refer', 'home'] as const;
 export const LEAD_STATUSES = ['new', 'contacted', 'interested', 'follow_up', 'demo_scheduled', 'demo_attended', 'converted', 'not_interested', 'lost'] as const;
 export const CONDITIONS = ['known_parent', 'new_contact', 'office_hours', 'after_hours', 'answer_is', 'answer_contains', 'grade_between'] as const;
@@ -37,10 +39,19 @@ export const stepSchema = z.discriminatedUnion('type', [
   // Phase 33: a form. On WhatsApp (Cloud API) with a published Meta form it opens as one native screen; otherwise it asks field by field.
   z.object({ id, pos, name, type: z.literal('form'), text: text(1024), button: z.string().trim().min(1).max(20).default('Fill in'), fields: z.array(formField).min(1, 'Add a field.').max(8, 'Up to 8 fields.'),
     meta_flow_id: z.string().regex(/^\d{5,25}$/).nullish(), next }),
+  // Phase 41: talk to other systems, update the contact, route, e-mail, send a template
+  z.object({ id, pos, name, type: z.literal('api_request'), method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).default('GET'), url: httpsUrl,
+    headers: z.array(header).max(10).default([]), body: z.string().max(4000).nullish(), save: z.array(z.object({ var: varName, path: z.string().trim().min(1).max(120) })).max(10).default([]), next, error_next: next }),
+  z.object({ id, pos, name, type: z.literal('webhook'), url: httpsUrl, sign_with: z.string().regex(/^[A-Za-z0-9_]{1,40}$/).nullish(), next }),
+  z.object({ id, pos, name, type: z.literal('set_field'), field: z.string().regex(/^(name|email|city|custom\.[a-z][a-z0-9_]{0,39})$/, 'Choose a contact field.'), value: z.string().trim().max(200), next }),
+  z.object({ id, pos, name, type: z.literal('assign_team'), team_id: z.string().uuid('Choose a team.'), auto: z.boolean().default(true), next }),
+  z.object({ id, pos, name, type: z.literal('email'), to: z.string().trim().min(3).max(200).refine((v) => v === 'contact' || v === 'assignee' || /^[^\s@{}]+@[^\s@]+\.[^\s@]{2,}$/.test(v), 'Send to the contact, the assigned person, or an e-mail address.'),
+    subject: z.string().trim().min(1).max(200), body: z.string().trim().min(1).max(4000), next }),
+  z.object({ id, pos, name, type: z.literal('template'), template_id: z.string().uuid('Choose a template.'), params: z.array(z.object({ type: z.enum(['text', 'var']), value: z.string().trim().max(500) })).max(10).default([]), next }),
 ]);
 export type Step = z.infer<typeof stepSchema>;
 /** Every step a step can lead to (for checks, the canvas and analytics). */
-export const targetsOf = (s: Step): string[] => [('next' in s ? s.next : null), ...('options' in s ? s.options.map((o) => o.next) : []), ...(s.type === 'condition' ? [...s.rules.map((r) => r.next), s.else_next] : [])].filter(Boolean) as string[];
+export const targetsOf = (s: Step): string[] => [('next' in s ? s.next : null), ...('options' in s ? s.options.map((o) => o.next) : []), ...(s.type === 'condition' ? [...s.rules.map((r) => r.next), s.else_next] : []), ...(s.type === 'api_request' ? [s.error_next] : [])].filter(Boolean) as string[];
 export const definitionSchema = z.object({ steps: z.array(stepSchema).min(1, 'Add at least one step.').max(80) }).superRefine((d, ctx) => {
   const ids = new Set<string>();
   d.steps.forEach((s, i) => { if (ids.has(s.id)) ctx.addIssue({ code: 'custom', message: `Two steps are called "${s.id}".`, path: ['steps', i, 'id'] }); ids.add(s.id); });
@@ -67,7 +78,7 @@ export interface Input { text: string; replyId?: string | null }
 export type Out = { type: 'text'; text: string } | { type: 'buttons'; body: string; buttons: { id: string; title: string }[] } | { type: 'list'; body: string; button: string; rows: { id: string; title: string }[] }
   | { type: 'media'; kind: 'image' | 'document' | 'video'; url: string; caption?: string; filename?: string }
   | { type: 'flow'; body: string; button: string; flow_id: string; token: string };
-export type Action = { action: (typeof ACTIONS)[number] | 'jump' | 'crm' | 'ai'; vars: Record<string, string>; step?: string; params?: Record<string, unknown> };
+export type Action = { action: (typeof ACTIONS)[number] | 'jump' | 'crm' | 'ai' | 'http' | 'set_field' | 'assign_team' | 'email' | 'template'; vars: Record<string, string>; step?: string; params?: Record<string, unknown> };
 /** resume: 'now' = carry on as soon as the actions are done; a number = carry on after that many seconds. */
 export interface Result { out: Out[]; state: State | null; actions: Action[]; resume?: 'now' | number; visited: string[] }
 
@@ -230,6 +241,13 @@ export function run(def: Definition, state: State | null, input: Input, base: Re
         return pause(s.next, 'now');                                     // the runtime sends the answer (fees, classes …), then carries on
       }
       case 'form': out.push(...enterForm(s, vars)); return { out, state: { step: s.id, vars, tries: 0 }, actions, visited };
+      // Phase 41: the runtime carries these out, then carries on (an API answer can be saved into variables first)
+      case 'api_request': actions.push({ action: 'http', vars: { ...vars }, step: s.id, params: { method: s.method, url: s.url, headers: s.headers, body: s.body ?? null, save: s.save, error_next: s.error_next ?? null } }); return pause(s.next, 'now');
+      case 'webhook': actions.push({ action: 'http', vars: { ...vars }, step: s.id, params: { method: 'POST', url: s.url, headers: [], body: null, save: [], sign_with: s.sign_with ?? null } }); return pause(s.next, 'now');
+      case 'set_field': actions.push({ action: 'set_field', vars: { ...vars }, step: s.id, params: { field: s.field, value: fill(s.value, vars) } }); return pause(s.next, 'now');
+      case 'assign_team': actions.push({ action: 'assign_team', vars: { ...vars }, step: s.id, params: { team_id: s.team_id, auto: s.auto } }); return pause(s.next, 'now');
+      case 'email': actions.push({ action: 'email', vars: { ...vars }, step: s.id, params: { to: s.to, subject: s.subject, body: s.body } }); return pause(s.next, 'now');
+      case 'template': actions.push({ action: 'template', vars: { ...vars }, step: s.id, params: { template_id: s.template_id, params: s.params } }); return pause(s.next, 'now');
       default: out.push(...say(s, vars)); return { out, state: { step: s.id, vars, tries: 0 }, actions, visited };   // buttons, list, question: wait for the answer
     }
   }

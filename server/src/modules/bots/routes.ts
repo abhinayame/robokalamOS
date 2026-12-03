@@ -29,12 +29,12 @@ const flowBody = z.object({
   trigger_type: z.enum(TRIGGERS), keywords: z.array(z.string().trim().min(1).max(60)).max(40).default([]), match_mode: z.enum(['exact', 'contains']).default('exact'),
   priority: z.number().int().min(-100).max(100).default(0), definition: definitionSchema, active: z.boolean().optional(), lang: z.enum(['en', 'te', 'hi']).default('en'),
 }).refine((b) => b.trigger_type !== 'keyword' || b.keywords.length > 0, { message: 'Add at least one keyword.', path: ['keywords'] });
-const shape = (r: any) => ({ ...r, ab_definition: r.ab_definition ? JSON.parse(r.ab_definition) : null, ab_split: Number(r.ab_split ?? 0), active: !!r.active, keywords: typeof r.keywords === 'string' ? JSON.parse(r.keywords || '[]') : r.keywords ?? [], definition: typeof r.definition === 'string' ? JSON.parse(r.definition) : r.definition, runs: Number(r.runs) });
+const shape = (r: any) => ({ ...r, draft_definition: r.draft_definition ? JSON.parse(r.draft_definition) : null, has_draft: !!r.draft_definition, ab_definition: r.ab_definition ? JSON.parse(r.ab_definition) : null, ab_split: Number(r.ab_split ?? 0), active: !!r.active, keywords: typeof r.keywords === 'string' ? JSON.parse(r.keywords || '[]') : r.keywords ?? [], definition: typeof r.definition === 'string' ? JSON.parse(r.definition) : r.definition, runs: Number(r.runs) });
 async function own(req: any, id: string) {
   const f = await queryOne(`SELECT * FROM wa_flows WHERE id = $1 AND org_id = $2`, [id, orgIdOf(req)]); if (!f) throw notFound('Bot'); return shape(f);
 }
 
-router.get('/templates', wrap(async (_req, res) => ok(res, TEMPLATES.map((t) => ({ key: t.key, name: t.name, description: t.description, icon: t.icon, trigger_type: t.trigger_type, keywords: t.keywords, lang: t.lang ?? 'en', steps: t.definition.steps.length })))));
+router.get('/templates', wrap(async (_req, res) => ok(res, TEMPLATES.map((t) => ({ key: t.key, name: t.name, description: t.description, icon: t.icon, trigger_type: t.trigger_type, keywords: t.keywords, lang: t.lang ?? 'en', industry: t.industry ?? 'education', steps: t.definition.steps.length })))));
 router.get('/flows', wrap(async (req, res) => {
   const rows = await query(`SELECT * FROM wa_flows WHERE org_id = $1 ORDER BY active DESC, priority DESC, created_at`, [orgIdOf(req)]);
   ok(res, { flows: rows.map(shape), replies_possible: sessionReplies() });
@@ -56,10 +56,36 @@ router.put('/flows/:id', build, wrap(async (req, res) => {
   if (b.active && b.trigger_type === 'fallback') await exec(`UPDATE wa_flows SET active = FALSE WHERE org_id = $1 AND trigger_type = 'fallback' AND lang = $3 AND id <> $2`, [orgIdOf(req), f.id, b.lang]);   // one fallback per language
   const changed = JSON.stringify([f.name, f.trigger_type, f.keywords, f.match_mode, f.priority, f.lang, f.definition]) !== JSON.stringify([b.name, b.trigger_type, b.keywords, b.match_mode, b.priority, b.lang, b.definition]);
   if (changed) await snapshot(f, 'Before edit', req.user!.id);                                // Phase 37: every change can be undone
-  await exec(`UPDATE wa_flows SET name = $2, description = $3, trigger_type = $4, keywords = $5, match_mode = $6, definition = $7, priority = $8, active = COALESCE($9, active), lang = $10 WHERE id = $1`,
-    [f.id, b.name, b.description ?? null, b.trigger_type, JSON.stringify(b.keywords), b.match_mode, JSON.stringify(b.definition), b.priority, b.active ?? null, b.lang]);
+  await exec(`UPDATE wa_flows SET name = $2, description = $3, trigger_type = $4, keywords = $5, match_mode = $6, definition = $7, priority = $8, active = COALESCE($9, active), lang = $10, published_at = IF($11, NOW(3), published_at), draft_definition = IF($11, NULL, draft_definition) WHERE id = $1`,
+    [f.id, b.name, b.description ?? null, b.trigger_type, JSON.stringify(b.keywords), b.match_mode, JSON.stringify(b.definition), b.priority, b.active ?? null, b.lang, JSON.stringify(f.definition) !== JSON.stringify(b.definition)]);
   await audit({ orgId: orgIdOf(req), actor: req.user, action: 'bot.updated', entityType: 'wa_flow', entityId: f.id, next: { name: b.name, steps: b.definition.steps.length, active: b.active }, req });
   ok(res, { saved: true });
+}));
+/**
+ * Phase 41: draft and publish. "Save draft" keeps changes to the steps without touching the live bot (people chatting keep getting the
+ * published version); "Publish" checks the draft fully, keeps the live version in the history and makes the draft live. A draft may be
+ * unfinished (a step can point nowhere yet); publishing refuses until every link is fixed. Saving the whole bot (PUT above) still publishes.
+ */
+const draftBody = z.object({ definition: z.object({ steps: z.array(stepSchema).max(80) }) });
+router.put('/flows/:id/draft', build, wrap(async (req, res) => {
+  const f = await own(req, parse(uuid, req.params.id)); const b = parse(draftBody, req.body);
+  await exec(`UPDATE wa_flows SET draft_definition = $2, draft_updated_at = NOW(3), draft_by = $3 WHERE id = $1`, [f.id, JSON.stringify(b.definition), req.user!.id]);
+  ok(res, { saved: true, has_draft: true });
+}));
+router.post('/flows/:id/publish', build, wrap(async (req, res) => {
+  const f = await own(req, parse(uuid, req.params.id));
+  if (!f.draft_definition) throw conflict('There are no unpublished changes.', 'NO_DRAFT');
+  const d = definitionSchema.safeParse(f.draft_definition);
+  if (!d.success) throw badRequest(d.error.issues[0]?.message ?? 'The draft has a problem.');
+  await snapshot(f, 'Before publish', req.user!.id);
+  await exec(`UPDATE wa_flows SET definition = $2, draft_definition = NULL, draft_updated_at = NULL, draft_by = NULL, published_at = NOW(3), published_by = $3 WHERE id = $1`, [f.id, JSON.stringify(d.data), req.user!.id]);
+  await audit({ orgId: orgIdOf(req), actor: req.user, action: 'bot.published', entityType: 'wa_flow', entityId: f.id, next: { steps: d.data.steps.length }, req });
+  ok(res, { published: true, steps: d.data.steps.length });
+}));
+router.delete('/flows/:id/draft', build, wrap(async (req, res) => {
+  const f = await own(req, parse(uuid, req.params.id));
+  await exec(`UPDATE wa_flows SET draft_definition = NULL, draft_updated_at = NULL, draft_by = NULL WHERE id = $1`, [f.id]);
+  ok(res, { discarded: true });
 }));
 /** Phase 33: publish a form step as a native WhatsApp form. The bot is saved with the Meta form id on that step. */
 router.post('/flows/:id/forms/:step/publish', build, limit('form publish', 20), wrap(async (req, res) => {
