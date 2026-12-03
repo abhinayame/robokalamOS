@@ -9,6 +9,7 @@ import { parseMetaInbound, processInbound } from '../comms/inbound.js';
 import { connByPhoneId, loadConn, type ConnRow } from './connections.js';
 import { open } from './secrets.js';
 import { publish } from './events.js';
+import { applyCampaignStatus } from './campaigns.js';
 
 /**
  * Phase 38: everything Meta sends about WhatsApp, routed to the organization that owns the number:
@@ -27,6 +28,7 @@ export async function applyStatus(providerId: string, status: string, at: Date |
     : await exec(`UPDATE wa_conversation SET status = $2, status_at = $3, delivered_at = IF($2 IN ('delivered','read'), COALESCE(delivered_at, $3), delivered_at), read_at = IF($2 = 'read', COALESCE(read_at, $3), read_at)
         WHERE provider_message_id = $1 AND direction = 'out' AND (status IS NULL OR status = 'failed' OR FIELD(status, 'queued','sent','delivered','read') < FIELD($2, 'queued','sent','delivered','read'))`, [providerId, status, when]);
   const n = Number(r?.affectedRows ?? 0);
+  await applyCampaignStatus(providerId, status, when, error).catch(() => 0);   // Phase 40: campaign recipients
   if (n) { const m = await queryOne(`SELECT org_id, phone FROM wa_conversation WHERE provider_message_id = $1 AND direction = 'out' LIMIT 1`, [providerId]).catch(() => null); if (m) publish(m.org_id, { type: 'status', phone: m.phone, detail: status }); }
   return n;
 }

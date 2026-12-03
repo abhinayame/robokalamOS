@@ -69,6 +69,7 @@ import BotEditor from './pages/BotEditor';
 import BotInbox from './pages/BotInbox';
 import Engage from './pages/Engage';
 import { ContactProfile } from './pages/EngageContacts';
+import { CampaignReport, CampaignWizard } from './pages/EngageCampaigns';
 import Broadcasts from './pages/Broadcasts';
 import Sequences from './pages/Sequences';
 import TeamScorecard from './pages/TeamScorecard';
@@ -136,6 +137,9 @@ export default function App() {
         <Route path="engage" element={<Guard perm="engage:read"><Engage /></Guard>} />
         <Route path="engage/:tab" element={<Guard perm="engage:read"><Engage /></Guard>} />
         <Route path="engage/contacts/:phone" element={<Guard perm="crm:read"><ContactProfile /></Guard>} />
+        <Route path="engage/campaigns/new" element={<Guard perm="comms:campaign"><CampaignWizard /></Guard>} />
+        <Route path="engage/campaigns/:id/edit" element={<Guard perm="comms:campaign"><CampaignWizard /></Guard>} />
+        <Route path="engage/campaigns/:id" element={<Guard perm="engage:read"><CampaignReport /></Guard>} />
         <Route path="bots" element={<Guard perm="crm:read"><Bots /></Guard>} />
         <Route path="bots/inbox" element={<Guard perm="crm:read"><BotInbox /></Guard>} />
         <Route path="bots/broadcasts" element={<Guard perm="comms:read"><Broadcasts /></Guard>} />
