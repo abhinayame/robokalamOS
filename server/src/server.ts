@@ -14,6 +14,7 @@ import { startDemoFunnelWorker, stopDemoFunnelWorker } from './modules/demo/funn
 import { resumeImports } from './modules/import/runner.js';
 import { preflight } from './lib/preflight.js';
 import { startEngageMonitor, stopEngageMonitor } from './modules/engage/connections.js';
+import { startCampaignSender, stopCampaignSender } from './modules/engage/campaigns.js';
 
 async function main() {
   // Hosts such as Hostinger start the app with a single command, so the server prepares its own database.
@@ -31,6 +32,7 @@ async function main() {
 
   startCommsWorker();
   startEngageMonitor();
+  startCampaignSender();
   startReminders();
   startDemoFunnelWorker();
   startEmailWorker();
@@ -43,6 +45,7 @@ async function main() {
     logger.info(`${sig} received, shutting down`);
     stopCommsWorker();
     stopEngageMonitor();
+    stopCampaignSender();
     stopReminders(); stopDemoFunnelWorker();
     stopEmailWorker();
     stopPushWorker();

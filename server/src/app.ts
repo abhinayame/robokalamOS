@@ -31,6 +31,8 @@ import analyticsRoutes from './modules/analytics/routes.js';
 import crmRoutes from './modules/crm/routes.js';
 import { tagsRouter } from './modules/crm/tags.js';
 import whatsappRoutes from './modules/comms/routes.js';
+import { limit } from './middleware/limits.js';
+import { linkRedirect } from './modules/engage/campaigns.js';
 import webhookRoutes from './modules/comms/webhook.js';
 import announcementRoutes from './modules/comms/announcements.js';
 import reportRoutes from './modules/reports/routes.js';
@@ -201,6 +203,7 @@ export function createApp() {
   app.use('/api/ops', partnerOps);                     // Phase 36: school programme agreements and invoices
   app.use('/api/ops', accounts);                       // Phase 36: branch dashboard, Tally / Zoho export
   app.use('/api/engage', engageRoutes);                // Phase 38: WhatsApp Engage (numbers, templates, overview, consent)
+  app.get('/r/:code/:token', limit('link', 240), (req, res, next) => { linkRedirect(req, res).catch(next); });   // Phase 40: tracked campaign links
   app.use('/api/family', staffFamily);                 // Phase 35: leave, make-up classes, showcase, family links
   app.use('/api/growth', staffGrowthKinds);            // Phase 34: referral settings and numbers
   app.use('/api/demo', staffAds);                      // Phase 26: cost per enrolment, ad spend
