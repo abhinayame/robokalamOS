@@ -98,6 +98,9 @@ export async function noteIncoming(orgId: string, m: Incoming) {
   if (first && c && !c.assigned_to && c.inbox_auto_assign) { const a = (await counsellorFor(orgId, m.phone)) ?? (await nextAgent(orgId, team)) ?? (team ? await nextAgent(orgId) : null); if (a) await assign(orgId, m.phone, a, { why: 'New chat' }); }
   else if (c?.assigned_to && c.paused) await pushTo([c.assigned_to], `💬 ${name ?? m.phone}`, String(m.text).slice(0, 120), `/bots/inbox?c=${encodeURIComponent(m.phone)}`);   // they are waiting for a person
   publish(orgId, { type: 'message', phone: m.phone, detail: 'in' });
+  { const { emit } = await import('../engage/workflows.js');   // Phase 41: workflows can start from (or wait for) a message
+    if (first) await emit(orgId, 'contact.created', m.phone, { source: channelOf(m.phone) });
+    await emit(orgId, 'message.received', m.phone, { text: String(m.text).slice(0, 500) }); }
   return { first, paused: !!c?.paused };
 }
 /** Phase 37: a photo or file with no words goes to the team (no bot answers it); the person the chat is assigned to gets a push. */
@@ -167,7 +170,7 @@ async function execute(o: Org, phone: string, flow: FlowRow, state: State | null
     for (const s of res.visited) await event(o.id, flow.id, phone, 'step', s, null, v);
     for (const m of res.out) await send(phone, m as SessionMessage, { flowId: flow.id, orgId: o.id });
     let stop = false;
-    for (const a of res.actions) { await event(o.id, flow.id, phone, 'action', a.step ?? null, a.action, v); if (await doAction(o, phone, flow, a, depth)) stop = true; }
+    for (const a of res.actions) { await event(o.id, flow.id, phone, 'action', a.step ?? null, a.action, v); if (await doAction(o, phone, flow, a, depth, res.state)) stop = true; }
     if (stop) { await saveSession(o, phone, flow.id, null, null); return; }
     if (typeof res.resume === 'number' && res.state) { await saveSession(o, phone, flow.id, res.state, new Date(Date.now() + res.resume * 1000), v); return; }
     if (res.resume === 'now' && res.state) { res = run(flow.definition, res.state, input, base); continue; }
@@ -179,9 +182,22 @@ async function execute(o: Org, phone: string, flow: FlowRow, state: State | null
 }
 
 /** Carries out one action. Returns true when the chat is now someone else's (a person, the booking, another bot). */
-async function doAction(o: Org, phone: string, flow: FlowRow, a: Action, depth: number): Promise<boolean> {
+async function doAction(o: Org, phone: string, flow: FlowRow, a: Action, depth: number, state: State | null = null): Promise<boolean> {
   try {
     switch (a.action) {
+      // Phase 41: shared with workflows. A failed API request goes to its error step when it has one; the answer can be saved into variables.
+      case 'http': {
+        const { httpStep } = await import('../engage/actions.js'); const p = a.params ?? {};
+        const r = await httpStep(o.id, { method: p.method as any, url: String(p.url), headers: p.headers as any, body: (p.body as string | null) ?? null, save: p.save as any, sign_with: (p.sign_with as string | null) ?? null }, a.vars);
+        await event(o.id, flow.id, phone, r.ok ? 'action' : 'error', a.step ?? null, r.ok ? (r.detail ?? 'http ok') : r.error);
+        if (r.ok && state) Object.assign(state.vars, r.saved ?? {});
+        if (!r.ok && state && p.error_next) state.step = String(p.error_next);
+        return false;
+      }
+      case 'set_field': { const { setContactField } = await import('../engage/actions.js'); const r = await setContactField(o.id, phone, String(a.params?.field), String(a.params?.value ?? '')); if (!r.ok) await event(o.id, flow.id, phone, 'error', a.step ?? null, r.error); return false; }
+      case 'assign_team': { const { assignTeam } = await import('../engage/actions.js'); const r = await assignTeam(o.id, phone, String(a.params?.team_id), !!a.params?.auto); if (!r.ok) await event(o.id, flow.id, phone, 'error', a.step ?? null, r.error); return false; }
+      case 'email': { const { emailStep } = await import('../engage/actions.js'); const r = await emailStep(o.id, phone, a.params as any, a.vars); if (!r.ok) await event(o.id, flow.id, phone, 'error', a.step ?? null, r.error); return false; }
+      case 'template': { const { templateStep } = await import('../engage/actions.js'); const r = await templateStep(o.id, phone, String(a.params?.template_id), (a.params?.params as any) ?? [], a.vars); if (!r.ok) await event(o.id, flow.id, phone, 'error', a.step ?? null, r.error); return false; }
       case 'booking':
         if (isSocial(phone)) await send(phone, { type: 'text', text: `Pick a time and book here: ${appUrl()}/book-demo/${o.slug ?? (await queryOne(`SELECT slug FROM organizations WHERE id = $1`, [o.id]))?.slug ?? ''}` }, { flowId: flow.id, orgId: o.id });
         else await (await import('../demo/chat.js')).startBooking(phone, o);

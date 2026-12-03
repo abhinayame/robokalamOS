@@ -1,3 +1,4 @@
+import { emit } from './workflows.js';
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
@@ -39,6 +40,7 @@ inboxRouter.put('/inbox/:phone/state', manage, wrap(async (req, res) => {
   await exec(`UPDATE wa_contacts SET ${sets.join(', ')} WHERE org_id = $1 AND phone = $2`, p);
   if (b.status === 'resolved') await audit({ orgId, actor: req.user, action: 'inbox.resolved', entityType: 'wa_contact', entityId: phone, req });
   publish(orgId, { type: 'chat', phone, by: req.user!.id, detail: b.status ?? b.priority ?? 'team' });
+  if (b.status) await emit(orgId, 'conversation.status_changed', phone, { status: b.status });
   ok(res, { saved: true });
 }));
 

@@ -7,19 +7,20 @@ import { useAuth } from '../auth';
 import { useFetch, useToast } from '../components/ui';
 import { TRIGGER_LABEL } from './Bots';
 import { LANG_LABEL } from './demoStyle';
+import { IntegrationFields, integrationPreview, NEW_PALETTE, NEW_TYPES, newIntegrationStep, useRefs } from './botSteps';
 
 type Opt = { label: string; next: string | null };
 type Pos = { x: number; y: number };
 type Rule = { when: string; var?: string | null; value?: string | null; from?: number | null; to?: number | null; next: string | null };
-type Step = { id: string; type: 'message' | 'buttons' | 'list' | 'question' | 'action' | 'end' | 'condition' | 'media' | 'wait' | 'jump' | 'crm' | 'ai' | 'form'; name?: string | null; text?: string | null; next?: string | null; options?: Opt[]; button?: string; save_as?: string; kind?: string; action?: string; pos?: Pos | null;
+type Step = { id: string; type: 'message' | 'buttons' | 'list' | 'question' | 'action' | 'end' | 'condition' | 'media' | 'wait' | 'jump' | 'crm' | 'ai' | 'form' | 'api_request' | 'webhook' | 'set_field' | 'assign_team' | 'email' | 'template'; name?: string | null; text?: string | null; next?: string | null; options?: Opt[]; button?: string; save_as?: string; kind?: string; action?: string; pos?: Pos | null;
   rules?: Rule[]; else_next?: string | null; url?: string; caption?: string | null; filename?: string | null; seconds?: number; flow_id?: string; status?: string | null; hot?: boolean | null; note?: string | null;
-  fields?: Field[]; meta_flow_id?: string | null };
+  fields?: Field[]; meta_flow_id?: string | null; error_next?: string | null; [k: string]: any };
 type Field = { key: string; label: string; kind: string; options: string[]; required: boolean };
 const TYPES: [Step['type'], string, string, string][] = [
   ['message', '💬', 'Message', 'Send a text'], ['buttons', '🔘', 'Buttons', 'Up to 3 choices'], ['list', '📋', 'List', 'Up to 10 choices'],
   ['question', '❓', 'Question', 'Ask and save the answer'], ['form', '📝', 'Form', 'Several answers at once'], ['condition', '🔀', 'Condition', 'Branch: answer, hours, parent'], ['media', '🖼', 'Media', 'Image, PDF or video'],
   ['action', '⚡', 'Action', 'Book, enquiry, fees, hand over'], ['ai', '🤖', 'AI answer', 'Answer from your facts'], ['crm', '🏷', 'Update CRM', 'Status, hot lead, note'],
-  ['wait', '⏱', 'Wait', 'Pause, then carry on'], ['jump', '↪', 'Go to bot', 'Continue in another bot'], ['end', '🏁', 'End', 'Finish the chat']];
+  ['wait', '⏱', 'Wait', 'Pause, then carry on'], ['jump', '↪', 'Go to bot', 'Continue in another bot'], ...(NEW_PALETTE as any), ['end', '🏁', 'End', 'Finish the chat']];
 const ICON: Record<string, string> = Object.fromEntries(TYPES.map(([t, i]) => [t, i]));
 const LABEL: Record<string, string> = Object.fromEntries(TYPES.map(([t, , l]) => [t, l]));
 const ACTIONS: [string, string][] = [['booking', '📅 Start workshop booking'], ['camps', '🏕️ Show holiday camps + book'], ['enquiry', '🗂 Save enquiry in the CRM'], ['handoff', '🙋 Hand over to the team'],
@@ -28,9 +29,9 @@ const CONDS: [string, string][] = [['known_parent', 'Is an enrolled family'], ['
 const STATUSES = ['new', 'contacted', 'interested', 'follow_up', 'demo_scheduled', 'demo_attended', 'converted', 'not_interested', 'lost'];
 const condNeedsVar = (w: string) => ['answer_is', 'answer_contains', 'grade_between'].includes(w);
 const waitLabel = (sec = 0) => sec % 86400 === 0 ? `${sec / 86400} day${sec === 86400 ? '' : 's'}` : sec % 3600 === 0 ? `${sec / 3600} hour${sec === 3600 ? '' : 's'}` : sec % 60 === 0 ? `${sec / 60} minute${sec === 60 ? '' : 's'}` : `${sec} seconds`;
-const targets = (s: Step) => [s.next, ...(s.options ?? []).map((o) => o.next), ...(s.rules ?? []).map((r) => r.next), s.else_next];
+const targets = (s: Step) => [s.next, ...(s.options ?? []).map((o) => o.next), ...(s.rules ?? []).map((r) => r.next), s.else_next, s.error_next];
 const KINDS: [string, string][] = [['text', 'Any text'], ['name', 'A name'], ['grade', 'A grade (1-12)'], ['number', 'A number'], ['email', 'An e-mail'], ['phone', 'A mobile number']];
-const linksNext = (s: Step) => ['message', 'question', 'media', 'wait', 'crm', 'ai', 'form'].includes(s.type) || (s.type === 'action' && s.action !== 'booking' && s.action !== 'camps' && s.action !== 'handoff');
+const linksNext = (s: Step) => ['message', 'question', 'media', 'wait', 'crm', 'ai', 'form', ...NEW_TYPES].includes(s.type) || (s.type === 'action' && s.action !== 'booking' && s.action !== 'camps' && s.action !== 'handoff');
 
 function newStep(type: Step['type'], steps: Step[], pos?: Pos): Step {
   let n = steps.length + 1; while (steps.some((s) => s.id === `${type}_${n}`)) n++;
@@ -46,6 +47,7 @@ function newStep(type: Step['type'], steps: Step[], pos?: Pos): Step {
   if (type === 'jump') return { id, type, name: 'Go to bot', flow_id: '', pos: p };
   if (type === 'crm') return { id, type, name: 'Update CRM', status: 'interested', hot: false, note: null, next: null, pos: p };
   if (type === 'ai') return { id, type, name: 'AI answer', text: null, next: null, pos: p };
+  if ((NEW_TYPES as readonly string[]).includes(type)) return newIntegrationStep(type, id, p);
   if (type === 'form') return { id, type, name: 'Form', text: 'Please share a few details so we can help you:', button: 'Fill in', fields: [{ key: 'child_name', label: "Child's name", kind: 'name', options: [], required: true }, { key: 'grade', label: 'Grade', kind: 'grade', options: [], required: true }], meta_flow_id: null, next: null, pos: p };
   return { id, type, name: 'End', text: 'Thank you!', pos: p };
 }
@@ -67,7 +69,7 @@ export default function BotEditor() {
   const [f, setF] = useState<any>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [dirty, setDirty] = useState(false);
   const [view, setView] = useState<'canvas' | 'list'>(() => { try { return (localStorage.getItem('rk-bot-view') as any) || 'canvas'; } catch { return 'canvas'; } });
   const [showTrigger, setShowTrigger] = useState(false); const [panel, setPanel] = useState<'' | 'ab' | 'history'>(''); const [editB, setEditB] = useState(false);
-  useEffect(() => { if (q.data) { setF(q.data); setDirty(false); if (!q.data.ab_split) setEditB(false); } }, [q.data]);
+  useEffect(() => { if (q.data) { setF(q.data.has_draft ? { ...q.data, live_definition: q.data.definition, definition: q.data.draft_definition } : q.data); setDirty(false); if (!q.data.ab_split) setEditB(false); } }, [q.data]);
   useEffect(() => { try { localStorage.setItem('rk-bot-view', view); } catch { /* private mode */ } }, [view]);
   const fl = useFetch(() => api.get('/api/bots/flows').then((r) => (r.data.flows as any[]).filter((x) => x.id !== id).map((x) => ({ id: x.id as string, name: x.name as string }))), [id]);
   const flows = fl.data ?? [];
@@ -86,13 +88,26 @@ export default function BotEditor() {
       toast(active === true ? 'Saved and live on WhatsApp.' : active === false ? 'Saved and switched off.' : 'Saved.'); q.reload();
     } catch (e) { setErr(friendly(e)); } finally { setBusy(false); }
   };
+  // Phase 41: step changes can be kept as a draft (people chatting keep the live version) and published when ready
+  const saveDraft = async () => { setBusy(true); setErr(''); try { await api.put(`/api/bots/flows/${id}/draft`, { definition: f.definition }); toast('Draft saved. The live bot is unchanged.'); q.reload(); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
+  const publish = async () => {
+    setBusy(true); setErr('');
+    try {
+      await api.put(`/api/bots/flows/${id}/draft`, { definition: f.definition });
+      await api.post(`/api/bots/flows/${id}/publish`, {});
+      await api.put(`/api/bots/flows/${id}`, { name: f.name, description: f.description, trigger_type: f.trigger_type, keywords: f.keywords, match_mode: f.match_mode, priority: Number(f.priority) || 0, lang: f.lang ?? 'en', definition: f.definition });
+      toast(f.active ? 'Published: live on WhatsApp now.' : 'Published. Switch the bot on to go live.'); q.reload();
+    } catch (e) { setErr(friendly(e)); } finally { setBusy(false); }
+  };
+  const discard = async () => { if (!confirm('Throw away the draft and go back to the live version?')) return; setBusy(true); try { await api.del(`/api/bots/flows/${id}/draft`); toast('Draft discarded.'); q.reload(); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
+  const hasDraft = !!f.live_definition;
   const vars = ['name', 'org', ...steps.filter((s) => s.type === 'question').map((s) => s.save_as!), ...steps.filter((s) => s.type === 'buttons' || s.type === 'list').map((s) => `${s.id}_choice`)];
   return (
     <div className="rkf-admin">
       <div className="rk-toolbar" style={{ marginBottom: 10 }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><Link className="rk-btn ghost sm" to="/bots">← Bots</Link>
           <input className="rk-input" style={{ fontWeight: 700, fontSize: 17, maxWidth: 320 }} value={f.name} onChange={(e) => set({ name: e.target.value })} disabled={!build} aria-label="Bot name" />
-          <span className={`rk-chip ${f.active ? 'ok' : 'grey'}`}>{f.active ? '● Live' : 'Off'}</span>{dirty && <span className="rk-chip warn">Unsaved changes</span>}
+          <span className={`rk-chip ${f.active ? 'ok' : 'grey'}`}>{f.active ? '● Live' : 'Off'}</span>{dirty && <span className="rk-chip warn">Unsaved changes</span>}{hasDraft && !B && <span className="rk-chip" title={f.draft_updated_at ? `Saved ${new Date(f.draft_updated_at).toLocaleString()}` : ''}>📝 Draft (not live yet)</span>}
           {f.lang && f.lang !== 'en' && <span className="rk-chip">{LANG_LABEL[f.lang]}</span>}
           {f.ab_split > 0 && <div className="rk-filters" role="tablist" aria-label="Which version to edit"><button aria-pressed={!B} onClick={() => setEditB(false)}>Version A</button><button aria-pressed={B} onClick={() => setEditB(true)}>Version B 🧪</button></div>}
           <button className="rk-btn ghost xs" onClick={() => setShowTrigger(!showTrigger)}>⚡ {f.trigger_type === 'keyword' ? `Starts on: ${f.keywords.slice(0, 3).join(', ')}${f.keywords.length > 3 ? '…' : ''}` : TRIGGER_LABEL[f.trigger_type]} ▾</button></div>
@@ -101,7 +116,8 @@ export default function BotEditor() {
           <button className="rk-btn ghost sm" aria-pressed={panel === 'ab'} onClick={() => setPanel(panel === 'ab' ? '' : 'ab')}>🧪 A/B test{f.ab_split > 0 ? ' ●' : ''}</button>
           <button className="rk-btn ghost sm" aria-pressed={panel === 'history'} onClick={() => setPanel(panel === 'history' ? '' : 'history')}>🕘 History</button>
           {build && (B ? <button className="rk-btn primary sm" disabled={busy} onClick={() => void save()}>Save version B</button>
-            : <><button className="rk-btn ghost sm" disabled={busy} onClick={() => void save()}>Save</button><button className="rk-btn primary sm" disabled={busy} onClick={() => void save(!f.active)}>{f.active ? 'Save & switch off' : 'Save & switch on'}</button></>)}
+            : <>{hasDraft && <button className="rk-btn ghost sm" disabled={busy} onClick={() => void discard()}>Discard draft</button>}<button className="rk-btn ghost sm" disabled={busy || (!dirty && hasDraft)} onClick={() => void saveDraft()}>Save draft</button><button className="rk-btn primary sm" disabled={busy || (!dirty && !hasDraft)} onClick={() => void publish()}>Publish</button>
+              <button className="rk-btn ghost sm" disabled={busy || dirty || hasDraft} title={dirty || hasDraft ? 'Publish your changes first' : ''} onClick={() => void save(!f.active)}>{f.active ? 'Switch off' : 'Switch on'}</button></>)}
         </div>
       </div>
       {err && <div className="rk-alert bad" style={{ marginBottom: 10 }}>{err}</div>}
@@ -183,15 +199,17 @@ function HistoryPanel({ id, build, dirty, onRestored }: { id: string; build: boo
 
 /** The fields of one step (used by the list view and by the side panel of the canvas). */
 function StepFields({ s, steps, upd, build, links = true, flows = [] }: { s: Step; steps: Step[]; upd: (p: Partial<Step>) => void; build: boolean; links?: boolean; flows?: { id: string; name: string }[] }) {
-  const nextSel = (value: string | null | undefined, onChange: (v: string | null) => void) => (
+  const refs = useRefs();
+  const nextSel = (value: string | null | undefined, onChange: (v: string | null) => void, empty = '🏁 End the chat here') => (
     <select className="rk-input rk-sm" value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} disabled={!build} aria-label="Then go to">
-      <option value="">🏁 End the chat here</option>
+      <option value="">{empty}</option>
       {steps.filter((x) => x.id !== s.id).map((x) => <option key={x.id} value={x.id}>{ICON[x.type]} {x.name || x.id}</option>)}
     </select>);
   return <div style={{ display: 'grid', gap: 8 }}>
     {s.type === 'action' && <select className="rk-input rk-sm" value={s.action} disabled={!build} onChange={(e) => upd({ action: e.target.value })}>{ACTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
     {['message', 'buttons', 'list', 'question', 'end', 'ai', 'form'].includes(s.type) || (s.type === 'action' && s.action !== 'booking' && s.action !== 'camps') ? <textarea className="rk-input" rows={s.type === 'message' ? 4 : 3} value={s.text ?? ''} disabled={!build} placeholder={s.type === 'ai' ? 'Question to answer (leave empty to answer their last message)' : s.type === 'end' || s.type === 'action' ? 'Message (optional)' : 'Message'} onChange={(e) => upd({ text: e.target.value })} /> : null}
     {s.type === 'form' && <FormFields s={s} upd={upd} build={build} />}
+    {(NEW_TYPES as readonly string[]).includes(s.type) && <IntegrationFields s={s} upd={upd} build={build} refs={refs} nextSel={links ? nextSel : undefined} />}
     {s.type === 'ai' && <p className="rk-hint">Answers from the facts in Booking page settings → WhatsApp assistant (needs the AI key). If it is unsure, it hands over to your team.</p>}
     {s.type === 'media' && <div style={{ display: 'grid', gap: 6 }}>
       <select className="rk-input rk-sm" value={s.kind} disabled={!build} onChange={(e) => upd({ kind: e.target.value })}><option value="image">🖼 Image</option><option value="document">📄 Document (PDF)</option><option value="video">🎬 Video</option></select>
@@ -283,7 +301,7 @@ function FormFields({ s, upd, build }: { s: Step; upd: (p: Partial<Step>) => voi
   </div>;
 }
 
-const removeStep = (steps: Step[], gone: string) => steps.filter((s) => s.id !== gone).map((s) => ({ ...s, ...(s.next === gone ? { next: null } : {}), ...(s.options ? { options: s.options.map((o) => (o.next === gone ? { ...o, next: null } : o)) } : {}), ...(s.rules ? { rules: s.rules.map((r) => (r.next === gone ? { ...r, next: null } : r)) } : {}), ...(s.else_next === gone ? { else_next: null } : {}) }));
+const removeStep = (steps: Step[], gone: string) => steps.filter((s) => s.id !== gone).map((s) => ({ ...s, ...(s.next === gone ? { next: null } : {}), ...(s.options ? { options: s.options.map((o) => (o.next === gone ? { ...o, next: null } : o)) } : {}), ...(s.rules ? { rules: s.rules.map((r) => (r.next === gone ? { ...r, next: null } : r)) } : {}), ...(s.else_next === gone ? { else_next: null } : {}), ...(s.error_next === gone ? { error_next: null } : {}) }));
 
 function ListView({ steps, setSteps, build, vars, flows }: { steps: Step[]; setSteps: (fn: (s: Step[]) => Step[]) => void; build: boolean; vars: string[]; flows: { id: string; name: string }[] }) {
   const upd = (i: number, patch: Partial<Step>) => setSteps((all) => all.map((s, j) => (j === i ? { ...s, ...patch } : s)));
@@ -305,9 +323,9 @@ function ListView({ steps, setSteps, build, vars, flows }: { steps: Step[]; setS
 }
 
 // ------------------------------------------------------------------ the canvas
-type NodeData = { step: Step; start: boolean; build: boolean; count: number | null; flowName: string | null };
+type NodeData = { step: Step; start: boolean; build: boolean; count: number | null; flowName: string | null; names?: { teams?: Record<string, string>; templates?: Record<string, string> } };
 const condText = (r: Rule) => { const l = CONDS.find(([c]) => c === r.when)?.[1] ?? r.when; return r.when === 'grade_between' ? `Grade ${r.from ?? '?'}–${r.to ?? '?'}` : condNeedsVar(r.when) ? `${r.var ?? '?'} ${r.when === 'answer_is' ? '=' : '∋'} "${r.value ?? ''}"` : l; };
-const setLink = (s: Step, h: string | null | undefined, to: string | null): Step => h === 'next' ? { ...s, next: to } : h === 'else' ? { ...s, else_next: to }
+const setLink = (s: Step, h: string | null | undefined, to: string | null): Step => h === 'next' ? { ...s, next: to } : h === 'else' ? { ...s, else_next: to } : h === 'err' ? { ...s, error_next: to }
   : h?.startsWith('r') ? { ...s, rules: s.rules!.map((r, k) => (`r${k}` === h ? { ...r, next: to } : r)) } : { ...s, options: (s.options ?? []).map((o, k) => (`o${k}` === h ? { ...o, next: to } : o)) };
 function StepNode({ data, selected }: NodeProps<Node<NodeData>>) {
   const s = data.step;
@@ -318,6 +336,7 @@ function StepNode({ data, selected }: NodeProps<Node<NodeData>>) {
     : s.type === 'crm' ? [s.status ? `Status → ${s.status.replace(/_/g, ' ')}` : '', s.hot ? '🔥 Hot lead' : '', s.note ? `Note: ${s.note}` : ''].filter(Boolean).join('\n') || 'No change yet'
     : s.type === 'ai' ? (s.text || 'Answers their last message from your facts')
     : s.type === 'form' ? `${s.text ?? ''}\n${(s.fields ?? []).map((x) => `• ${x.label}${x.required ? '' : ' (optional)'}`).join('\n')}`
+    : (NEW_TYPES as readonly string[]).includes(s.type) ? integrationPreview(s, data.names ?? {})
     : s.type === 'condition' ? '' : s.text ?? '';
   return <div className={`rk-node t-${s.type} ${selected ? 'sel' : ''}`}>
     {!data.start && <Handle type="target" position={Position.Left} className="rk-h in" />}
@@ -330,6 +349,7 @@ function StepNode({ data, selected }: NodeProps<Node<NodeData>>) {
     {linksNext(s) && <div className="rk-node-opt next"><span>Then</span><Handle type="source" id="next" position={Position.Right} className={`rk-h out ${s.next ? 'linked' : ''}`} /></div>}
     {s.type === 'condition' && <div className="rk-node-opts">{(s.rules ?? []).map((r, k) => <div key={k} className="rk-node-opt rule"><span>{k === 0 ? 'If' : 'Else if'} {condText(r)}</span><Handle type="source" id={`r${k}`} position={Position.Right} className={`rk-h out ${r.next ? 'linked' : ''}`} /></div>)}
       <div className="rk-node-opt next"><span>Otherwise</span><Handle type="source" id="else" position={Position.Right} className={`rk-h out ${s.else_next ? 'linked' : ''}`} /></div></div>}
+    {s.type === 'api_request' && <div className="rk-node-opt next"><span>If it fails</span><Handle type="source" id="err" position={Position.Right} className={`rk-h out ${s.error_next ? 'linked' : ''}`} /></div>}
     {s.type === 'end' && <div className="rk-node-meta">🏁 The chat ends here</div>}
     {s.type === 'jump' && <div className="rk-node-meta">↪ This bot ends here</div>}
     {s.type === 'action' && (s.action === 'booking' || s.action === 'camps') && <div className="rk-node-meta">The {s.action === 'camps' ? 'camp' : 'workshop'} booking takes over</div>}
@@ -342,12 +362,14 @@ function Canvas({ steps, setSteps, build, vars, definition, flows, flowId }: { s
   const st = useFetch(() => (showStats ? api.get(`/api/bots/flows/${flowId}/stats?days=${days}`).then((r) => r.data) : Promise.resolve(null)), [showStats, days, flowId]);
   const stats: any = showStats ? st.data : null;
   const rf = useReactFlow(); const [sel, setSel] = useState<string | null>(null); const wrap = useRef<HTMLDivElement>(null);
+  const refs = useRefs(); const names = useMemo(() => ({ teams: Object.fromEntries(refs.teams.map((t) => [t.id, t.name])), templates: Object.fromEntries(refs.templates.map((t) => [t.id, t.name])) }), [refs.teams, refs.templates]);
   const [dims, setDims] = useState<Record<string, { width: number; height: number }>>({});   // measured sizes (React Flow needs them back in controlled mode)
   const auto = useMemo(() => autoLayout(steps), [steps.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nodes: Node<NodeData>[] = steps.map((s, i) => ({ id: s.id, type: 'step', position: s.pos ?? auto[s.id] ?? { x: 0, y: 0 }, data: { step: s, start: i === 0, build, count: stats ? stats.steps[s.id] ?? 0 : null, flowName: s.type === 'jump' ? flows.find((x) => x.id === s.flow_id)?.name ?? null : null }, selected: s.id === sel, deletable: build && steps.length > 1, ...(dims[s.id] ? { measured: dims[s.id] } : {}) }));
+  const nodes: Node<NodeData>[] = steps.map((s, i) => ({ id: s.id, type: 'step', position: s.pos ?? auto[s.id] ?? { x: 0, y: 0 }, data: { step: s, start: i === 0, build, count: stats ? stats.steps[s.id] ?? 0 : null, flowName: s.type === 'jump' ? flows.find((x) => x.id === s.flow_id)?.name ?? null : null, names }, selected: s.id === sel, deletable: build && steps.length > 1, ...(dims[s.id] ? { measured: dims[s.id] } : {}) }));
   const edges: Edge[] = [];
   for (const s of steps) {
     if (s.next && linksNext(s)) edges.push({ id: `${s.id}>next`, source: s.id, sourceHandle: 'next', target: s.next, markerEnd: { type: MarkerType.ArrowClosed }, deletable: build });
+    if (s.error_next) edges.push({ id: `${s.id}>err`, source: s.id, sourceHandle: 'err', target: s.error_next, markerEnd: { type: MarkerType.ArrowClosed }, deletable: build, style: { strokeWidth: 2, stroke: '#e5484d', strokeDasharray: '6 4' } });
     (s.options ?? []).forEach((o, k) => { if (o.next) edges.push({ id: `${s.id}>o${k}`, source: s.id, sourceHandle: `o${k}`, target: o.next, markerEnd: { type: MarkerType.ArrowClosed }, deletable: build }); });
     if (s.type === 'condition') {
       (s.rules ?? []).forEach((r, k) => { if (r.next) edges.push({ id: `${s.id}>r${k}`, source: s.id, sourceHandle: `r${k}`, target: r.next, markerEnd: { type: MarkerType.ArrowClosed }, deletable: build, style: { strokeWidth: 2, stroke: '#1fcf9a' } }); });
@@ -433,6 +455,11 @@ const actionNote = (a: any): string => {
     case 'crm': return `🏷 Updates the CRM${pa.status ? `: status → ${String(pa.status).replace(/_/g, ' ')}` : ''}${pa.hot ? ', hot lead' : ''}${pa.note ? `, note “${pa.note}”` : ''}.`;
     case 'ai': return `🤖 The AI answers “${pa.question ?? v.last_message ?? ''}” from your facts (or hands over if unsure).`;
     case 'jump': return '↪ Continues in the other bot.';
+    case 'http': return `🔌 Calls ${pa.method ?? 'POST'} ${pa.url ?? ''} (not called in the preview).`;
+    case 'set_field': return `✏️ Sets the contact's ${pa.field} to “${pa.value ?? ''}”.`;
+    case 'assign_team': return '🧑‍🤝‍🧑 Puts the chat with a team.';
+    case 'email': return `✉️ Sends an e-mail: “${pa.subject ?? ''}”.`;
+    case 'template': return '🧾 Sends a WhatsApp template.';
     default: return `⚡ ${a.action}`;
   }
 };

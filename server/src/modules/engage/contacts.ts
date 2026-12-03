@@ -1,3 +1,4 @@
+import { emit } from './workflows.js';
 import { Router } from 'express';
 import { parse as parseCsv } from 'csv-parse/sync';
 import { z } from 'zod';
@@ -183,6 +184,8 @@ contactsRouter.post('/contacts', manage, wrap(async (req, res) => {
     [orgId, phone, b.name ?? null, b.email || null, b.city || null, b.labels?.length ? JSON.stringify([...new Set(b.labels)]) : null, custom && Object.keys(custom).length ? JSON.stringify(custom) : null]);
   if (b.opt_in_purpose) await recordConsent(orgId, phone, 'opt_in', 'staff', b.opt_in_purpose, 'Added by hand', req.user!.id);
   await audit({ orgId, actor: req.user, action: 'engage.contact_created', entityType: 'wa_contact', entityId: phone, req });
+  await emit(orgId, 'contact.created', phone, { source: 'manual' });
+  for (const l of new Set(b.labels ?? [])) await emit(orgId, 'contact.label_added', phone, { label: l });
   ok(res, { phone }, undefined, 201);
 }));
 contactsRouter.put('/contacts/:phone', manage, wrap(async (req, res) => {
@@ -196,6 +199,7 @@ contactsRouter.put('/contacts/:phone', manage, wrap(async (req, res) => {
   if (b.labels !== undefined) set('labels', b.labels.length ? JSON.stringify([...new Set(b.labels)]) : null);
   if (custom) set('custom', JSON.stringify(Object.fromEntries(Object.entries(custom).filter(([, v]) => v !== null))));
   if (sets.length) await exec(`UPDATE wa_contacts SET ${sets.join(', ')} WHERE org_id = $1 AND phone = $2`, p);
+  if (b.labels !== undefined) { const had = new Set(j<string[]>(c.labels, []).map((x) => x.toLowerCase())); for (const l of new Set(b.labels)) if (!had.has(l.toLowerCase())) await emit(orgId, 'contact.label_added', phone, { label: l }); }
   ok(res, { saved: true });
 }));
 /** Labels and lists for many contacts at once. */
@@ -210,7 +214,7 @@ contactsRouter.post('/contacts/bulk', manage, limit('contacts bulk', 60), wrap(a
     const lab = b.value.slice(0, 30);
     for (const r of rows as any[]) {
       const cur = j<string[]>(r.labels, []); const next = b.action === 'add_label' ? (cur.includes(lab) || cur.length >= 8 ? cur : [...cur, lab]) : cur.filter((x) => x !== lab);
-      if (next.length !== cur.length) { await exec(`UPDATE wa_contacts SET labels = $3 WHERE org_id = $1 AND phone = $2`, [orgId, r.phone, next.length ? JSON.stringify(next) : null]); changed++; }
+      if (next.length !== cur.length) { await exec(`UPDATE wa_contacts SET labels = $3 WHERE org_id = $1 AND phone = $2`, [orgId, r.phone, next.length ? JSON.stringify(next) : null]); changed++; if (b.action === 'add_label') await emit(orgId, 'contact.label_added', r.phone, { label: lab }); }
     }
   }
   ok(res, { changed, found: rows.length });

@@ -4,7 +4,7 @@ import type { Definition } from './engine.js';
  * Ready-made bots to start from. Text in [square brackets] is for the school to fill in before switching a bot on.
  * Saved answers used by the actions: child_name, grade, interest, parent_name, email, message (see the enquiry action).
  */
-export interface BotTemplate { key: string; name: string; description: string; icon: string; trigger_type: 'keyword' | 'first_message' | 'ad' | 'fallback' | 'manual'; keywords: string[]; match_mode: 'exact' | 'contains'; priority: number; lang?: 'en' | 'te' | 'hi'; definition: Definition }
+export interface BotTemplate { key: string; name: string; description: string; icon: string; trigger_type: 'keyword' | 'first_message' | 'ad' | 'fallback' | 'manual'; keywords: string[]; match_mode: 'exact' | 'contains'; priority: number; lang?: 'en' | 'te' | 'hi'; industry?: 'education' | 'clinic' | 'retail' | 'real_estate' | 'salon'; definition: Definition }
 
 export const TEMPLATES: BotTemplate[] = [
   {
@@ -221,6 +221,54 @@ export const TEMPLATES: BotTemplate[] = [
       { id: 'more', type: 'buttons', name: 'Anything else?', text: 'Any questions about this?', options: [{ label: 'All clear, thanks', next: 'bye' }, { label: 'Talk to the centre', next: 'human' }] },
       { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'Sure! Someone from the centre will reply here shortly. 🙂', next: null },
       { id: 'bye', type: 'end', name: 'Goodbye', text: 'Thank you! 🙏' },
+    ] },
+  },
+  // Phase 41: other industries. Facts the business must supply are in [brackets]; the bots never make up prices, slots or order status.
+  {
+    key: 'clinic_appointment', icon: '🩺', name: 'Clinic: appointment request', priority: 6, industry: 'clinic',
+    description: 'Asks the patient\'s name, the department and a preferred day and time, saves them on the contact and hands over to the front desk to confirm.',
+    trigger_type: 'keyword', keywords: ['appointment', 'doctor', 'consultation', 'booking', 'book'], match_mode: 'contains',
+    definition: { steps: [
+      { id: 'intro', type: 'message', name: 'Intro', text: 'Hello {name}! 🙏 Welcome to [clinic name]. I will take a few details and our front desk will confirm your appointment.', next: 'patient' },
+      { id: 'patient', type: 'question', name: 'Patient name', text: 'What is the patient\'s full name?', save_as: 'patient_name', kind: 'name', next: 'dept' },
+      { id: 'dept', type: 'list', name: 'Department', text: 'Which department?', button: 'Choose', options: [{ label: 'General physician', next: 'day' }, { label: 'Paediatrics', next: 'day' }, { label: 'Dental', next: 'day' }, { label: 'Other', next: 'day' }] },
+      { id: 'day', type: 'question', name: 'Preferred day', text: 'Which day and time suit you? (e.g. Monday morning)', save_as: 'preferred_time', kind: 'text', next: 'save' },
+      { id: 'save', type: 'set_field', name: 'Save name', field: 'name', value: '{patient_name}', next: 'hand' },
+      { id: 'hand', type: 'action', name: 'Front desk', action: 'handoff', text: 'Thank you! Our front desk will confirm the time for {patient_name} ({dept_choice}) here shortly. For emergencies please call [emergency number].', next: null },
+    ] },
+  },
+  {
+    key: 'retail_order_help', icon: '🛍️', name: 'Shop: order help', priority: 6, industry: 'retail',
+    description: 'Asks for the order number and the problem, then passes the chat to the team. It never guesses an order\'s status.',
+    trigger_type: 'keyword', keywords: ['order', 'delivery', 'return', 'refund', 'track'], match_mode: 'contains',
+    definition: { steps: [
+      { id: 'what', type: 'buttons', name: 'What is it about?', text: 'Hi {name}! How can we help with your order?', options: [{ label: 'Where is my order', next: 'order' }, { label: 'Return / exchange', next: 'order' }, { label: 'Something else', next: 'hand' }] },
+      { id: 'order', type: 'question', name: 'Order number', text: 'Please send your order number (you will find it in the confirmation message or e-mail).', save_as: 'order_number', kind: 'text', next: 'save' },
+      { id: 'save', type: 'set_field', name: 'Remember order', field: 'custom.last_order', value: '{order_number}', next: 'hand' },
+      { id: 'hand', type: 'action', name: 'Hand over', action: 'handoff', text: 'Thanks! A team member will check this and reply here. Our hours are [hours].', next: null },
+    ] },
+  },
+  {
+    key: 'real_estate_qualify', icon: '🏠', name: 'Real estate: qualify a buyer', priority: 6, industry: 'real_estate',
+    description: 'Asks what the person is looking for, their budget range and when they plan to buy, marks serious buyers as hot leads and hands over to sales.',
+    trigger_type: 'keyword', keywords: ['flat', 'apartment', 'villa', 'plot', 'property', 'site visit'], match_mode: 'contains',
+    definition: { steps: [
+      { id: 'type', type: 'list', name: 'Looking for', text: 'Hi {name}! 🏠 What are you looking for?', button: 'Choose', options: [{ label: '2 BHK', next: 'budget' }, { label: '3 BHK', next: 'budget' }, { label: 'Villa', next: 'budget' }, { label: 'Plot', next: 'budget' }] },
+      { id: 'budget', type: 'list', name: 'Budget', text: 'Your budget range?', button: 'Choose', options: [{ label: 'Under ₹50 lakh', next: 'when' }, { label: '₹50 lakh – ₹1 crore', next: 'when' }, { label: 'Above ₹1 crore', next: 'when' }] },
+      { id: 'when', type: 'buttons', name: 'When', text: 'When do you plan to buy?', options: [{ label: 'Within 3 months', next: 'hot' }, { label: '3–12 months', next: 'warm' }, { label: 'Just exploring', next: 'warm' }] },
+      { id: 'hot', type: 'crm', name: 'Hot lead', status: 'interested', hot: true, note: '{type_choice}, {budget_choice}, buying soon', next: 'hand' },
+      { id: 'warm', type: 'crm', name: 'Lead', status: 'new', hot: false, note: '{type_choice}, {budget_choice}, {when_choice}', next: 'hand' },
+      { id: 'hand', type: 'action', name: 'Sales', action: 'handoff', text: 'Thank you! Our sales advisor will share matching projects and site-visit slots here.', next: null },
+    ] },
+  },
+  {
+    key: 'salon_booking', icon: '💇', name: 'Salon: booking request', priority: 6, industry: 'salon',
+    description: 'Asks the service and a preferred time and hands over to the front desk to confirm the slot. Prices are only shown as you enter them.',
+    trigger_type: 'keyword', keywords: ['haircut', 'facial', 'salon', 'spa', 'appointment', 'slot'], match_mode: 'contains',
+    definition: { steps: [
+      { id: 'svc', type: 'list', name: 'Service', text: 'Hi {name}! 💇 Which service would you like?', button: 'Choose', options: [{ label: 'Haircut', next: 'time' }, { label: 'Hair colour', next: 'time' }, { label: 'Facial', next: 'time' }, { label: 'Other', next: 'time' }] },
+      { id: 'time', type: 'question', name: 'Preferred time', text: 'Which day and time would you like? [Edit: opening hours]', save_as: 'preferred_time', kind: 'text', next: 'hand' },
+      { id: 'hand', type: 'action', name: 'Front desk', action: 'handoff', text: 'Lovely! We will confirm your {svc_choice} slot here shortly.', next: null },
     ] },
   },
 ];
