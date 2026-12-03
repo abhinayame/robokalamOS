@@ -86,7 +86,7 @@ export default function Broadcasts() {
       </section>}
       <h2 className="rk-display" style={{ margin: '6px 0 10px' }}>Results</h2>
       <Async q={list}>{(rows: any[]) => !rows.length ? <div className="rk-card"><div className="rk-empty"><img src={KIKO} alt="" />No broadcasts yet.</div></div> : (
-        <div className="rk-card" style={{ overflowX: 'auto' }}><table className="table"><thead><tr><th>Broadcast</th><th>Status</th><th>Sent</th><th>Read</th><th>Replied (3 days)</th><th>Booked (7 days)</th><th /></tr></thead>
+        <div className="rk-card" style={{ overflowX: 'auto' }}><table className="rk-table"><thead><tr><th>Broadcast</th><th>Status</th><th>Sent</th><th>Read</th><th>Replied (3 days)</th><th>Booked (7 days)</th><th /></tr></thead>
           <tbody>{rows.map((r) => <tr key={r.id}>
             <td><Link to={`/communication/campaigns/${r.id}`}><b>{r.name}</b></Link><div className="rk-hint">{r.template} · {r.started_at ? whenLabel(r.started_at) : r.scheduled_at ? `⏰ ${new Date(r.scheduled_at).toLocaleString()}` : 'draft'}</div></td>
             <td><span className={`rk-chip ${r.status === 'completed' ? 'ok' : r.status === 'failed' ? 'bad' : 'grey'}`}>{r.status}</span></td>

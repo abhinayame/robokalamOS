@@ -10,11 +10,13 @@ import { TRIGGER_LABEL } from './Bots';
 type Opt = { label: string; next: string | null };
 type Pos = { x: number; y: number };
 type Rule = { when: string; var?: string | null; value?: string | null; from?: number | null; to?: number | null; next: string | null };
-type Step = { id: string; type: 'message' | 'buttons' | 'list' | 'question' | 'action' | 'end' | 'condition' | 'media' | 'wait' | 'jump' | 'crm' | 'ai'; name?: string | null; text?: string | null; next?: string | null; options?: Opt[]; button?: string; save_as?: string; kind?: string; action?: string; pos?: Pos | null;
-  rules?: Rule[]; else_next?: string | null; url?: string; caption?: string | null; filename?: string | null; seconds?: number; flow_id?: string; status?: string | null; hot?: boolean | null; note?: string | null };
+type Step = { id: string; type: 'message' | 'buttons' | 'list' | 'question' | 'action' | 'end' | 'condition' | 'media' | 'wait' | 'jump' | 'crm' | 'ai' | 'form'; name?: string | null; text?: string | null; next?: string | null; options?: Opt[]; button?: string; save_as?: string; kind?: string; action?: string; pos?: Pos | null;
+  rules?: Rule[]; else_next?: string | null; url?: string; caption?: string | null; filename?: string | null; seconds?: number; flow_id?: string; status?: string | null; hot?: boolean | null; note?: string | null;
+  fields?: Field[]; meta_flow_id?: string | null };
+type Field = { key: string; label: string; kind: string; options: string[]; required: boolean };
 const TYPES: [Step['type'], string, string, string][] = [
   ['message', '💬', 'Message', 'Send a text'], ['buttons', '🔘', 'Buttons', 'Up to 3 choices'], ['list', '📋', 'List', 'Up to 10 choices'],
-  ['question', '❓', 'Question', 'Ask and save the answer'], ['condition', '🔀', 'Condition', 'Branch: answer, hours, parent'], ['media', '🖼', 'Media', 'Image, PDF or video'],
+  ['question', '❓', 'Question', 'Ask and save the answer'], ['form', '📝', 'Form', 'Several answers at once'], ['condition', '🔀', 'Condition', 'Branch: answer, hours, parent'], ['media', '🖼', 'Media', 'Image, PDF or video'],
   ['action', '⚡', 'Action', 'Book, enquiry, fees, hand over'], ['ai', '🤖', 'AI answer', 'Answer from your facts'], ['crm', '🏷', 'Update CRM', 'Status, hot lead, note'],
   ['wait', '⏱', 'Wait', 'Pause, then carry on'], ['jump', '↪', 'Go to bot', 'Continue in another bot'], ['end', '🏁', 'End', 'Finish the chat']];
 const ICON: Record<string, string> = Object.fromEntries(TYPES.map(([t, i]) => [t, i]));
@@ -27,7 +29,7 @@ const condNeedsVar = (w: string) => ['answer_is', 'answer_contains', 'grade_betw
 const waitLabel = (sec = 0) => sec % 86400 === 0 ? `${sec / 86400} day${sec === 86400 ? '' : 's'}` : sec % 3600 === 0 ? `${sec / 3600} hour${sec === 3600 ? '' : 's'}` : sec % 60 === 0 ? `${sec / 60} minute${sec === 60 ? '' : 's'}` : `${sec} seconds`;
 const targets = (s: Step) => [s.next, ...(s.options ?? []).map((o) => o.next), ...(s.rules ?? []).map((r) => r.next), s.else_next];
 const KINDS: [string, string][] = [['text', 'Any text'], ['name', 'A name'], ['grade', 'A grade (1-12)'], ['number', 'A number'], ['email', 'An e-mail'], ['phone', 'A mobile number']];
-const linksNext = (s: Step) => ['message', 'question', 'media', 'wait', 'crm', 'ai'].includes(s.type) || (s.type === 'action' && s.action !== 'booking' && s.action !== 'handoff');
+const linksNext = (s: Step) => ['message', 'question', 'media', 'wait', 'crm', 'ai', 'form'].includes(s.type) || (s.type === 'action' && s.action !== 'booking' && s.action !== 'handoff');
 
 function newStep(type: Step['type'], steps: Step[], pos?: Pos): Step {
   let n = steps.length + 1; while (steps.some((s) => s.id === `${type}_${n}`)) n++;
@@ -43,6 +45,7 @@ function newStep(type: Step['type'], steps: Step[], pos?: Pos): Step {
   if (type === 'jump') return { id, type, name: 'Go to bot', flow_id: '', pos: p };
   if (type === 'crm') return { id, type, name: 'Update CRM', status: 'interested', hot: false, note: null, next: null, pos: p };
   if (type === 'ai') return { id, type, name: 'AI answer', text: null, next: null, pos: p };
+  if (type === 'form') return { id, type, name: 'Form', text: 'Please share a few details so we can help you:', button: 'Fill in', fields: [{ key: 'child_name', label: "Child's name", kind: 'name', options: [], required: true }, { key: 'grade', label: 'Grade', kind: 'grade', options: [], required: true }], meta_flow_id: null, next: null, pos: p };
   return { id, type, name: 'End', text: 'Thank you!', pos: p };
 }
 /** Steps without a saved position are laid out left to right by how far they are from the start. */
@@ -51,7 +54,7 @@ function autoLayout(steps: Step[]): Record<string, Pos> {
   const by = new Map(steps.map((s) => [s.id, s])); const depth = new Map<string, number>([[steps[0]!.id, 0]]); const queue = [steps[0]!.id];
   while (queue.length) { const id = queue.shift()!; const s = by.get(id)!; const d = depth.get(id)!; for (const t of targets(s)) if (t && by.has(t) && !depth.has(t)) { depth.set(t, d + 1); queue.push(t); } }
   const maxD = Math.max(0, ...depth.values()); const rows: Record<number, number> = {};
-  const tall = (s: Step) => 110 + 34 * ((s.options?.length ?? 0) + (s.rules?.length ?? 0) + (s.type === 'condition' ? 1 : 0)) + (s.text && s.text.length > 80 ? 40 : 0);   // a rough height, so steps do not overlap
+  const tall = (s: Step) => 110 + 22 * (s.fields?.length ?? 0) + 34 * ((s.options?.length ?? 0) + (s.rules?.length ?? 0) + (s.type === 'condition' ? 1 : 0)) + (s.text && s.text.length > 80 ? 40 : 0);   // a rough height, so steps do not overlap
   for (const s of steps) { const d = depth.get(s.id) ?? maxD + 1; const y = rows[d] ?? 0; out[s.id] = { x: d * 340, y }; rows[d] = y + tall(s) + 40; }
   return out;
 }
@@ -124,7 +127,8 @@ function StepFields({ s, steps, upd, build, links = true, flows = [] }: { s: Ste
     </select>);
   return <div style={{ display: 'grid', gap: 8 }}>
     {s.type === 'action' && <select className="rk-input rk-sm" value={s.action} disabled={!build} onChange={(e) => upd({ action: e.target.value })}>{ACTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
-    {['message', 'buttons', 'list', 'question', 'end', 'ai'].includes(s.type) || (s.type === 'action' && s.action !== 'booking') ? <textarea className="rk-input" rows={s.type === 'message' ? 4 : 3} value={s.text ?? ''} disabled={!build} placeholder={s.type === 'ai' ? 'Question to answer (leave empty to answer their last message)' : s.type === 'end' || s.type === 'action' ? 'Message (optional)' : 'Message'} onChange={(e) => upd({ text: e.target.value })} /> : null}
+    {['message', 'buttons', 'list', 'question', 'end', 'ai', 'form'].includes(s.type) || (s.type === 'action' && s.action !== 'booking') ? <textarea className="rk-input" rows={s.type === 'message' ? 4 : 3} value={s.text ?? ''} disabled={!build} placeholder={s.type === 'ai' ? 'Question to answer (leave empty to answer their last message)' : s.type === 'end' || s.type === 'action' ? 'Message (optional)' : 'Message'} onChange={(e) => upd({ text: e.target.value })} /> : null}
+    {s.type === 'form' && <FormFields s={s} upd={upd} build={build} />}
     {s.type === 'ai' && <p className="rk-hint">Answers from the facts in Booking page settings → WhatsApp assistant (needs the AI key). If it is unsure, it hands over to your team.</p>}
     {s.type === 'media' && <div style={{ display: 'grid', gap: 6 }}>
       <select className="rk-input rk-sm" value={s.kind} disabled={!build} onChange={(e) => upd({ kind: e.target.value })}><option value="image">🖼 Image</option><option value="document">📄 Document (PDF)</option><option value="video">🎬 Video</option></select>
@@ -178,6 +182,44 @@ function StepFields({ s, steps, upd, build, links = true, flows = [] }: { s: Ste
   </div>;
 }
 
+const FIELD_KINDS: [string, string][] = [...KINDS, ['choice', 'A choice (dropdown)'], ['date', 'A date']];
+/** The fields of a form step, and publishing it as a native WhatsApp form. */
+function FormFields({ s, upd, build }: { s: Step; upd: (p: Partial<Step>) => void; build: boolean }) {
+  const { id = '' } = useParams(); const toast = useToast(); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const st = useFetch(() => api.get('/api/bots/forms-status').then((r) => r.data as { can_publish: boolean; sends_native: boolean }), []);
+  const fields = s.fields ?? [];
+  const setF = (k: number, p: Partial<Field>) => upd({ fields: fields.map((x, j) => (j === k ? { ...x, ...p } : x)), meta_flow_id: null });   // a published form cannot change: editing it un-publishes
+  const publish = async () => {
+    setBusy(true); setErr('');
+    try { const r = await api.post(`/api/bots/flows/${id}/forms/${s.id}/publish`, {}); upd({ meta_flow_id: r.data.meta_flow_id }); toast('Published on WhatsApp. Save the bot to keep it.'); }
+    catch (e) { setErr(friendly(e)); } finally { setBusy(false); }
+  };
+  return <div style={{ display: 'grid', gap: 6 }}>
+    <label className="rk-mini">Button text <input className="rk-input rk-sm" maxLength={20} value={s.button ?? ''} disabled={!build} onChange={(e) => upd({ button: e.target.value })} /></label>
+    {fields.map((f, k) => <div key={k} className="rk-rule">
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        <input className="rk-input rk-sm" style={{ flex: '2 1 140px' }} maxLength={40} value={f.label} placeholder="Label shown" disabled={!build} onChange={(e) => setF(k, { label: e.target.value })} aria-label="Field label" />
+        <select className="rk-input rk-sm" style={{ flex: '1 1 120px' }} value={f.kind} disabled={!build} onChange={(e) => setF(k, { kind: e.target.value, options: e.target.value === 'choice' && f.options.length < 2 ? ['Option 1', 'Option 2'] : f.options })}>{FIELD_KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        {build && fields.length > 1 && <button className="rk-x" onClick={() => upd({ fields: fields.filter((_, j) => j !== k), meta_flow_id: null })} aria-label="Remove field">×</button>}
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 6 }}>
+        <label className="rk-mini">Save as <input className="rk-input rk-sm" style={{ width: 130 }} value={f.key} disabled={!build} onChange={(e) => setF(k, { key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} /></label>
+        <label className="rk-mini"><input type="checkbox" checked={f.required} disabled={!build} onChange={(e) => setF(k, { required: e.target.checked })} /> Required</label>
+      </div>
+      {f.kind === 'choice' && <input className="rk-input rk-sm" style={{ marginTop: 6 }} value={f.options.join(', ')} disabled={!build} placeholder="Options, separated by commas" onChange={(e) => setF(k, { options: e.target.value.split(',').map((x) => x.trimStart()).slice(0, 10) })} onBlur={() => setF(k, { options: f.options.map((x) => x.trim()).filter(Boolean) })} />}
+    </div>)}
+    {build && fields.length < 8 && <button className="rk-btn ghost xs" style={{ justifySelf: 'start' }} onClick={() => { let n = fields.length + 1; while (fields.some((x) => x.key === `field_${n}`)) n++; upd({ fields: [...fields, { key: `field_${n}`, label: `Field ${n}`, kind: 'text', options: [], required: true }], meta_flow_id: null }); }}>+ Field</button>}
+    <p className="rk-hint">Each answer is saved under its name, e.g. <code>{`{${fields[0]?.key ?? 'child_name'}}`}</code>, for later steps (and the "Save enquiry" action).</p>
+    <div className="rk-formpub">
+      {s.meta_flow_id ? <span className="rk-chip ok">✅ Native WhatsApp form (#{s.meta_flow_id})</span> : <span className="rk-chip grey">Asked one field at a time</span>}
+      {build && st.data?.can_publish && <button className="rk-btn ghost xs" disabled={busy} onClick={publish}>{busy ? 'Publishing…' : s.meta_flow_id ? '↻ Publish again' : '📝 Publish as WhatsApp form'}</button>}
+      <p className="rk-hint" style={{ width: '100%' }}>{!st.data ? '' : !st.data.can_publish ? 'Native forms (one screen with all the fields) need the WhatsApp Cloud API with META_WABA_ID on the server. Until then the bot asks the fields one by one, which works everywhere.'
+        : `Save the bot first: the saved version is published. ${st.data.sends_native ? '' : 'Native forms are sent only through the WhatsApp Cloud API; '}Instagram/Facebook chats always get the fields one by one.`}</p>
+      {err && <div className="rk-alert bad" style={{ width: "100%" }}>{err}</div>}
+    </div>
+  </div>;
+}
+
 const removeStep = (steps: Step[], gone: string) => steps.filter((s) => s.id !== gone).map((s) => ({ ...s, ...(s.next === gone ? { next: null } : {}), ...(s.options ? { options: s.options.map((o) => (o.next === gone ? { ...o, next: null } : o)) } : {}), ...(s.rules ? { rules: s.rules.map((r) => (r.next === gone ? { ...r, next: null } : r)) } : {}), ...(s.else_next === gone ? { else_next: null } : {}) }));
 
 function ListView({ steps, setSteps, build, vars, flows }: { steps: Step[]; setSteps: (fn: (s: Step[]) => Step[]) => void; build: boolean; vars: string[]; flows: { id: string; name: string }[] }) {
@@ -212,11 +254,13 @@ function StepNode({ data, selected }: NodeProps<Node<NodeData>>) {
     : s.type === 'jump' ? `Continues in “${data.flowName ?? 'choose a bot'}”`
     : s.type === 'crm' ? [s.status ? `Status → ${s.status.replace(/_/g, ' ')}` : '', s.hot ? '🔥 Hot lead' : '', s.note ? `Note: ${s.note}` : ''].filter(Boolean).join('\n') || 'No change yet'
     : s.type === 'ai' ? (s.text || 'Answers their last message from your facts')
+    : s.type === 'form' ? `${s.text ?? ''}\n${(s.fields ?? []).map((x) => `• ${x.label}${x.required ? '' : ' (optional)'}`).join('\n')}`
     : s.type === 'condition' ? '' : s.text ?? '';
   return <div className={`rk-node t-${s.type} ${selected ? 'sel' : ''}`}>
     {!data.start && <Handle type="target" position={Position.Left} className="rk-h in" />}
     <div className="rk-node-head"><span>{ICON[s.type]}</span><b>{s.name || LABEL[s.type]}</b>{data.start && <span className="rk-node-start">▶ Start</span>}{data.count !== null && <span className="rk-node-count" title="People who reached this step">👥 {data.count}</span>}</div>
     {preview && <div className="rk-node-text">{preview}</div>}
+    {s.type === 'form' && <div className="rk-node-meta">{s.meta_flow_id ? '✅ Native WhatsApp form' : 'Asks one field at a time'}</div>}
     {s.type === 'question' && <div className="rk-node-meta">Saves the answer as <code>{`{${s.save_as}}`}</code></div>}
     {(s.type === 'buttons' || s.type === 'list') && <div className="rk-node-opts">{s.type === 'list' && <div className="rk-node-meta">☰ {s.button}</div>}
       {s.options!.map((o, k) => <div key={k} className="rk-node-opt"><span>{o.label}</span><Handle type="source" id={`o${k}`} position={Position.Right} className={`rk-h out ${o.next ? 'linked' : ''}`} /></div>)}</div>}

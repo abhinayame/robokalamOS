@@ -14,7 +14,7 @@ import { manageToken, manageUrl } from '../demo/funnel.js';
 const manageApi = (id: string, what: string) => `${appUrl()}/api/public/demo/manage/${manageToken(id)}/${what}`;
 
 export const KINDS = ['fee_due', 'fee_overdue', 'class_upcoming', 'absence', 'demo_upcoming', 'demo_booked', 'demo_followup', 'demo_no_show', 'demo_unpaid', 'enquiry_nurture', 'demo_feedback', 'demo_enrol_pending',
-  'course_renewal', 'weekly_progress', 'demo_review_ask', 'reengage_enquired', 'reengage_no_show', 'reengage_attended', 'reengage_alumni'] as const;
+  'course_renewal', 'weekly_progress', 'demo_review_ask', 'reengage_enquired', 'reengage_no_show', 'reengage_attended', 'reengage_alumni', 'fee_paid'] as const;
 export type Kind = (typeof KINDS)[number];
 const PEOPLE = ['learner_name', 'learner_first_name', 'parent_name', 'org_name', 'batch_name'];
 /** The placeholders a rule's template values may use, per kind. */
@@ -40,6 +40,8 @@ export const TOKENS: Record<Kind, string[]> = {
   reengage_no_show: [...PEOPLE, 'booking_link', 'next_demo'],
   reengage_attended: [...PEOPLE, 'booking_link', 'next_demo', 'kit_link'],
   reengage_alumni: [...PEOPLE, 'booking_link', 'next_demo'],
+  // Phase 33
+  fee_paid: [...PEOPLE, 'amount_paid', 'receipt_no', 'paid_date', 'receipt_link', 'balance_due'],
 };
 export const KIND_INFO: Record<Kind, { label: string; offset_label: string; default_offset: number; description: string }> = {
   fee_due: { label: 'Fee due soon', offset_label: 'days before the due date', default_offset: 3, description: 'Tells the parent an installment is coming up. Sent once per installment.' },
@@ -60,6 +62,7 @@ export const KIND_INFO: Record<Kind, { label: string; offset_label: string; defa
   reengage_no_show: { label: 'Win back: missed or did not pay', offset_label: 'days between messages to the same family (at least 14)', default_offset: 30, description: 'Families who missed the workshop or did not pay for the seat, and have nothing booked now.' },
   reengage_attended: { label: 'Win back: attended, did not join', offset_label: 'days between messages to the same family (at least 14)', default_offset: 30, description: 'Families who came to a workshop over a week ago but did not join a course.' },
   reengage_alumni: { label: 'Win back: past students', offset_label: 'days between messages to the same family (at least 14)', default_offset: 60, description: 'Children who finished or left a batch and are not in one now.' },
+  fee_paid: { label: 'Payment receipt', offset_label: 'minutes after the payment (0 = straight away)', default_offset: 0, description: 'Thanks the parent for a payment (online or recorded at the desk) with the amount, receipt number, what is still due and a link to the receipt PDF. Sent once per payment, for payments from the last 2 days.' },
   enquiry_nurture: { label: 'Enquiry follow-up (not booked yet)', offset_label: 'days after the enquiry', default_offset: 1, description: 'Nudges website enquiries that have not booked a demo. Add one rule per day you want (e.g. 1, 3 and 7). Stops once they book or the lead is closed.' },
 };
 
@@ -115,6 +118,15 @@ async function candidatesFor(rule: Rule, tz: string, orgName: string, db?: Db): 
         JOIN learners l ON l.id = bk.learner_id AND l.deleted_at IS NULL
        WHERE bk.org_id = ${p.add(o)} AND bk.status = 'booked' AND s.starts_at > NOW(3) AND s.starts_at <= DATE_ADD(NOW(3), INTERVAL ${p.add(rule.offset_value)} HOUR) ORDER BY s.starts_at, bk.id LIMIT 5000`, p.values, db);
     return rows.map((r) => ({ key: `demo_upcoming:b:${r.id}`, learner_id: r.learner_id, ctx: { ...base, batch_name: '', demo_title: r.title, demo_date: dateLabel(r.starts_at, tz), demo_time: timeLabel(r.starts_at, tz), demo_where: r.meeting_url ? 'online' : (r.location || 'our centre'), manage_link: manageUrl(r.id), map_link: mapLink(r) } }));
+  }
+  if (rule.kind === 'fee_paid') {
+    const rows = await query(`SELECT p.id, p.learner_id, p.amount, p.receipt_no, p.paid_at,
+        (SELECT COALESCE(SUM(i.amount - i.paid_amount), 0) FROM fee_installments i JOIN learner_fees f ON f.id = i.learner_fee_id AND f.status = 'active' WHERE i.learner_id = p.learner_id AND i.status IN ('pending','partial')) AS left_amount
+        FROM payments p JOIN learners l ON l.id = p.learner_id AND l.deleted_at IS NULL
+       WHERE p.org_id = $1 AND p.status = 'captured' AND p.voided_at IS NULL AND p.created_at <= DATE_SUB(NOW(3), INTERVAL $2 MINUTE) AND p.created_at >= DATE_SUB(NOW(3), INTERVAL 2 DAY) ORDER BY p.created_at LIMIT ${LIMIT}`, [o, rule.offset_value], db);
+    const { receiptUrl } = await import('../demo/growtokens.js');
+    return rows.map((r) => ({ key: `fee_paid:p:${r.id}`, learner_id: r.learner_id, ctx: { ...base, batch_name: '', amount_paid: rupees(toPaise(r.amount)).replace(/\.00$/, ''), receipt_no: r.receipt_no, paid_date: dateLabel(r.paid_at, tz),
+      receipt_link: receiptUrl(r.id), balance_due: toPaise(r.left_amount) > 0 ? rupees(toPaise(r.left_amount)).replace(/\.00$/, '') : 'nothing' } }));
   }
   if (rule.kind === 'course_renewal' || rule.kind === 'weekly_progress' || rule.kind.startsWith('reengage_')) return (await import('../demo/growkinds.js')).growCandidates(rule, tz, base, db);
   if (rule.kind.startsWith('demo_') || rule.kind === 'enquiry_nurture') return journeyCandidates(rule, tz, base, db);

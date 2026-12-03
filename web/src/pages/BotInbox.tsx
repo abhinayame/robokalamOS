@@ -10,6 +10,7 @@ const CHAN_NAME: Record<string, string> = { whatsapp: 'WhatsApp', instagram: 'In
 const VIEWS: [string, string][] = [['all', 'All'], ['mine', 'Mine'], ['unassigned', 'Unassigned'], ['team', 'Waiting for team']];
 const enc = encodeURIComponent;
 
+const INTENT: Record<string, string> = { ready_to_book: '🎯 Ready to book', course_info: '📚 Course info', fees_question: '💰 Fees', schedule_question: '🕒 Timings', payment_issue: '⚠ Payment issue', complaint: '😟 Complaint', other: '💬 Other' };
 /** The team inbox: WhatsApp, Instagram and Facebook chats, who owns each one, labels, private notes, quick replies and templates once the 24-hour window has closed. */
 export default function BotInbox() {
   const { can, me } = useAuth(); const manage = can('crm:manage'); const toast = useToast();
@@ -23,11 +24,14 @@ export default function BotInbox() {
   const thread = useFetch(() => (phone ? api.get(`/api/bots/inbox/${enc(phone)}`).then((r) => r.data) : Promise.resolve(null)), [phone]);
   const [text, setText] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const [pick, setPick] = useState(0); const [showQr, setShowQr] = useState(false); const [showTpl, setShowTpl] = useState(false);
+  const [ai, setAi] = useState<{ phone: string; suggestions?: string[]; summary?: string; intent?: string; next_step?: string } | null>(null); const [aiBusy, setAiBusy] = useState('');
+  const askAi = async (mode: 'suggest' | 'summary') => { if (!c) return; setAiBusy(mode); setErr(''); try { const r = await api.post(`/api/bots/inbox/${enc(c.phone)}/ai`, { mode }); setAi({ phone: c.phone, ...(ai?.phone === c.phone ? ai : {}), ...r.data }); if (mode === 'summary') { thread.reload(); list.reload(); } } catch (e) { setErr(friendly(e)); } finally { setAiBusy(''); } };
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [thread.data]);
   useEffect(() => { const t = setInterval(() => { list.reload(); if (phone) thread.reload(); }, 15_000); return () => clearInterval(t); }, [phone, view, label]); // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (fn: () => Promise<void>) => { setBusy(true); setErr(''); try { await fn(); thread.reload(); list.reload(); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
   const c = thread.data?.contact;
+  const here = ai && c && ai.phone === c.phone ? ai : null;
   const allLabels = useMemo(() => [...new Set((list.data ?? []).flatMap((r: any) => r.labels as string[]))].sort(), [list.data]);
   // "/" opens the quick replies: "/fe" filters to shortcuts starting with fe
   const slash = text.startsWith('/') ? text.slice(1).toLowerCase() : null;
@@ -53,21 +57,26 @@ export default function BotInbox() {
               <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
                 {r.unread > 0 && <span className="rk-chip warn">{r.unread} new</span>}{r.paused && <span className="rk-chip">🙋 Team</span>}{!r.open && <span className="rk-chip grey">24h closed</span>}
                 {r.assignee ? <span className="rk-chip grey">👤 {r.assigned_to === me?.id ? 'You' : r.assignee.split(' ')[0]}</span> : null}
-                {(r.labels as string[]).map((l) => <span key={l} className="rk-chip label">{l}</span>)}</div>
+                {r.intent && <span className="rk-chip intent">{INTENT[r.intent] ?? r.intent}</span>}{(r.labels as string[]).map((l) => <span key={l} className="rk-chip label">{l}</span>)}</div>
             </button>))}
         </div>
         <div className="rk-card rk-inbox-thread">
           {!phone ? <div className="rk-empty"><img src={KIKO} alt="" />Choose a chat.</div> : !c ? <p className="rk-note">Loading…</p> : <>
             <div className="rk-toolbar" style={{ margin: 0, paddingBottom: 8, borderBottom: '1px solid var(--rk-line)' }}>
               <div><b>{CHAN[c.channel] ?? '🟢'} {c.name || c.phone}</b> <span className="muted" style={{ fontSize: 13 }}>{c.phone.includes(':') ? CHAN_NAME[c.channel] : c.phone}</span><br /><span style={{ fontSize: 12.5, color: 'var(--rk-muted)' }}>{c.paused ? `Bots paused until ${whenLabel(c.paused_until)}` : 'Bots answer this chat'}</span></div>
-              {manage && <div style={{ display: 'flex', gap: 6 }}>{c.paused ? <button className="rk-btn ghost xs" disabled={busy} onClick={() => void act(async () => { await api.post(`/api/bots/inbox/${enc(c.phone)}/pause`, { hours: 0 }); toast('Bots are back on for this chat.'); })}>▶ Resume bots</button>
+              {manage && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{c.intent && <span className="rk-chip intent" title="What the parent wants (AI)">{INTENT[c.intent] ?? c.intent}</span>}
+                <button className="rk-btn ghost xs" disabled={!!aiBusy} onClick={() => void askAi('summary')}>{aiBusy === 'summary' ? '…' : '📝 Summary'}</button>
+                {c.paused ? <button className="rk-btn ghost xs" disabled={busy} onClick={() => void act(async () => { await api.post(`/api/bots/inbox/${enc(c.phone)}/pause`, { hours: 0 }); toast('Bots are back on for this chat.'); })}>▶ Resume bots</button>
                 : <button className="rk-btn ghost xs" disabled={busy} onClick={() => void act(async () => { await api.post(`/api/bots/inbox/${enc(c.phone)}/pause`, { hours: 24 }); toast('Bots paused for 24 hours.'); })}>⏸ Pause bots 24h</button>}</div>}
             </div>
             <div className="rk-thread">{thread.data.messages.map((m: any) => <div key={m.id} className={`rk-bub ${m.direction === 'in' ? 'me' : 'bot'}`}>
               <div className="t">{m.body}</div><div className="meta">{whenLabel(m.created_at)}{m.direction === 'out' ? ` · ${m.by_user ? m.by_user : m.bot ? `🤖 ${m.bot}` : '🤖 bot'}` : ''}</div></div>)}<div ref={end} /></div>
+            {here?.summary && <div className="rk-ai-sum"><b>📝 Summary</b> {here.summary}{here.next_step && <><br /><b>Next step:</b> {here.next_step}</>}<button className="rk-x" onClick={() => setAi({ ...here, summary: undefined })} aria-label="Close summary">×</button></div>}
             {err && <div className="rk-alert bad" style={{ margin: '8px 0' }}>{err}</div>}
             {manage && (c.open
               ? <div style={{ position: 'relative' }}>
+                  <div className="rk-ai-row"><button className="rk-btn ghost xs" disabled={!!aiBusy} onClick={() => void askAi('suggest')}>{aiBusy === 'suggest' ? 'Thinking…' : '✨ Suggest replies'}</button>
+                    {(here?.suggestions ?? []).map((x, i) => <button key={i} className="rk-ai-sug" title="Use this reply (you can edit it before sending)" onClick={() => setText(x)}>{x}</button>)}</div>
                   {slash !== null && matches.length > 0 && <div className="rk-qr-pop" role="listbox">{matches.map((x, i) => <button key={x.id} className={i === pick ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); fillQr(x.body); }}><b>/{x.shortcut}</b> <span className="muted">{x.body.slice(0, 80)}</span></button>)}</div>}
                   <form className="rk-sim-input" style={{ borderRadius: 16, border: '1px solid var(--rk-line)' }} onSubmit={(e) => { e.preventDefault(); if (slash !== null && matches[pick]) fillQr(matches[pick]!.body); else send(); }}>
                     <input value={text} onChange={(e) => { setText(e.target.value); setPick(0); }} placeholder="Reply as the team, or type / for quick replies" aria-label="Reply"

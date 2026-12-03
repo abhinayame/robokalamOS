@@ -68,6 +68,8 @@ import Bots from './pages/Bots';
 import BotEditor from './pages/BotEditor';
 import BotInbox from './pages/BotInbox';
 import Broadcasts from './pages/Broadcasts';
+import Sequences from './pages/Sequences';
+import TeamScorecard from './pages/TeamScorecard';
 import Payroll from './pages/Payroll';
 import Certificates from './pages/Certificates';
 import MyCertificates from './pages/MyCertificates';
@@ -123,6 +125,8 @@ export default function App() {
         <Route path="bots" element={<Guard perm="crm:read"><Bots /></Guard>} />
         <Route path="bots/inbox" element={<Guard perm="crm:read"><BotInbox /></Guard>} />
         <Route path="bots/broadcasts" element={<Guard perm="comms:read"><Broadcasts /></Guard>} />
+        <Route path="bots/sequences" element={<Guard perm="crm:read"><Sequences /></Guard>} />
+        <Route path="bots/scorecard" element={<Guard perm="crm:read"><TeamScorecard /></Guard>} />
         <Route path="bots/:id" element={<Guard perm="crm:read"><BotEditor /></Guard>} />
         <Route path="demo/hours" element={<Guard perm="demo:host"><DemoHours /></Guard>} />
         <Route path="demo/run/:slotId" element={<DemoRun />} />

@@ -48,6 +48,7 @@ describe('every route says who may call it', () => {
     'modules/demo/funnel.ts: POST /demo/:slug/enquire': 'public by design (Phase 24): honeypot, 6/min per IP, 4 per phone per day; only for schools that switched the page on; returns nothing about people on file',
     'modules/demo/funnel.ts: GET /demo/manage/:token': 'public by design: HMAC-signed link for one booking; shows only that booking and the child\'s first name',
     'modules/demo/funnel.ts: POST /demo/manage/:token/reschedule': 'public by design: HMAC-signed link for one booking; same-price open slots only, at most 2 moves, row locks',
+    'modules/demo/grow.ts: GET /receipt/:token': 'public by design: HMAC-signed link to one payment receipt PDF, rate-limited',
     'modules/demo/grow.ts: GET /renew/:token': 'public by design: HMAC-signed renewal link for one child; first name, course and batch names only',
     'modules/demo/grow.ts: POST /renew/:token': 'public by design: HMAC-signed renewal link; records a request for a counsellor, rate-limited',
     'modules/demo/grow.ts: GET /progress/:token': 'public by design: HMAC-signed link to one ready weekly note; first name, note, attendance counts',

@@ -95,6 +95,16 @@ staffGrow.put('/course-path', crmManage, wrap(async (req, res) => {
 }));
 
 /** What the parent sees on the renewal link: the child's current course, the next one, and its upcoming batches. */
+/** Phase 33: the receipt PDF behind the WhatsApp receipt link (signed, one payment). */
+publicGrow.get('/receipt/:token', limit('receipt pdf', 60), wrap(async (req, res) => {
+  const { receiptLink } = await import('./growtokens.js'); const { loadReceiptData, newReceiptDoc, drawReceipt, receiptFileName } = await import('../fees/receipt.js');
+  const id = receiptLink.parse(String(req.params.token)); if (!id) throw notFound('Receipt');
+  const p = await queryOne(`SELECT org_id FROM payments WHERE id = $1`, [id]); if (!p) throw notFound('Receipt');
+  const d = await loadReceiptData(p.org_id, id); const doc = newReceiptDoc(d, `Receipt ${d.pay.receiptNo}`);
+  res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="${receiptFileName(d.pay.receiptNo)}"`); res.setHeader('Cache-Control', 'private, no-store');
+  doc.pipe(res); drawReceipt(doc, d); doc.end();
+}));
+
 publicGrow.get('/renew/:token', wrap(async (req, res) => {
   const id = renewalLink.parse(String(req.params.token)); if (!id) throw notFound('Page');
   const l = await queryOne(`SELECT l.id, l.org_id, l.full_name, COALESCE(o.brand_app_name, o.name) AS org FROM learners l JOIN organizations o ON o.id = l.org_id WHERE l.id = $1 AND l.deleted_at IS NULL`, [id]);

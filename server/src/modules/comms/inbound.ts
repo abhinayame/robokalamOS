@@ -87,8 +87,10 @@ export function parseMetaInbound(body: any): InboundMessage[] {
   const out: InboundMessage[] = [];
   for (const e of Array.isArray(body?.entry) ? body.entry : []) for (const c of Array.isArray(e?.changes) ? e.changes : []) for (const m of Array.isArray(c?.value?.messages) ? c.value.messages : []) {
     if (!m?.from) continue;
-    const text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? '[media]';
-    const replyId = m.interactive?.list_reply?.id ?? m.interactive?.button_reply?.id ?? m.button?.payload ?? null;
+    // Phase 33: a submitted WhatsApp form arrives as nfm_reply; its flow_token says which bot step it answers
+    const nfm = m.interactive?.nfm_reply?.response_json ? (() => { try { const j = JSON.parse(String(m.interactive.nfm_reply.response_json)); return j && typeof j === 'object' ? j : null; } catch { return null; } })() : null;
+    const text = nfm ? JSON.stringify(nfm).slice(0, 4000) : m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? '[media]';
+    const replyId = nfm ? (typeof nfm.flow_token === 'string' && /^form:[\w-]{1,40}$/.test(nfm.flow_token) ? nfm.flow_token : null) : m.interactive?.list_reply?.id ?? m.interactive?.button_reply?.id ?? m.button?.payload ?? null;
     const name = (Array.isArray(c?.value?.contacts) ? c.value.contacts : []).find((x: any) => String(x?.wa_id) === String(m.from))?.profile?.name ?? null;
     // Click-to-WhatsApp ads: the first message carries the ad it came from
     const ref = m.referral && (m.referral.ctwa_clid || m.referral.source_type === 'ad') ? { ctwa_clid: m.referral.ctwa_clid ? String(m.referral.ctwa_clid).slice(0, 300) : undefined, ad_id: /^\d+$/.test(String(m.referral.source_id ?? '')) ? String(m.referral.source_id) : undefined, headline: m.referral.headline ? String(m.referral.headline).slice(0, 120) : undefined } : null;

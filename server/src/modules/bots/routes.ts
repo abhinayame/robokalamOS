@@ -12,6 +12,8 @@ import { messengerConfigured } from './messenger.js';
 import { definitionSchema, run, stepSchema, type Result, type State } from './engine.js';
 import { assign, logOut, send } from './runtime.js';
 import { TEMPLATES } from './templates.js';
+import { sequencesRouter } from './sequences.js';
+import { teamRouter } from './team.js';
 
 /**
  * Phase 31 (staff, mounted at /api/bots): the bot builder (flows, templates, a simulator) and the WhatsApp team inbox.
@@ -56,6 +58,20 @@ router.put('/flows/:id', build, wrap(async (req, res) => {
   await audit({ orgId: orgIdOf(req), actor: req.user, action: 'bot.updated', entityType: 'wa_flow', entityId: f.id, next: { name: b.name, steps: b.definition.steps.length, active: b.active }, req });
   ok(res, { saved: true });
 }));
+/** Phase 33: publish a form step as a native WhatsApp form. The bot is saved with the Meta form id on that step. */
+router.post('/flows/:id/forms/:step/publish', build, limit('form publish', 20), wrap(async (req, res) => {
+  const f = await own(req, parse(uuid, req.params.id)); const stepId = String(req.params.step);
+  const d = definitionSchema.safeParse(f.definition); if (!d.success) throw badRequest(d.error.issues[0]?.message ?? 'Fix the bot first.');
+  const s = d.data.steps.find((x) => x.id === stepId); if (!s || s.type !== 'form') throw notFound('Form step');
+  const { publishForm, FormPublishError } = await import('./waforms.js');
+  let metaId: string;
+  try { metaId = await publishForm(s, f.name); } catch (e) { if (e instanceof FormPublishError) throw conflict(e.message, 'FORM_PUBLISH_FAILED'); throw e; }
+  const def = { steps: d.data.steps.map((x) => (x.id === stepId ? { ...x, meta_flow_id: metaId } : x)) };
+  await exec(`UPDATE wa_flows SET definition = $2 WHERE id = $1`, [f.id, JSON.stringify(def)]);
+  await audit({ orgId: orgIdOf(req), actor: req.user, action: 'bot.form_published', entityType: 'wa_flow', entityId: f.id, next: { step: stepId, meta_flow_id: metaId }, req });
+  ok(res, { meta_flow_id: metaId });
+}));
+router.get('/forms-status', wrap(async (_req, res) => { const { formsConfigured } = await import('./waforms.js'); ok(res, { can_publish: formsConfigured(), sends_native: (await import('../comms/aisensy.js')).metaReady() }); }));
 router.post('/flows/:id/active', build, wrap(async (req, res) => {
   const f = await own(req, parse(uuid, req.params.id)); const on = parse(z.object({ active: z.boolean() }), req.body).active;
   if (on) { const d = definitionSchema.safeParse(f.definition); if (!d.success) throw badRequest(d.error.issues[0]?.message ?? 'Fix the bot before switching it on.'); }
@@ -103,7 +119,7 @@ router.get('/inbox', wrap(async (req, res) => {
   if (view === 'unassigned') extra += ' AND c.assigned_to IS NULL';
   if (view === 'team') extra += ' AND c.paused_until > NOW(3)';
   if (label) { p.push(`%${JSON.stringify(label).slice(1, -1)}%`); extra += ` AND c.labels LIKE $${p.length}`; }
-  const rows = await query(`SELECT c.phone, c.name, c.channel, c.last_in_at, c.unread, c.paused_until > NOW(3) AS paused, c.paused_until, c.assigned_to, u.full_name AS assignee, c.labels,
+  const rows = await query(`SELECT c.phone, c.name, c.channel, c.last_in_at, c.unread, c.paused_until > NOW(3) AS paused, c.paused_until, c.assigned_to, u.full_name AS assignee, c.labels, c.intent,
       (SELECT body FROM wa_conversation w WHERE w.org_id = c.org_id AND w.phone = c.phone ORDER BY w.id DESC LIMIT 1) AS last_body,
       (SELECT direction FROM wa_conversation w WHERE w.org_id = c.org_id AND w.phone = c.phone ORDER BY w.id DESC LIMIT 1) AS last_dir,
       (SELECT l.id FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id WHERE pa.mobile = c.phone AND l.org_id = c.org_id AND l.deleted_at IS NULL LIMIT 1) AS learner_id
@@ -112,7 +128,7 @@ router.get('/inbox', wrap(async (req, res) => {
 }));
 router.get('/inbox/:phone', wrap(async (req, res) => {
   const phone = parse(z.string().regex(phoneRe), String(req.params.phone)); const orgId = orgIdOf(req);
-  const c = await queryOne(`SELECT c.phone, c.name, c.channel, c.last_in_at, c.paused_until, c.paused_until > NOW(3) AS paused, c.assigned_to, u.full_name AS assignee, c.labels FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to WHERE c.org_id = $1 AND c.phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
+  const c = await queryOne(`SELECT c.phone, c.name, c.channel, c.last_in_at, c.paused_until, c.paused_until > NOW(3) AS paused, c.assigned_to, u.full_name AS assignee, c.labels, c.intent FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to WHERE c.org_id = $1 AND c.phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
   const notes = await query(`SELECT n.id, n.body, n.created_at, u.full_name AS by_user FROM wa_notes n JOIN users u ON u.id = n.user_id WHERE n.org_id = $1 AND n.phone = $2 ORDER BY n.created_at DESC LIMIT 50`, [orgId, phone]);
   const msgs = await query(`SELECT w.id, w.direction, w.body, w.created_at, f.name AS bot, u.full_name AS by_user FROM wa_conversation w LEFT JOIN wa_flows f ON f.id = w.flow_id LEFT JOIN users u ON u.id = w.by_user_id
       WHERE w.org_id = $1 AND w.phone = $2 ORDER BY w.id DESC LIMIT 200`, [orgId, phone]);
@@ -285,5 +301,8 @@ router.post('/broadcasts/:id/resend-unread', campaignPerm, wrap(async (req, res)
   const vars = typeof c.variables === 'string' ? JSON.parse(c.variables || '[]') : c.variables ?? [];
   ok(res, { campaign_id: await draftCampaign(req, `${c.name} (resend to unread)`.slice(0, 160), c.template_id, vars, ids, null), learners: ids.length }, undefined, 201);
 }));
+
+router.use(teamRouter);
+router.use(sequencesRouter);
 
 export default router;

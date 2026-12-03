@@ -4,7 +4,7 @@ import { appUrl } from '../../lib/appurl.js';
 import { AppError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { notifyUsers } from '../../lib/notify.js';
-import { sendSessionMessage, type SendResult, type SessionMessage } from '../comms/aisensy.js';
+import { metaReady, sendSessionMessage, type SendResult, type SessionMessage } from '../comms/aisensy.js';
 import { alertTeam, publicEnquiry } from '../demo/funnel.js';
 import { progressUrl } from '../demo/growtokens.js';
 import { createPayLink } from '../fees/paylinks.js';
@@ -19,7 +19,7 @@ import { channelOf, isSocial, sendMessenger } from './messenger.js';
 export interface Incoming { phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: unknown }
 interface Org { id: string; name: string; brand_app_name?: string | null; slug?: string; timezone?: string; demo_ai_facts?: string | null }
 
-const summary = (m: SessionMessage) => m.type === 'text' ? m.text : m.type === 'media' ? `[${m.kind}] ${m.caption ?? m.url}` : m.type === 'buttons' ? `${m.body}\n[${m.buttons.map((b) => b.title).join(' | ')}]` : `${m.body}\n[${m.rows.map((r) => r.title).join(' | ')}]`;
+const summary = (m: SessionMessage) => m.type === 'text' ? m.text : m.type === 'flow' ? `${m.body}\n[form: ${m.button}]` : m.type === 'media' ? `[${m.kind}] ${m.caption ?? m.url}` : m.type === 'buttons' ? `${m.body}\n[${m.buttons.map((b) => b.title).join(' | ')}]` : `${m.body}\n[${m.rows.map((r) => r.title).join(' | ')}]`;
 /** Every reply the business sends in a chat is logged for the team inbox (the organization is the one this person last wrote to). */
 export async function logOut(phone: string, m: SessionMessage, opts: { flowId?: string | null; userId?: string | null; orgId?: string } = {}) {
   const org = opts.orgId ?? (await queryOne(`SELECT org_id FROM wa_contacts WHERE phone = $1 ORDER BY last_in_at DESC LIMIT 1`, [phone]))?.org_id;
@@ -33,11 +33,11 @@ export async function send(phone: string, m: SessionMessage, opts: { flowId?: st
 }
 
 // ------------------------------------------------------------------ people, assignment, alerts
-const pushTo = async (userIds: string[], title: string, body: string, url: string) => {
+export const pushTo = async (userIds: string[], title: string, body: string, url: string) => {
   try { const { pushToUser } = await import('../push/service.js'); for (const u of userIds) await pushToUser(u, { title, body, url }).catch(() => undefined); } catch { /* push is optional */ }
 };
 /** Team members who handle chats (crm:manage), the one with the fewest open chats first. */
-async function nextAgent(orgId: string): Promise<string | null> {
+export async function nextAgent(orgId: string): Promise<string | null> {
   const r = await queryOne(`SELECT u.id, (SELECT COUNT(*) FROM wa_contacts c WHERE c.org_id = $1 AND c.assigned_to = u.id AND c.last_in_at > DATE_SUB(NOW(3), INTERVAL 7 DAY)) AS open_chats
       FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id AND p.code = 'crm:manage'
      WHERE u.org_id = $1 AND u.status = 'active' AND u.deleted_at IS NULL GROUP BY u.id ORDER BY open_chats, u.created_at LIMIT 1`, [orgId]).catch(() => null);
@@ -86,17 +86,21 @@ const event = (orgId: string, flowId: string | null, phone: string, kind: string
   exec(`INSERT INTO wa_flow_events (org_id, flow_id, step_id, phone, kind, detail) VALUES ($1,$2,$3,$4,$5,$6)`, [orgId, flowId, step, phone, kind, detail ? detail.slice(0, 300) : null]).catch(() => undefined);
 export const logUnmatched = (orgId: string, phone: string, text: string) => event(orgId, null, phone, 'unmatched', null, text);
 
+/** Is it within the school's office hours right now (in its time zone)? */
+export function isOfficeHours(org: { timezone?: string | null; office_days?: string | null; office_open?: string | null; office_close?: string | null }, at = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: org.timezone || 'Asia/Kolkata', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(at);
+  const wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts.find((p) => p.type === 'weekday')!.value) + 1;
+  const hm = `${parts.find((p) => p.type === 'hour')!.value}:${parts.find((p) => p.type === 'minute')!.value}`;
+  return String(org.office_days ?? '1,2,3,4,5,6').split(',').includes(String(wd)) && hm >= String(org.office_open ?? '09:00') && hm < String(org.office_close ?? '19:00');
+}
+
 /** Office hours, and whether this number belongs to a family the school already knows (for condition steps). */
 async function baseVars(o: Org, phone: string, name?: string | null) {
   const org = await queryOne(`SELECT timezone, office_days, office_open, office_close FROM organizations WHERE id = $1`, [o.id]);
-  const tz = org?.timezone || 'Asia/Kolkata';
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
-  const wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts.find((p) => p.type === 'weekday')!.value) + 1;
-  const hm = `${parts.find((p) => p.type === 'hour')!.value}:${parts.find((p) => p.type === 'minute')!.value}`;
-  const office = String(org?.office_days ?? '1,2,3,4,5,6').split(',').includes(String(wd)) && hm >= String(org?.office_open ?? '09:00') && hm < String(org?.office_close ?? '19:00');
+  const office = isOfficeHours(org ?? {});
   const known = isSocial(phone) ? null : await queryOne(`SELECT 1 AS x FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id
       JOIN learner_batch_memberships m ON m.learner_id = l.id AND m.status = 'active' WHERE l.org_id = $1 AND pa.mobile = $2 AND l.deleted_at IS NULL LIMIT 1`, [o.id, phone]);
-  return { name: String(name ?? '').split(/\s+/)[0] || 'there', phone, org: o.brand_app_name || o.name, _known: known ? '1' : '0', _office: office ? '1' : '0' };
+  return { name: String(name ?? '').split(/\s+/)[0] || 'there', phone, org: o.brand_app_name || o.name, _known: known ? '1' : '0', _office: office ? '1' : '0', _flows: !isSocial(phone) && metaReady() ? '1' : '0' };
 }
 
 async function saveSession(o: Org, phone: string, flowId: string, st: State | null, resumeAt: Date | null) {
@@ -246,7 +250,7 @@ export async function botsHandle(o: Org, m: Incoming, ctx: { first: boolean }, s
     await execute(o, m.phone, f, null, input, base); return true;
   }
   const msg = { text: m.text, firstMessage: ctx.first, fromAd: !!m.adRef };
-  const starting = !m.replyId?.startsWith('opt:') ? flows.find((f) => f.trigger_type !== 'fallback' && triggers(f, msg)) : undefined;
+  const starting = !/^(opt|fld|form):/.test(m.replyId ?? '') ? flows.find((f) => f.trigger_type !== 'fallback' && triggers(f, msg)) : undefined;
   const sess = await queryOne(`SELECT flow_id, step_id, vars, tries, resume_at, enter_step FROM wa_flow_sessions WHERE phone = $1 AND org_id = $2 AND updated_at > DATE_SUB(NOW(3), INTERVAL 24 HOUR)`, [m.phone, o.id]);
   const inFlow = sess && !sess.resume_at ? flows.find((f) => f.id === sess.flow_id) : undefined;       // a bot that is only waiting a few minutes does not take the message
   if (inFlow && !(starting && starting.trigger_type === 'keyword' && starting.id !== inFlow.id)) {
