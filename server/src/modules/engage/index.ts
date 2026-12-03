@@ -11,6 +11,11 @@ import { inboxRouter } from './inbox.js';
 import { campaignsRouter } from './campaigns.js';
 import { workflowsRouter } from './workflows.js';
 import { agentsRouter } from './agents.js';
+import { shopRouter } from './shop/index.js';
+import { linksRouter } from './links.js';
+import { formsRouter } from './forms.js';
+import { reportsRouter } from './reports.js';
+import { devRouter } from './developers.js';
 
 /** Phase 38: WhatsApp Engage (mounted at /api/engage). */
 const router = Router();
@@ -23,6 +28,11 @@ router.use(inboxRouter);
 router.use(campaignsRouter);  // Phase 40
 router.use(workflowsRouter);  // Phase 41
 router.use(agentsRouter);     // Phase 42
+router.use(shopRouter);       // Phase 43: catalog, orders, payment links, stores
+router.use(linksRouter);      // Phase 43: click-to-chat links, QR codes, website button
+router.use(formsRouter);      // Phase 43: WhatsApp form responses
+router.use(reportsRouter);    // Phase 43: unified report (CSV, Excel, PDF) and schedules
+router.use(devRouter);        // Phase 43: API keys and outgoing webhooks
 export default router;
 
 setConnectionHooks({

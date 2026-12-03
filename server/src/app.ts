@@ -33,6 +33,10 @@ import { tagsRouter } from './modules/crm/tags.js';
 import whatsappRoutes from './modules/comms/routes.js';
 import { limit } from './middleware/limits.js';
 import { linkRedirect } from './modules/engage/campaigns.js';
+import { shopHooks } from './modules/engage/shop/index.js';
+import { linkOpen, widgetJs } from './modules/engage/links.js';
+import { apiV1 } from './modules/engage/developers.js';
+import { publicReport } from './modules/engage/reports.js';
 import webhookRoutes from './modules/comms/webhook.js';
 import announcementRoutes from './modules/comms/announcements.js';
 import reportRoutes from './modules/reports/routes.js';
@@ -139,6 +143,9 @@ export function createApp() {
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/webhooks', razorpayWebhook);
   app.use('/api/webhooks', zoomWebhook);
+  app.use('/api/v1', apiV1);                           // Phase 43: developer REST API (API keys with scopes; not a login: only /api/v1)
+  app.get('/api/engage-report/:token', limit('link', 60), (req, res, next) => { publicReport(req, res).catch(next); });   // Phase 43: e-mailed report links
+  app.use('/api/webhooks', shopHooks);                // Phase 43: order payments (Razorpay, Cashfree) and store orders (Shopify, WooCommerce)
   app.use('/api/webhooks', connWebhookRouter);         // Phase 38: one webhook URL per connected WhatsApp number              // public: guarded by a secret in the URL, not by a login
   app.use('/api/public', publicGrowth);                // Phase 25: price check (promo / invite) and the waitlist
   app.use('/api/public', publicEnrol);                 // Phase 26: enrol and pay online from the parent's link
@@ -204,6 +211,8 @@ export function createApp() {
   app.use('/api/ops', accounts);                       // Phase 36: branch dashboard, Tally / Zoho export
   app.use('/api/engage', engageRoutes);                // Phase 38: WhatsApp Engage (numbers, templates, overview, consent)
   app.get('/r/:code/:token', limit('link', 240), (req, res, next) => { linkRedirect(req, res).catch(next); });   // Phase 40: tracked campaign links
+  app.get('/w/:code/widget.js', limit('link', 600), (req, res, next) => { widgetJs(req, res).catch(next); });       // Phase 43: website chat button
+  app.get('/w/:code', limit('link', 240), (req, res, next) => { linkOpen(req, res).catch(next); });                 // Phase 43: click-to-chat links and QR codes
   app.use('/api/family', staffFamily);                 // Phase 35: leave, make-up classes, showcase, family links
   app.use('/api/growth', staffGrowthKinds);            // Phase 34: referral settings and numbers
   app.use('/api/demo', staffAds);                      // Phase 26: cost per enrolment, ad spend

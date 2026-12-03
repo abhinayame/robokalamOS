@@ -27,8 +27,8 @@ const read = requirePerm('engage:read'); const manage = requirePerm('engage:mana
 const uuid = z.string().uuid();
 const j = <T>(v: unknown, d: T): T => { if (v == null) return d; if (typeof v !== 'string') return v as T; try { return JSON.parse(v) as T; } catch { return d; } };
 
-export const EVENTS = ['message.received', 'contact.created', 'contact.label_added', 'contact.opted_in', 'contact.opted_out', 'conversation.status_changed', 'campaign.link_clicked', 'custom'] as const;
-type EventType = (typeof EVENTS)[number];
+export const EVENTS = ['message.received', 'contact.created', 'contact.label_added', 'contact.opted_in', 'contact.opted_out', 'conversation.status_changed', 'campaign.link_clicked', 'order.created', 'order.paid', 'form.submitted', 'custom'] as const;
+export type EventType = (typeof EVENTS)[number];
 const matchSchema = z.object({ keyword: z.string().trim().max(60).nullish(), label: z.string().trim().max(30).nullish(), status: z.enum(['open', 'pending', 'resolved']).nullish(), name: z.string().trim().max(60).nullish(), campaign_id: uuid.nullish() }).nullish();
 type Match = z.infer<typeof matchSchema>;
 const norm = (s: string) => ` ${String(s ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()} `;
@@ -85,6 +85,7 @@ let kickTimer: NodeJS.Timeout | null = null;
 /** Records an event. Workflows react to it on the next pass (straight away outside tests). Never throws. */
 export async function emit(orgId: string | null | undefined, type: EventType, phone: string | null, data: Record<string, unknown> = {}) {
   if (!orgId) return;
+  await (await import('./developers.js')).queueWebhooks(orgId, type, phone, data);   // Phase 43: outgoing webhooks get every event
   try {
     const none = hasWorkflows.get(orgId);
     if (none && Date.now() - none < 30_000) return;

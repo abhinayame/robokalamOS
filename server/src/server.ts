@@ -16,6 +16,8 @@ import { preflight } from './lib/preflight.js';
 import { startEngageMonitor, stopEngageMonitor } from './modules/engage/connections.js';
 import { startCampaignSender, stopCampaignSender } from './modules/engage/campaigns.js';
 import { startWorkflowWorker, stopWorkflowWorker } from './modules/engage/workflows.js';
+import { startDeliveryWorker, stopDeliveryWorker } from './modules/engage/developers.js';
+import { startReportWorker, stopReportWorker } from './modules/engage/reports.js';
 
 async function main() {
   // Hosts such as Hostinger start the app with a single command, so the server prepares its own database.
@@ -35,6 +37,8 @@ async function main() {
   startEngageMonitor();
   startCampaignSender();
   startWorkflowWorker();
+  startDeliveryWorker();                 // Phase 43: outgoing webhooks
+  startReportWorker();                   // Phase 43: scheduled reports
   startReminders();
   startDemoFunnelWorker();
   startEmailWorker();
@@ -49,6 +53,8 @@ async function main() {
     stopEngageMonitor();
     stopCampaignSender();
     stopWorkflowWorker();
+    stopDeliveryWorker();
+    stopReportWorker();
     stopReminders(); stopDemoFunnelWorker();
     stopEmailWorker();
     stopPushWorker();

@@ -13,6 +13,8 @@ export const EVENTS: [string, string, string][] = [
   ['message.received', '💬 A message arrives', 'Match a word (optional)'], ['contact.created', '🆕 A new contact', 'From a chat, a form or added by hand'],
   ['contact.label_added', '🏷 A label is added', 'Pick the label'], ['contact.opted_in', '✅ Someone opts in', ''], ['contact.opted_out', '🚫 Someone opts out', ''],
   ['conversation.status_changed', '📥 A chat changes status', 'Open, pending or resolved'], ['campaign.link_clicked', '🔗 A campaign link is clicked', ''],
+  ['order.created', '🛒 An order is placed', 'From the team, a WhatsApp cart, the API or your store'], ['order.paid', '💳 An order is paid', 'Confirmed by the payment provider or store'],
+  ['form.submitted', '📝 A WhatsApp form is submitted', ''],
   ['custom', '🧩 A custom event', 'Sent by another system through the API'],
 ];
 const EV = Object.fromEntries(EVENTS.map(([k, l]) => [k, l]));
