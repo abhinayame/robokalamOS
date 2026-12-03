@@ -18,9 +18,9 @@ describe('every route says who may call it', () => {
     const authAt = src.indexOf("app.use('/api', authenticate)");
     expect(authAt).toBeGreaterThan(0);
     const before = [...src.slice(0, authAt).matchAll(/app\.use\('(\/api[^']*)'/g)].map((m) => m[1]);
-    expect([...new Set(before)].sort()).toEqual(['/api/auth', '/api/health', '/api/public', '/api/webhooks'].sort());
+    expect([...new Set(before)].sort()).toEqual(['/api/auth', '/api/health', '/api/public', '/api/v1', '/api/webhooks'].sort());   // /api/v1: developer API keys with scopes (Phase 43)
     const publicRoutes = [...src.slice(0, authAt).matchAll(/app\.(get|post)\('(\/api[^']*)'/g)].map((m) => m[2]);
-    expect(publicRoutes).toEqual(['/api/health']);
+    expect(publicRoutes.sort()).toEqual(['/api/engage-report/:token', '/api/health']);   // engage-report: HMAC-signed, expiring report link (Phase 43)
   });
 
   // Self-service or open-by-design routes. Everything else must carry a permission check, or reach data only through the classroom gate.
@@ -50,6 +50,16 @@ describe('every route says who may call it', () => {
     'modules/demo/funnel.ts: GET /demo/manage/:token': 'public by design: HMAC-signed link for one booking; shows only that booking and the child\'s first name',
     'modules/demo/funnel.ts: POST /demo/manage/:token/reschedule': 'public by design: HMAC-signed link for one booking; same-price open slots only, at most 2 moves, row locks',
     'modules/growth/pages.ts: GET /landing/:org/:page': 'public by design: a landing page the school published; text, https links and open session times only, rate-limited',
+    'modules/engage/developers.ts: GET /contacts': 'developer API (Phase 43): apiKey(\'contacts:read\') — a hashed, revocable organization API key with that scope',
+    'modules/engage/developers.ts: POST /contacts': 'developer API: apiKey(\'contacts:write\')',
+    'modules/engage/developers.ts: POST /messages/template': 'developer API: apiKey(\'messages:send\'); approved templates only, opted-out numbers refused',
+    'modules/engage/developers.ts: GET /orders': 'developer API: apiKey(\'orders:read\')',
+    'modules/engage/developers.ts: GET /orders/:number': 'developer API: apiKey(\'orders:read\')',
+    'modules/engage/developers.ts: POST /orders': 'developer API: apiKey(\'orders:write\'); prices come from the catalog',
+    'modules/engage/developers.ts: POST /events': 'developer API: apiKey(\'events:write\')',
+    'modules/engage/shop/index.ts: POST /shop/:orgId/razorpay': 'payment webhook: HMAC signature with the organization\'s Razorpay webhook secret over the raw body',
+    'modules/engage/shop/index.ts: POST /shop/:orgId/cashfree': 'payment webhook: Cashfree signature over timestamp + raw body, then the link is re-read from the Cashfree API',
+    'modules/engage/shop/index.ts: POST /store/:storeId': 'store webhook: Shopify/WooCommerce HMAC with the store\'s webhook secret over the raw body',
     'modules/family/routes.ts: GET /home/:token': 'public by design (Phase 35): HMAC-signed, expiring family link for one parent; only that parent\'s children',
     'modules/family/routes.ts: POST /home/:token/pay': 'public by design: signed family link; makes a payment link for that family\'s own dues only',
     'modules/family/routes.ts: POST /home/:token/leave': 'public by design: signed family link; a leave request for one of that parent\'s children, rate-limited',

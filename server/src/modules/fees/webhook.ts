@@ -33,7 +33,8 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
       const link = body?.payload?.payment_link?.entity; const pay = body?.payload?.payment?.entity;
       if (event === 'payment_link.paid' && link?.id && pay?.id) {
         const l = await queryOne(`SELECT id, org_id, learner_id, installment_ids, status FROM payment_links WHERE provider = 'razorpay' AND provider_link_id = $1 FOR UPDATE`, [String(link.id)], db);
-        if (!l) outcome = (await applyDemoPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method })) ?? (await applyEnrolPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method })) ?? 'unmatched';   // a paid demo seat (Phase 24)
+        if (!l) outcome = (await applyDemoPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method })) ?? (await applyEnrolPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method }))
+          ?? (await (await import('../engage/shop/index.js')).applyServerLinkPaid(String(link.id), { id: String(pay.id), amount: Number(pay.amount) || 0 })) ?? 'unmatched';   // Phase 43: an Engage order   // a paid demo seat (Phase 24)
         else if (l.status === 'paid') outcome = 'duplicate';
         else {
           const sp = new Params();

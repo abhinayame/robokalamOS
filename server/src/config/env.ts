@@ -60,6 +60,10 @@ const schema = z.object({
   RAZORPAY_KEY_ID: z.preprocess(blank, z.string().optional()),
   RAZORPAY_KEY_SECRET: z.preprocess(blank, z.string().optional()),
   RAZORPAY_BASE_URL: z.preprocess(blank, z.string().url().default('https://api.razorpay.com')),
+  // Phase 43: Cashfree Payment Links (organizations connect their own Cashfree account; sandbox accounts use CASHFREE_SANDBOX_URL)
+  CASHFREE_BASE_URL: z.preprocess(blank, z.string().url().default('https://api.cashfree.com/pg')),
+  SHOPIFY_API_VERSION: z.preprocess(blank, z.string().regex(/^\d{4}-\d{2}$/).default('2026-07')),
+  CASHFREE_SANDBOX_URL: z.preprocess(blank, z.string().url().default('https://sandbox.cashfree.com/pg')),
   // Webhooks are accepted at /api/webhooks/razorpay only with a valid X-Razorpay-Signature made with this secret.
   // Ad conversions (Phase 26): sent from the server, no personal data. Leave empty to switch off.
   META_PIXEL_ID: z.preprocess(blank, z.string().regex(/^\d{5,25}$/, 'digits only').optional()),
