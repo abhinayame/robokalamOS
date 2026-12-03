@@ -84,3 +84,16 @@ export async function listTemplates(c: Creds): Promise<{ ok: boolean; error: str
 }
 export const createTemplate = (c: Creds, body: unknown) => graph(c, 'POST', `${c.wabaId}/message_templates`, body);
 export const deleteTemplate = (c: Creds, name: string) => graph(c, 'DELETE', `${c.wabaId}/message_templates?name=${encodeURIComponent(name)}`);
+
+/** Phase 39: upload a file to Meta for this number (returns a media id to send). Files go to Meta only; nothing is made public. */
+export async function uploadMedia(c: Creds, data: Buffer, mime: string, fileName: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  if (c.provider !== 'meta' || !c.phoneNumberId) return { ok: false, error: 'This number cannot send files.' };
+  try {
+    const form = new FormData(); form.append('messaging_product', 'whatsapp'); form.append('type', mime);
+    form.append('file', new Blob([new Uint8Array(data)], { type: mime }), fileName);
+    const res = await fetch(`${base()}/${c.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: `Bearer ${c.token}` }, body: form, signal: AbortSignal.timeout(60_000) });
+    const j: any = await res.json().catch(() => null);
+    if (res.ok && j?.id) return { ok: true, id: String(j.id) };
+    return { ok: false, error: redact(String(j?.error?.error_user_msg ?? j?.error?.message ?? `HTTP ${res.status}`), c) };
+  } catch (e: any) { return { ok: false, error: e?.name === 'TimeoutError' ? 'Meta did not answer in time.' : redact(String(e?.message ?? 'Network error'), c) }; }
+}
