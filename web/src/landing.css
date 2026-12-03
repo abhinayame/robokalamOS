@@ -65,3 +65,31 @@
 .rk-lp-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 @media (max-width: 1000px) { .rk-lp-edit { grid-template-columns: 1fr; } .rk-lp-edit .rk-lp-preview { position: static; max-height: 520px; } }
 @media (max-width: 560px) { .rk-lp-two { grid-template-columns: 1fr; } }
+
+/* Phase 35: parent home and showcase */
+.rkl-h1 { font-family: var(--rk-display, inherit); font-size: clamp(26px, 4vw, 36px); margin: 12px 0 14px; }
+.rkl-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.rkl-tabs button { border: 1px solid #d9d3f5; background: #fff; border-radius: 999px; padding: 8px 16px; font-weight: 700; cursor: pointer; }
+.rkl-tabs button.on { background: var(--acc); color: #fff; border-color: var(--acc); }
+.rkl-home-grid { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
+.rkl-home .rkl-card h3 { margin: 0 0 10px; font-size: 18px; }
+.rkl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rkl-list li { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #f0edfb; font-size: 15px; }
+.rkl-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+.rkl-muted { color: #6d6890; font-size: 14px; }
+.rkl-bad { color: #b42318; font-weight: 700; font-size: 14px; }
+.rkl-big { font-size: 26px; font-weight: 800; margin: 0 0 8px; }
+.rkl-big small { font-size: 14px; font-weight: 500; color: #6d6890; }
+.rkl-link { background: none; border: 0; color: var(--acc); font-weight: 700; cursor: pointer; padding: 0; font: inherit; text-decoration: underline; }
+.rkl-link:disabled { color: #aaa; cursor: default; }
+.rkl a { color: var(--acc); }
+.rkl a.rkl-btn { color: #fff; } .rkl a.rkl-btn.light { color: var(--acc); }
+.rkl-opts { display: grid; gap: 8px; margin-top: 10px; }
+.rkl-opt { display: grid; gap: 2px; text-align: left; border: 1px solid #d9d3f5; background: #faf9ff; border-radius: 14px; padding: 10px 12px; cursor: pointer; font: inherit; }
+.rkl-opt:hover { border-color: var(--acc); }
+.rkl-check { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+.rkl-form label { display: grid; gap: 4px; font-size: 13px; color: #6d6890; }
+.rkl-project img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 14px; margin-bottom: 10px; }
+.rkl-project .rkl-video { margin-bottom: 10px; }
+.rkl-project h3 { margin: 4px 0; }
+.rkl-proj-grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }

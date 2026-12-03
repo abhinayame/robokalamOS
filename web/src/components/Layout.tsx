@@ -19,6 +19,7 @@ const GROUPS: Group[] = [
   { label: 'Learners', items: [
     { to: '/learners', label: 'All Learners', icon: '👥', perm: 'learner:read' },
     { to: '/parents', label: 'Parents', icon: '🧑‍🧒', perm: 'parent:read' },
+    { to: '/family', label: 'Family desk', icon: '👨‍👩‍👧', perm: 'attendance:read' },
     { to: '/learners/import', label: 'Import learners', icon: '📥', perm: 'learner:create' },
   ] },
   { label: 'Batches', items: [

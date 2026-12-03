@@ -60,6 +60,7 @@ import { staffSmart } from './modules/demo/smart.js';
 import { publicGrow, staffGrow } from './modules/demo/grow.js';
 import { landingHtml, publicPages, staffPages } from './modules/growth/pages.js';
 import { publicReview, staffGrowthKinds } from './modules/growth/kinds.js';
+import { publicFamily, staffFamily } from './modules/family/routes.js';
 import botRoutes from './modules/bots/routes.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
@@ -135,6 +136,7 @@ export function createApp() {
   app.use('/api/public', publicMore);                  // Phase 26: feedback, partner school banner and report
   app.use('/api/public', publicAfter);                 // Phase 25: robot share page (parent opt-in), certificate, share switch
   app.use('/api/public', publicPages);                 // Phase 34: published landing pages
+  app.use('/api/public', publicFamily);                // Phase 35: parent home, report cards, showcase
   app.use('/api/public', publicReview);                // Phase 34: the counted Google review link for current families
   app.use('/api/public', publicGrow);                  // Phase 30: renewal, progress, check-in and owner-report pages; kit and review links (signed, no login)
   app.use('/api/public', publicFunnel);                // Phase 24: enquiries + the parent's signed self-service link (before publicDemo: /demo/manage/* must not match /demo/:slug)
@@ -187,6 +189,7 @@ export function createApp() {
   app.use('/api/demo', staffAfter);
   app.use('/api/demo', staffEnrol);                    // Phase 26: online enrolment plans and requests
   app.use('/api/growth', staffPages);                  // Phase 34: landing pages, campaign attribution
+  app.use('/api/family', staffFamily);                 // Phase 35: leave, make-up classes, showcase, family links
   app.use('/api/growth', staffGrowthKinds);            // Phase 34: referral settings and numbers
   app.use('/api/demo', staffAds);                      // Phase 26: cost per enrolment, ad spend
   app.use('/api/demo', staffMore);
