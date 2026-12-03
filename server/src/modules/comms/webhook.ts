@@ -40,6 +40,12 @@ router.post('/meta', limit('webhook', 600), async (req, res) => {
   const sig = String(req.get('x-hub-signature-256') ?? '');
   const want = secret && raw ? `sha256=${crypto.createHmac('sha256', secret).update(raw).digest('hex')}` : null;
   if (!want || !same(sig, want)) return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Not found.' } });
+  // Phase 32: Instagram and Facebook Page messages arrive on the same endpoint (object "instagram" / "page")
+  if (req.body?.object === 'instagram' || req.body?.object === 'page') {
+    try { const { parseSocial } = await import('../bots/messenger.js'); const { handleSocial } = await import('../bots/runtime.js'); res.json({ ok: true, data: await handleSocial(parseSocial(req.body)) }); }
+    catch (e) { logger.error({ err: e }, 'social webhook processing failed'); res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: 'Could not process the event.' } }); }
+    return;
+  }
   try { const inbound = parseMetaInbound(req.body); res.json({ ok: true, data: { ...(await processWebhook(req.body, 'meta')), inbound: inbound.length ? await processInbound(inbound) : null } }); }
   catch (e) { logger.error({ err: e }, 'meta webhook processing failed'); res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: 'Could not process the event.' } }); }
 });

@@ -6,9 +6,11 @@ import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middleware/auth.js';
-import { sessionReplies } from '../comms/aisensy.js';
-import { definitionSchema, run, stepSchema, type State } from './engine.js';
-import { send } from './runtime.js';
+import { sendTemplateMessage, sessionReplies, isConfigured as waConfigured } from '../comms/aisensy.js';
+import { segmentSql } from '../demo/growkinds.js';
+import { messengerConfigured } from './messenger.js';
+import { definitionSchema, run, stepSchema, type Result, type State } from './engine.js';
+import { assign, logOut, send } from './runtime.js';
 import { TEMPLATES } from './templates.js';
 
 /**
@@ -75,43 +77,57 @@ router.delete('/flows/:id', build, wrap(async (req, res) => {
   await audit({ orgId: orgIdOf(req), actor: req.user, action: 'bot.deleted', entityType: 'wa_flow', entityId: f.id, previous: { name: f.name }, req });
   ok(res, { deleted: true });
 }));
-/** Try a bot without WhatsApp: the same engine, no messages sent and no actions carried out (they are listed instead). */
+/** Try a bot without WhatsApp: the same engine, no messages sent and no actions carried out (they are described instead). */
 router.post('/simulate', limit('bot simulate', 300), wrap(async (req, res) => {
-  const b = parse(z.object({ definition: z.object({ steps: z.array(stepSchema).min(1).max(60) }), state: z.object({ step: z.string().nullable(), vars: z.record(z.string(), z.string()), tries: z.number().int() }).nullable(), input: z.object({ text: z.string().max(1000), replyId: z.string().max(260).nullish() }) }), req.body);
+  const b = parse(z.object({ definition: z.object({ steps: z.array(stepSchema).min(1).max(80) }), state: z.object({ step: z.string().nullable(), vars: z.record(z.string(), z.string()), tries: z.number().int(), enter: z.boolean().optional() }).nullable(),
+    input: z.object({ text: z.string().max(1000), replyId: z.string().max(260).nullish() }), context: z.object({ known_parent: z.boolean().default(false), office_hours: z.boolean().default(true) }).default({ known_parent: false, office_hours: true }) }), req.body);
   const d = definitionSchema.safeParse(b.definition); if (!d.success) throw badRequest(d.error.issues[0]?.message ?? 'The bot has a problem.');
   const org = await queryOne(`SELECT COALESCE(brand_app_name, name) AS name FROM organizations WHERE id = $1`, [orgIdOf(req)]);
-  const r = run(d.data, b.state as State | null, b.input, { name: (req.user as any).fullName?.split(' ')[0] ?? 'there', phone: '+910000000000', org: org?.name ?? '' });
-  ok(res, r);
+  const base = { name: (req.user as any).fullName?.split(' ')[0] ?? 'there', phone: '+910000000000', org: org?.name ?? '', _known: b.context.known_parent ? '1' : '0', _office: b.context.office_hours ? '1' : '0' };
+  let r: Result = run(d.data, b.state as State | null, b.input, base); const out = [...r.out]; const actions = [...r.actions]; const visited = [...r.visited]; const waits: number[] = [];
+  const timeline: unknown[] = [...r.out.map((m) => ({ kind: 'out', m })), ...r.actions.map((a) => ({ kind: 'action', a }))];   // the order things happen in, for the phone preview
+  for (let i = 0; i < 10 && r.state && r.resume !== undefined; i++) {                       // the simulator carries on straight away (a wait is only noted)
+    if (typeof r.resume === 'number') { waits.push(r.resume); timeline.push({ kind: 'wait', seconds: r.resume }); }
+    r = run(d.data, r.state, b.input, base); out.push(...r.out); actions.push(...r.actions); visited.push(...r.visited);
+    timeline.push(...r.out.map((m) => ({ kind: 'out', m })), ...r.actions.map((a) => ({ kind: 'action', a })));
+  }
+  ok(res, { out, actions, state: r.state, visited, waits, timeline });
 }));
 
 // ------------------------------------------------------------------ team inbox
-const phoneRe = /^\+\d{10,15}$/;
+const phoneRe = /^(\+\d{10,15}|(ig|fb):\d{5,30})$/;
 router.get('/inbox', wrap(async (req, res) => {
-  const orgId = orgIdOf(req);
-  const rows = await query(`SELECT c.phone, c.name, c.last_in_at, c.unread, c.paused_until > NOW(3) AS paused, c.paused_until,
+  const orgId = orgIdOf(req); const view = String(req.query.view ?? 'all'); const label = String(req.query.label ?? '').slice(0, 40);
+  const p: unknown[] = [orgId]; let extra = '';
+  if (view === 'mine') { p.push(req.user!.id); extra += ` AND c.assigned_to = $${p.length}`; }
+  if (view === 'unassigned') extra += ' AND c.assigned_to IS NULL';
+  if (view === 'team') extra += ' AND c.paused_until > NOW(3)';
+  if (label) { p.push(`%${JSON.stringify(label).slice(1, -1)}%`); extra += ` AND c.labels LIKE $${p.length}`; }
+  const rows = await query(`SELECT c.phone, c.name, c.channel, c.last_in_at, c.unread, c.paused_until > NOW(3) AS paused, c.paused_until, c.assigned_to, u.full_name AS assignee, c.labels,
       (SELECT body FROM wa_conversation w WHERE w.org_id = c.org_id AND w.phone = c.phone ORDER BY w.id DESC LIMIT 1) AS last_body,
       (SELECT direction FROM wa_conversation w WHERE w.org_id = c.org_id AND w.phone = c.phone ORDER BY w.id DESC LIMIT 1) AS last_dir,
       (SELECT l.id FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id WHERE pa.mobile = c.phone AND l.org_id = c.org_id AND l.deleted_at IS NULL LIMIT 1) AS learner_id
-    FROM wa_contacts c WHERE c.org_id = $1 AND c.last_in_at > DATE_SUB(NOW(3), INTERVAL 30 DAY) ORDER BY c.last_in_at DESC LIMIT 200`, [orgId]);
-  ok(res, rows.map((r: any) => ({ ...r, paused: !!r.paused, unread: Number(r.unread), open: !!r.last_in_at && new Date(r.last_in_at).getTime() > Date.now() - 24 * 3600_000 })));
+    FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to WHERE c.org_id = $1 AND c.last_in_at > DATE_SUB(NOW(3), INTERVAL 30 DAY)${extra} ORDER BY c.last_in_at DESC LIMIT 200`, p);
+  ok(res, rows.map((r: any) => ({ ...r, paused: !!r.paused, unread: Number(r.unread), labels: r.labels ? JSON.parse(r.labels) : [], open: !!r.last_in_at && new Date(r.last_in_at).getTime() > Date.now() - 24 * 3600_000 })));
 }));
 router.get('/inbox/:phone', wrap(async (req, res) => {
   const phone = parse(z.string().regex(phoneRe), String(req.params.phone)); const orgId = orgIdOf(req);
-  const c = await queryOne(`SELECT phone, name, last_in_at, paused_until, paused_until > NOW(3) AS paused FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
+  const c = await queryOne(`SELECT c.phone, c.name, c.channel, c.last_in_at, c.paused_until, c.paused_until > NOW(3) AS paused, c.assigned_to, u.full_name AS assignee, c.labels FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to WHERE c.org_id = $1 AND c.phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
+  const notes = await query(`SELECT n.id, n.body, n.created_at, u.full_name AS by_user FROM wa_notes n JOIN users u ON u.id = n.user_id WHERE n.org_id = $1 AND n.phone = $2 ORDER BY n.created_at DESC LIMIT 50`, [orgId, phone]);
   const msgs = await query(`SELECT w.id, w.direction, w.body, w.created_at, f.name AS bot, u.full_name AS by_user FROM wa_conversation w LEFT JOIN wa_flows f ON f.id = w.flow_id LEFT JOIN users u ON u.id = w.by_user_id
       WHERE w.org_id = $1 AND w.phone = $2 ORDER BY w.id DESC LIMIT 200`, [orgId, phone]);
   await exec(`UPDATE wa_contacts SET unread = 0 WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
-  ok(res, { contact: { ...c, paused: !!c.paused, open: !!c.last_in_at && new Date(c.last_in_at).getTime() > Date.now() - 24 * 3600_000 }, messages: msgs.reverse() });
+  ok(res, { contact: { ...c, paused: !!c.paused, labels: c.labels ? JSON.parse(c.labels) : [], open: !!c.last_in_at && new Date(c.last_in_at).getTime() > Date.now() - 24 * 3600_000 }, messages: msgs.reverse(), notes });
 }));
 router.post('/inbox/:phone/reply', requirePerm('crm:manage'), limit('inbox reply', 120), wrap(async (req, res) => {
   const phone = parse(z.string().regex(phoneRe), String(req.params.phone)); const orgId = orgIdOf(req);
   const b = parse(z.object({ text: z.string().trim().min(1, 'Write a message.').max(4000) }), req.body);
   const c = await queryOne(`SELECT last_in_at FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
   if (!c.last_in_at || new Date(c.last_in_at).getTime() < Date.now() - 24 * 3600_000) throw conflict('More than 24 hours since they last wrote. WhatsApp only allows an approved template now (use a campaign or reminder).', 'WINDOW_CLOSED');
-  if (!sessionReplies()) throw conflict('Replies need the WhatsApp Cloud API (Meta) on the server.', 'NOT_CONFIGURED');
+  if (phone.startsWith('ig:') || phone.startsWith('fb:') ? !messengerConfigured() : !sessionReplies()) throw conflict(phone.includes(':') ? 'Instagram / Facebook replies need META_PAGE_TOKEN on the server.' : 'Replies need the WhatsApp Cloud API (Meta) on the server.', 'NOT_CONFIGURED');
   const r = await send(phone, { type: 'text', text: b.text }, { orgId, userId: req.user!.id });
   if (!r.ok) throw conflict(`WhatsApp did not accept the message (${r.code}).`, 'SEND_FAILED');
-  await exec(`UPDATE wa_contacts SET paused_until = GREATEST(COALESCE(paused_until, NOW(3)), DATE_ADD(NOW(3), INTERVAL 24 HOUR)) WHERE org_id = $1 AND phone = $2`, [orgId, phone]);   // a person is talking: bots wait
+  await exec(`UPDATE wa_contacts SET paused_until = GREATEST(COALESCE(paused_until, NOW(3)), DATE_ADD(NOW(3), INTERVAL 24 HOUR)), assigned_to = COALESCE(assigned_to, $3) WHERE org_id = $1 AND phone = $2`, [orgId, phone, req.user!.id]);   // a person is talking: bots wait, and the chat is theirs if nobody had it
   await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [phone]);
   ok(res, { sent: true });
 }));
@@ -121,6 +137,153 @@ router.post('/inbox/:phone/pause', requirePerm('crm:manage'), wrap(async (req, r
   await exec(`UPDATE wa_contacts SET paused_until = IF($3 = 0, NULL, DATE_ADD(NOW(3), INTERVAL $3 HOUR)) WHERE org_id = $1 AND phone = $2`, [orgId, phone, h]);
   if (h) await exec(`DELETE FROM wa_flow_sessions WHERE phone = $1`, [phone]);
   ok(res, { paused: h > 0 });
+}));
+
+
+// ------------------------------------------------------------------ team inbox: assignment, labels, notes, quick replies, templates, settings
+const manageInbox = requirePerm('crm:manage');
+const phoneOf = (req: any) => parse(z.string().regex(phoneRe), String(req.params.phone));
+async function contactOf(req: any) { const phone = phoneOf(req); const c = await queryOne(`SELECT phone FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgIdOf(req), phone]); if (!c) throw notFound('Conversation'); return phone; }
+router.get('/team', wrap(async (req, res) => {
+  ok(res, await query(`SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id AND p.code = 'crm:manage'
+      WHERE u.org_id = $1 AND u.status = 'active' AND u.deleted_at IS NULL ORDER BY u.full_name`, [orgIdOf(req)]));
+}));
+router.put('/inbox/:phone/assign', manageInbox, wrap(async (req, res) => {
+  const phone = await contactOf(req); const orgId = orgIdOf(req);
+  const b = parse(z.object({ user_id: uuid.nullable() }), req.body);
+  if (b.user_id && !(await queryOne(`SELECT 1 FROM users WHERE id = $1 AND org_id = $2 AND status = 'active'`, [b.user_id, orgId]))) throw badRequest('Unknown team member.');
+  await assign(orgId, phone, b.user_id, { why: `Assigned by ${(req.user as any).fullName ?? 'a colleague'}`, notify: b.user_id !== req.user!.id });
+  ok(res, { assigned_to: b.user_id });
+}));
+router.put('/inbox/:phone/labels', manageInbox, wrap(async (req, res) => {
+  const phone = await contactOf(req);
+  const b = parse(z.object({ labels: z.array(z.string().trim().min(1).max(30)).max(8) }), req.body);
+  await exec(`UPDATE wa_contacts SET labels = $3 WHERE org_id = $1 AND phone = $2`, [orgIdOf(req), phone, b.labels.length ? JSON.stringify([...new Set(b.labels)]) : null]);
+  ok(res, { labels: b.labels });
+}));
+router.post('/inbox/:phone/notes', manageInbox, wrap(async (req, res) => {
+  const phone = await contactOf(req); const b = parse(z.object({ body: z.string().trim().min(1).max(1000) }), req.body);
+  await exec(`INSERT INTO wa_notes (id, org_id, phone, user_id, body) VALUES ($1,$2,$3,$4,$5)`, [newId(), orgIdOf(req), phone, req.user!.id, b.body]);
+  ok(res, { saved: true }, undefined, 201);
+}));
+/** An approved template, which WhatsApp allows at any time (also after the 24-hour window has closed). */
+router.post('/inbox/:phone/template', manageInbox, limit('inbox template', 60), wrap(async (req, res) => {
+  const phone = await contactOf(req); const orgId = orgIdOf(req);
+  if (phone.includes(':')) throw badRequest('Templates are for WhatsApp chats.');
+  const b = parse(z.object({ template_id: uuid, params: z.array(z.string().trim().max(1000)).max(10).default([]) }), req.body);
+  const t = await queryOne(`SELECT name, aisensy_campaign_name, variable_names, status FROM whatsapp_templates WHERE id = $1 AND org_id = $2`, [b.template_id, orgId]);
+  if (!t || t.status !== 'active' || !t.aisensy_campaign_name) throw badRequest('Choose an active template.');
+  const need = (typeof t.variable_names === 'string' ? JSON.parse(t.variable_names || '[]') : t.variable_names ?? []).length;
+  if (b.params.length !== need || b.params.some((x) => !x)) throw badRequest(`This template needs ${need} value${need === 1 ? '' : 's'}.`);
+  if (!waConfigured()) throw conflict('WhatsApp is not connected on the server.', 'NOT_CONFIGURED');
+  const opted = await queryOne(`SELECT 1 AS x FROM whatsapp_optouts WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
+  if (opted) throw conflict('This number replied STOP. WhatsApp messages are switched off for it.', 'OPTED_OUT');
+  const name = (await queryOne(`SELECT name FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]))?.name ?? 'Parent';
+  const r = await sendTemplateMessage({ destination: phone.slice(1), campaignName: t.aisensy_campaign_name, userName: name, templateParams: b.params });
+  if (!r.ok) throw conflict(`WhatsApp did not accept the template (${r.code}).`, 'SEND_FAILED');
+  await logOut(phone, { type: 'text', text: `[template: ${t.name}] ${b.params.join(' · ')}` }, { orgId, userId: req.user!.id });
+  ok(res, { sent: true });
+}));
+router.get('/templates-active', wrap(async (req, res) => {
+  ok(res, (await query(`SELECT id, name, aisensy_campaign_name, variable_names, body_preview FROM whatsapp_templates WHERE org_id = $1 AND status = 'active' AND aisensy_campaign_name IS NOT NULL ORDER BY name`, [orgIdOf(req)]))
+    .map((t: any) => ({ ...t, variable_names: typeof t.variable_names === 'string' ? JSON.parse(t.variable_names || '[]') : t.variable_names ?? [] })));
+}));
+router.get('/quick-replies', wrap(async (req, res) => ok(res, await query(`SELECT id, shortcut, body FROM wa_quick_replies WHERE org_id = $1 ORDER BY shortcut`, [orgIdOf(req)]))));
+router.post('/quick-replies', manageInbox, wrap(async (req, res) => {
+  const b = parse(z.object({ shortcut: z.string().trim().toLowerCase().min(2).max(30).regex(/^[a-z0-9_-]+$/, 'Use letters, digits, - and _ (e.g. fees).'), body: z.string().trim().min(1).max(2000) }), req.body); const id = newId();
+  try { await exec(`INSERT INTO wa_quick_replies (id, org_id, shortcut, body, created_by) VALUES ($1,$2,$3,$4,$5)`, [id, orgIdOf(req), b.shortcut, b.body, req.user!.id]); }
+  catch (e: any) { if (e?.errno === 1062) throw conflict(`/${b.shortcut} already exists.`, 'DUPLICATE'); throw e; }
+  ok(res, { id }, undefined, 201);
+}));
+router.delete('/quick-replies/:id', manageInbox, wrap(async (req, res) => { await exec(`DELETE FROM wa_quick_replies WHERE id = $1 AND org_id = $2`, [parse(uuid, req.params.id), orgIdOf(req)]); ok(res, { deleted: true }); }));
+router.get('/inbox-settings', wrap(async (req, res) => {
+  const o = await queryOne(`SELECT office_days, office_open, office_close, inbox_auto_assign FROM organizations WHERE id = $1`, [orgIdOf(req)]);
+  ok(res, { office_days: String(o?.office_days ?? '1,2,3,4,5,6').split(',').map(Number), office_open: o?.office_open ?? '09:00', office_close: o?.office_close ?? '19:00', auto_assign: !!o?.inbox_auto_assign, messenger: messengerConfigured() });
+}));
+router.put('/inbox-settings', build, wrap(async (req, res) => {
+  const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM.');
+  const b = parse(z.object({ office_days: z.array(z.number().int().min(1).max(7)).min(1).max(7), office_open: hm, office_close: hm, auto_assign: z.boolean() }).refine((x) => x.office_close > x.office_open, { message: 'Closing time must be after opening time.', path: ['office_close'] }), req.body);
+  await exec(`UPDATE organizations SET office_days = $2, office_open = $3, office_close = $4, inbox_auto_assign = $5 WHERE id = $1`, [orgIdOf(req), [...new Set(b.office_days)].sort().join(','), b.office_open, b.office_close, b.auto_assign]);
+  ok(res, { saved: true });
+}));
+
+// ------------------------------------------------------------------ bot analytics
+router.get('/flows/:id/stats', wrap(async (req, res) => {
+  const f = await own(req, parse(uuid, req.params.id)); const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const rows = await query(`SELECT kind, step_id, detail, COUNT(DISTINCT phone) AS people, COUNT(*) AS n FROM wa_flow_events WHERE org_id = $1 AND flow_id = $2 AND created_at > DATE_SUB(NOW(3), INTERVAL $3 DAY) GROUP BY kind, step_id, detail`, [f.org_id, f.id, days]);
+  const sum = (k: string) => rows.filter((r: any) => r.kind === k).reduce((a: number, r: any) => a + Number(r.n), 0);
+  const steps: Record<string, number> = {}; for (const r of rows.filter((x: any) => x.kind === 'step')) steps[r.step_id] = Number(r.people);
+  const actions: Record<string, number> = {}; for (const r of rows.filter((x: any) => x.kind === 'action')) actions[r.detail] = (actions[r.detail] ?? 0) + Number(r.n);
+  ok(res, { days, starts: sum('start'), finishes: sum('finish'), steps, actions });
+}));
+router.get('/unmatched', wrap(async (req, res) => {
+  const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const rows = await query(`SELECT LOWER(TRIM(detail)) AS text, COUNT(*) AS n, MAX(created_at) AS last_at FROM wa_flow_events WHERE org_id = $1 AND kind = 'unmatched' AND created_at > DATE_SUB(NOW(3), INTERVAL $2 DAY) AND detail IS NOT NULL AND detail <> '' AND detail <> '[media]'
+      GROUP BY LOWER(TRIM(detail)) ORDER BY n DESC, last_at DESC LIMIT 30`, [orgIdOf(req), days]);
+  ok(res, rows.map((r: any) => ({ text: r.text, count: Number(r.n), last_at: r.last_at })));
+}));
+
+// ------------------------------------------------------------------ broadcasts: a segment becomes a normal campaign (preview, confirm, schedule, delivery)
+const GROUPS = ['active_learners', 'leads', 'reengage_enquired', 'reengage_no_show', 'reengage_attended', 'reengage_alumni'] as const;
+const segmentBody = z.object({ group: z.enum(GROUPS), lead_status: z.array(z.string().max(20)).max(10).default([]), grade_min: z.number().int().min(1).max(12).nullish(), grade_max: z.number().int().min(1).max(12).nullish(),
+  branch_ids: z.array(uuid).max(50).default([]), course_ids: z.array(uuid).max(50).default([]), label: z.string().trim().max(30).nullish() });
+async function segment(orgId: string, s: z.infer<typeof segmentBody>): Promise<string[]> {
+  const p: unknown[] = [orgId]; const w: string[] = [];
+  const add = (v: unknown) => { p.push(v); return `$${p.length}`; };
+  const inList = (vals: string[]) => `(${vals.map((v) => add(v)).join(',')})`;
+  if (s.group === 'active_learners') {
+    let m = `SELECT 1 FROM learner_batch_memberships m JOIN batches b ON b.id = m.batch_id WHERE m.learner_id = l.id AND m.status = 'active'`;
+    if (s.course_ids.length) m += ` AND b.course_id IN ${inList(s.course_ids)}`;
+    if (s.branch_ids.length) m += ` AND b.branch_id IN ${inList(s.branch_ids)}`;
+    w.push(`EXISTS (${m})`);
+  } else if (s.group === 'leads') {
+    w.push(`cl.learner_id IS NOT NULL`);
+    w.push(s.lead_status.length ? `cl.lead_status IN ${inList(s.lead_status)}` : `cl.lead_status NOT IN ('converted','not_interested','lost')`);
+    if (s.branch_ids.length) w.push(`l.branch_id IN ${inList(s.branch_ids)}`);
+  } else w.push(segmentSql(s.group)!);
+  if (s.grade_min || s.grade_max) w.push(`(SELECT z.grade FROM demo_bookings z WHERE z.learner_id = l.id AND z.grade IS NOT NULL ORDER BY z.created_at DESC LIMIT 1) BETWEEN ${add(s.grade_min ?? 1)} AND ${add(s.grade_max ?? 12)}`);
+  if (s.label) w.push(`EXISTS (SELECT 1 FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id JOIN wa_contacts c ON c.org_id = l.org_id AND c.phone = pa.mobile WHERE lp.learner_id = l.id AND c.labels LIKE ${add(`%${JSON.stringify(s.label).slice(1, -1)}%`)})`);
+  const rows = await query(`SELECT l.id FROM learners l LEFT JOIN crm_leads cl ON cl.learner_id = l.id WHERE l.org_id = $1 AND l.deleted_at IS NULL AND ${w.join(' AND ')} LIMIT 10000`, p);
+  return rows.map((r: any) => r.id);
+}
+router.post('/segments/count', wrap(async (req, res) => { const ids = await segment(orgIdOf(req), parse(segmentBody, req.body)); ok(res, { learners: ids.length }); }));
+const campaignPerm = requirePerm('comms:campaign');
+async function draftCampaign(req: any, name: string, templateId: string, variables: string[], learnerIds: string[], scheduledAt: string | null) {
+  const orgId = orgIdOf(req);
+  const t = await queryOne(`SELECT id, variable_names, status FROM whatsapp_templates WHERE id = $1 AND org_id = $2`, [templateId, orgId]);
+  if (!t || t.status !== 'active') throw badRequest('Choose an active template.');
+  const need = (typeof t.variable_names === 'string' ? JSON.parse(t.variable_names || '[]') : t.variable_names ?? []).length;
+  if (variables.length !== need) throw badRequest(`This template needs ${need} value${need === 1 ? '' : 's'}.`);
+  if (!learnerIds.length) throw badRequest('Nobody is in this group.');
+  const id = newId();
+  await exec(`INSERT INTO whatsapp_campaigns (id, org_id, name, template_id, audience, selector, variables, scheduled_at, created_by) VALUES ($1,$2,$3,$4,'parents',$5,$6,$7,$8)`,
+    [id, orgId, name, templateId, JSON.stringify({ learner_ids: learnerIds }), JSON.stringify(variables), scheduledAt ? new Date(scheduledAt) : null, req.user!.id]);
+  await audit({ orgId, actor: req.user, action: 'whatsapp.broadcast_drafted', entityType: 'whatsapp_campaign', entityId: id, next: { name, learners: learnerIds.length }, req });
+  return id;
+}
+router.post('/broadcasts', campaignPerm, wrap(async (req, res) => {
+  const b = parse(z.object({ name: z.string().trim().min(2).max(160), template_id: uuid, variables: z.array(z.string().max(1000)).max(10).default([]), scheduled_at: z.string().datetime({ offset: true }).nullish(), segment: segmentBody }), req.body);
+  if (b.scheduled_at && new Date(b.scheduled_at) <= new Date()) throw badRequest('Pick a time in the future.');
+  const ids = await segment(orgIdOf(req), b.segment);
+  ok(res, { campaign_id: await draftCampaign(req, b.name, b.template_id, b.variables, ids, b.scheduled_at ?? null), learners: ids.length }, undefined, 201);
+}));
+/** Recent campaigns with what happened: read, replied within 3 days, booked a workshop within 7 days. */
+router.get('/broadcasts', wrap(async (req, res) => {
+  const rows = await query(`SELECT c.id, c.name, c.status, c.started_at, c.scheduled_at, c.total_recipients, t.name AS template,
+      (SELECT COUNT(*) FROM whatsapp_recipients r WHERE r.campaign_id = c.id AND r.status IN ('sent','delivered','read')) AS sent,
+      (SELECT COUNT(*) FROM whatsapp_recipients r WHERE r.campaign_id = c.id AND r.read_at IS NOT NULL) AS read_n,
+      (SELECT COUNT(DISTINCT r.phone) FROM whatsapp_recipients r JOIN wa_conversation w ON w.org_id = c.org_id AND w.phone = r.phone AND w.direction = 'in' AND w.created_at BETWEEN c.started_at AND DATE_ADD(c.started_at, INTERVAL 3 DAY) WHERE r.campaign_id = c.id) AS replied,
+      (SELECT COUNT(DISTINCT b.learner_id) FROM whatsapp_recipients r JOIN demo_bookings b ON b.learner_id = r.learner_id AND b.created_at BETWEEN c.started_at AND DATE_ADD(c.started_at, INTERVAL 7 DAY) WHERE r.campaign_id = c.id) AS booked
+    FROM whatsapp_campaigns c JOIN whatsapp_templates t ON t.id = c.template_id WHERE c.org_id = $1 AND (c.kind IS NULL OR c.kind <> 'auto') ORDER BY c.created_at DESC LIMIT 30`, [orgIdOf(req)]);
+  ok(res, rows.map((r: any) => ({ ...r, total_recipients: Number(r.total_recipients ?? 0), sent: Number(r.sent), read: Number(r.read_n), replied: Number(r.replied), booked: Number(r.booked) })));
+}));
+router.post('/broadcasts/:id/resend-unread', campaignPerm, wrap(async (req, res) => {
+  const orgId = orgIdOf(req); const c = await queryOne(`SELECT id, name, template_id, variables, started_at FROM whatsapp_campaigns WHERE id = $1 AND org_id = $2`, [parse(uuid, req.params.id), orgId]);
+  if (!c || !c.started_at) throw notFound('Campaign');
+  const ids = (await query(`SELECT DISTINCT learner_id FROM whatsapp_recipients WHERE campaign_id = $1 AND status IN ('sent','delivered') AND read_at IS NULL AND learner_id IS NOT NULL`, [c.id])).map((r: any) => r.learner_id);
+  if (!ids.length) throw badRequest('Everyone who received it has read it.');
+  const vars = typeof c.variables === 'string' ? JSON.parse(c.variables || '[]') : c.variables ?? [];
+  ok(res, { campaign_id: await draftCampaign(req, `${c.name} (resend to unread)`.slice(0, 160), c.template_id, vars, ids, null), learners: ids.length }, undefined, 201);
 }));
 
 export default router;

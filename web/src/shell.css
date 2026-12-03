@@ -72,3 +72,19 @@ body { background-image: radial-gradient(900px 420px at 90% -10%, color-mix(in s
 @keyframes spin { to { transform: rotate(360deg); } }
 .ring-row { display: flex; flex-wrap: wrap; align-items: center; gap: 22px; margin: 6px 0 16px; } .ring-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .progress-card { border-radius: var(--r-xl); }
+
+/* Collapsible menu (desktop): « shrinks it to an icon rail, » or any icon still works */
+.brand { position: relative; }
+.nav-collapse { margin-left: auto; flex: none; width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-size: 15px; font-weight: 800; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.nav-collapse:hover { background: color-mix(in srgb, var(--brand) 10%, var(--surface)); }
+@media (min-width: 861px) {
+  .app { transition: grid-template-columns .2s ease; }
+  .app.nav-mini { grid-template-columns: 68px 1fr; }
+  .app.nav-mini .sidebar { padding-left: 8px; padding-right: 8px; overflow-x: hidden; }
+  .app.nav-mini .nav-text, .app.nav-mini .nav-label { display: none; }
+  .app.nav-mini .brand { flex-direction: column; gap: 8px; padding: 2px 0 12px; }
+  .app.nav-mini .nav-collapse { margin: 0; }
+  .app.nav-mini .nav-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+  .app.nav-mini .nav-link { justify-content: center; padding: 9px 0; }
+}
+@media (max-width: 860px) { .nav-collapse { display: none; } }
