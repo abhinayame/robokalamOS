@@ -230,6 +230,30 @@ describe('messages on an organization\'s own number', () => {
     calls = []; await runTemplateSyncOnce(); expect(calls.filter((x) => x.url.includes('message_templates'))).toHaveLength(0);
   });
 
+  it('every ready-made example on the New template form is accepted and follows Meta\'s wording rules', async () => {
+    const src = new URL('../../web/src/pages/templateExamples.ts', import.meta.url).href;   // the web form's own list (outside the server's rootDir)
+    const { TEMPLATE_EXAMPLES } = (await import(/* @vite-ignore */ src)) as { TEMPLATE_EXAMPLES: any[] };
+    expect(TEMPLATE_EXAMPLES.length).toBeGreaterThanOrEqual(15);
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64'); (env as any).META_APP_ID = '123456';
+    const seen = new Set<string>();
+    for (const e of TEMPLATE_EXAMPLES) {
+      const key = `${e.name}:${e.language}`; expect(seen.has(key), key).toBe(false); seen.add(key);
+      const vars = [...e.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+      expect(vars, e.key).toEqual(vars.map((_, i) => i + 1));                          // {{1}}, {{2}} … in order
+      expect(e.examples.length, e.key).toBe(vars.length);                               // a sample for each value
+      expect(e.body.trim(), e.key).not.toMatch(/^\{\{|\}\}$/);                         // Meta: not at the start or the end
+      expect(e.body, e.key).not.toMatch(/\}\}\s*\{\{/);                                 // Meta: no two values side by side
+      for (const b of e.buttons ?? []) expect(b.text.length, `${e.key} ${b.text}`).toBeLessThanOrEqual(25);
+      if (e.category === 'MARKETING') expect(e.footer, e.key).toMatch(/STOP/);
+      calls = [];
+      const header = e.header.kind === 'TEXT' ? { format: 'TEXT', text: e.header.text } : e.header.kind === 'NONE' ? null : { format: e.header.kind, sample_base64: png, mime: 'image/png' };
+      const r = await w.admin.post('/api/engage/templates', { connection_id: conn.id, name: `${e.name}_${uniq()}`.toLowerCase().slice(0, 500), language: e.language, category: e.category, header, body: e.body, examples: e.examples, footer: e.footer ?? null, buttons: e.buttons ?? [] });
+      expect(r.status, `${e.key}: ${JSON.stringify(r.body)}`).toBe(201);
+      const sent = calls.find((x) => x.method === 'POST' && x.url.includes('/message_templates'))!.body;
+      expect(sent.components.find((c: any) => c.type === 'BODY').example?.body_text?.[0] ?? [], e.key).toEqual(e.examples);
+    }
+  });
+
   it('shows the overview from stored events only, for this organization only', async () => {
     const day = new Date().toISOString().slice(0, 10); const prev = new Date(Date.now() - 86400_000).toISOString().slice(0, 10); const next = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
     const r = await w.admin.get(`/api/engage/overview?from=${prev}&to=${next}`); expect(r.status, JSON.stringify(r.body)).toBe(200);

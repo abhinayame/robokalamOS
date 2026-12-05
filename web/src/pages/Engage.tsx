@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { TEMPLATE_EXAMPLES } from './templateExamples';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
@@ -275,6 +276,13 @@ function TemplateModal({ conns, close, done }: { conns: any[]; close: () => void
   const [ex, setEx] = useState<string[]>([]); const [btns, setBtns] = useState<Btn[]>([]); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const toast = useToast();
   const need = useMemo(() => { const n = [...f.body.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1])); return n.length ? Math.max(...n) : 0; }, [f.body]);
   const set = (p: Partial<typeof f>) => setF({ ...f, ...p });
+  const [exKey, setExKey] = useState('');
+  const applyExample = (key: string) => {
+    setExKey(key); const e = TEMPLATE_EXAMPLES.find((x) => x.key === key); if (!e) return;
+    setF({ ...f, name: e.name, language: e.language, category: e.category, hkind: e.header.kind, header: e.header.text ?? '', body: e.body, footer: e.footer ?? '' });
+    setEx([...e.examples]); setBtns((e.buttons ?? []).map((b) => ({ ...b }))); setMedia(null); setErr('');
+  };
+  const chosen = TEMPLATE_EXAMPLES.find((x) => x.key === exKey);
   const filled = (s: string) => s.replace(/\{\{\s*(\d+)\s*\}\}/g, (_, i) => ex[Number(i) - 1] || `{{${i}}}`);
   const save = async () => { setBusy(true); setErr(''); try {
     const r = await api.post('/api/engage/templates', { connection_id: f.connection_id, name: f.name, language: f.language, category: f.category, header: headerBody, body: f.body, examples: ex.slice(0, need), footer: f.footer.trim() || null, buttons: btns.filter((b) => b.text.trim()) });
@@ -283,6 +291,12 @@ function TemplateModal({ conns, close, done }: { conns: any[]; close: () => void
   return <Modal wide title="New message template" onClose={close} footer={<><button className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !f.name || !f.body.trim() || (f.hkind !== 'NONE' && f.hkind !== 'TEXT' && !media) || ex.slice(0, need).some((x) => !x?.trim()) || ex.length < need} onClick={() => void save()}>{busy ? 'Submitting…' : 'Submit to Meta'}</button></>}>
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
       <div style={{ display: 'grid', gap: 10 }}>
+        <Field label="Start from an example (optional)" hint={chosen ? `When to use: ${chosen.when.charAt(0).toLowerCase()}${chosen.when.slice(1)}. Edit anything before submitting.` : 'Ready-made wording that follows Meta’s rules. Everything stays editable.'}>
+          <select className="input" value={exKey} onChange={(e) => applyExample(e.target.value)}>
+            <option value="">— Write my own —</option>
+            {(['UTILITY', 'MARKETING'] as const).map((c) => <optgroup key={c} label={c === 'UTILITY' ? 'Updates and reminders (Utility)' : 'Offers and news (Marketing, needs opt-in)'}>
+              {TEMPLATE_EXAMPLES.filter((x) => x.category === c).map((x) => <option key={x.key} value={x.key}>{x.title}</option>)}</optgroup>)}
+          </select></Field>
         {conns.length > 1 && <Field label="Number"><select className="input" value={f.connection_id} onChange={(e) => set({ connection_id: e.target.value })}>{conns.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></Field>}
         <Field label="Name" hint="Lowercase, digits and _ (e.g. fee_reminder). Cannot be changed later."><input className="input" value={f.name} onChange={(e) => set({ name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} /></Field>
         <div className="row" style={{ gap: 8 }}>

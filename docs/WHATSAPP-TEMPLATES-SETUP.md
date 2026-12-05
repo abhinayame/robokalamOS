@@ -15,6 +15,19 @@ You write the template in **WhatsApp Engage → Templates → ＋ New template**
    - The person who submitted it, and the Engage managers, get a notification.
 4. **An approved template can be used straight away** in campaigns, workflows, bots and the inbox. If Meta later pauses it (low quality) or moves it to another category, that is shown too.
 
+## Ready-made examples
+
+The form has a **Start from an example** list with 19 templates written for a robotics academy and checked against Meta's wording rules. Picking one fills in every field; edit anything, then press **Submit to Meta**.
+
+| Updates and reminders (Utility) | Offers and news (Marketing, needs opt-in) |
+|---|---|
+| Demo class confirmed (English, Telugu, Hindi)<br>Demo class reminder<br>After the demo class<br>Welcome after enrolment<br>Class time changed<br>Class cancelled<br>Missed a class<br>Progress report ready<br>Certificate ready<br>Parent–trainer meeting<br>Fee due reminder<br>Payment received | Summer camp announcement (with a poster photo)<br>New batch starting<br>Next level / renewal<br>Refer a friend<br>Weekend workshop |
+
+- The `{{1}}`, `{{2}}` values (names, dates, amounts) are filled in from real records when you send. The sample values are only for Meta's review.
+- Marketing examples end with "Reply STOP to stop these messages" and a **Stop** button. Robokalam OS records a STOP reply as an opt-out.
+- Telugu and Hindi versions share the English template's name. That is how Meta groups translations, and each language is approved on its own.
+- Submit the Utility ones first. They are approved fastest and cover the daily messages.
+
 ## What the form asks for (Meta's requirements)
 
 | Field | Meta's rule |
