@@ -14,6 +14,7 @@ import { startDemoFunnelWorker, stopDemoFunnelWorker } from './modules/demo/funn
 import { resumeImports } from './modules/import/runner.js';
 import { preflight } from './lib/preflight.js';
 import { startEngageMonitor, stopEngageMonitor } from './modules/engage/connections.js';
+import { startTemplateSync, stopTemplateSync } from './modules/engage/templates.js';
 import { startCampaignSender, stopCampaignSender } from './modules/engage/campaigns.js';
 import { startWorkflowWorker, stopWorkflowWorker } from './modules/engage/workflows.js';
 import { startDeliveryWorker, stopDeliveryWorker } from './modules/engage/developers.js';
@@ -37,6 +38,7 @@ async function main() {
 
   startCommsWorker();
   startEngageMonitor();
+  startTemplateSync();                   // Meta template approvals, if a webhook is missed
   startCampaignSender();
   startWorkflowWorker();
   startDeliveryWorker();                 // Phase 43: outgoing webhooks
@@ -54,7 +56,7 @@ async function main() {
   const shutdown = (sig: string) => {
     logger.info(`${sig} received, shutting down`);
     stopCommsWorker();
-    stopEngageMonitor();
+    stopEngageMonitor(); stopTemplateSync();
     stopCampaignSender();
     stopWorkflowWorker();
     stopDeliveryWorker();

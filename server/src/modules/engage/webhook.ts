@@ -10,6 +10,7 @@ import { connByPhoneId, loadConn, type ConnRow } from './connections.js';
 import { open } from './secrets.js';
 import { publish } from './events.js';
 import { applyCampaignStatus } from './campaigns.js';
+import { applyCategoryEvent, applyTemplateEvent } from './templates.js';
 
 /**
  * Phase 38: everything Meta sends about WhatsApp, routed to the organization that owns the number:
@@ -51,8 +52,11 @@ export async function handleMetaBody(body: any, fixed: ConnRow | null) {
     } else if (field === 'message_template_status_update') {
       const wabaConn = fixed ?? (await query(`SELECT * FROM wa_connections WHERE waba_id = $1 AND status <> 'disconnected' LIMIT 1`, [String(e?.id ?? '')]))[0] as ConnRow | undefined;
       if (!wabaConn || !v.message_template_id) continue;
-      const r: any = await exec(`UPDATE whatsapp_templates SET meta_status = $3, rejection_reason = $4, synced_at = NOW(3) WHERE org_id = $1 AND meta_template_id = $2`, [wabaConn.org_id, String(v.message_template_id), String(v.event ?? '').toUpperCase().slice(0, 20), v.reason && v.reason !== 'NONE' ? String(v.reason).slice(0, 300) : null]);
-      out.templates += Number(r?.affectedRows ?? 0);
+      out.templates += await applyTemplateEvent(wabaConn.org_id, String(v.message_template_id), String(v.event ?? '').toUpperCase(), v.reason && v.reason !== 'NONE' ? String(v.reason).slice(0, 300) : null);
+    } else if (field === 'template_category_update') {
+      const wabaConn = fixed ?? (await query(`SELECT * FROM wa_connections WHERE waba_id = $1 AND status <> 'disconnected' LIMIT 1`, [String(e?.id ?? '')]))[0] as ConnRow | undefined;
+      if (!wabaConn || !v.message_template_id) continue;
+      out.templates += await applyCategoryEvent(wabaConn.org_id, String(v.message_template_id), String(v.new_category ?? v.correct_category ?? '').toUpperCase());
     } else if (field === 'phone_number_quality_update') {
       const r: any = await exec(`UPDATE wa_connections SET messaging_tier = COALESCE($3, messaging_tier), last_check_at = last_check_at WHERE waba_id = $1 AND REPLACE(REPLACE(display_phone, ' ', ''), '+', '') LIKE CONCAT('%', $2) AND status <> 'disconnected'`,
         [String(e?.id ?? ''), String(v.display_phone_number ?? '').replace(/\D/g, '').slice(-10), v.current_limit ? String(v.current_limit).slice(0, 30) : null]);
