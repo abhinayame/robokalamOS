@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { TEMPLATE_EXAMPLES } from './templateExamples';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
@@ -211,7 +212,7 @@ function WebhookModal({ c, close }: { c: any; close: () => void }) {
   const { busy, run } = useAction(); const toast = useToast();
   const copy = (v: string) => { void navigator.clipboard?.writeText(v).then(() => toast('Copied.')); };
   return <Modal title={`Webhook for ${c.label}`} onClose={close}>
-    <p className="muted" style={{ marginTop: 0 }}>Using Robokalam's Meta app? Press <b>Subscribe webhooks</b> and you are done. Using your own Meta app? Put this URL and verify token in your app's WhatsApp webhook settings and subscribe to <code>messages</code> and <code>message_template_status_update</code>.</p>
+    <p className="muted" style={{ marginTop: 0 }}>Using Robokalam's Meta app? Press <b>Subscribe webhooks</b> and you are done. Using your own Meta app? Put this URL and verify token in your app's WhatsApp webhook settings and subscribe to <code>messages</code> and <code>message_template_status_update</code> (and <code>template_category_update</code>).</p>
     <Field label="Callback URL"><div className="row" style={{ gap: 6 }}><input className="input" readOnly value={c.webhook_url} /><button className="btn sm" onClick={() => copy(c.webhook_url)}>Copy</button></div></Field>
     {c.verify_token && <Field label="Verify token"><div className="row" style={{ gap: 6 }}><input className="input" readOnly value={c.verify_token} /><button className="btn sm" onClick={() => copy(c.verify_token)}>Copy</button></div></Field>}
     <button className="btn primary sm" disabled={busy} onClick={() => void run(() => api.post(`/api/engage/connections/${c.id}/subscribe`, {}), 'Webhooks subscribed.')}>Subscribe webhooks</button>
@@ -228,6 +229,8 @@ function Templates() {
   const { busy, run } = useAction();
   const sync = (id: string) => run(async () => { const r = await api.post('/api/engage/templates/sync', { connection_id: id }); q.reload(); return r; }).then((r: any) => r && alertSync(r.data));
   const toast = useToast(); const alertSync = (d: any) => toast(`Synced ${d.total} templates: ${d.added} new, ${d.updated} updated${d.removed ? `, ${d.removed} removed at Meta` : ''}.`);
+  const waiting = (q.data ?? []).some((t: any) => ['PENDING', 'IN_APPEAL'].includes(t.meta_status));
+  useEffect(() => { if (!waiting) return; const id = setInterval(() => q.reload(), 30_000); return () => clearInterval(id); }, [waiting]);   // eslint-disable-line react-hooks/exhaustive-deps
   const rows = (q.data ?? []).filter((t: any) => filter === 'all' || (filter === 'approved' ? t.status === 'active' : filter === 'pending' ? ['PENDING', 'IN_APPEAL'].includes(t.meta_status) : filter === 'rejected' ? ['REJECTED', 'DISABLED', 'PAUSED'].includes(t.meta_status) : true));
   return <>
     <div className="row wrap" style={{ justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
@@ -236,6 +239,7 @@ function Templates() {
         {(conns.data ?? []).map((c: any) => <button key={c.id} className="btn sm" disabled={busy} onClick={() => void sync(c.id)}>⟳ Sync {conns.data!.length > 1 ? c.label : 'from Meta'}</button>)}
         <button className="btn primary sm" disabled={!(conns.data ?? []).length} onClick={() => setCreating(true)}>＋ New template</button></div>}
     </div>
+    {waiting && <div className="banner" style={{ marginBottom: 12 }}>⏳ Templates in review update here by themselves when Meta decides (usually minutes, at most a day). You'll also get a notification.</div>}
     {manage && conns.data && !conns.data.length && <div className="banner warn" style={{ marginBottom: 12 }}>Connect a Meta number (Numbers tab) to create and sync templates here. Templates registered by name for the server's number keep working in Communication.</div>}
     <Async q={q} empty={(d: any[]) => !d.length}>{() => !rows.length ? <div className="card"><Empty icon="🧾" title="No templates here" /></div> : <div className="card"><div className="table-wrap"><table className="t">
       <thead><tr><th>Template</th><th>Category</th><th>Language</th><th>Status</th><th>Number</th><th className="right">Sent in campaigns</th><th /></tr></thead>
@@ -265,25 +269,43 @@ function Preview({ comps, body, header, footer, buttons }: { comps?: any[] | nul
 }
 type Btn = { type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER'; text: string; url?: string; phone_number?: string };
 function TemplateModal({ conns, close, done }: { conns: any[]; close: () => void; done: () => void }) {
-  const [f, setF] = useState({ connection_id: conns.find((c) => c.is_default)?.id ?? conns[0]?.id ?? '', name: '', language: 'en', category: 'UTILITY', header: '', body: '', footer: '' });
+  const [f, setF] = useState({ connection_id: conns.find((c) => c.is_default)?.id ?? conns[0]?.id ?? '', name: '', language: 'en', category: 'UTILITY', hkind: 'NONE', header: '', body: '', footer: '' });
+  const [media, setMedia] = useState<{ name: string; mime: string; b64: string } | null>(null);
+  const pick = (file: File | undefined) => { if (!file) return setMedia(null); if (file.size > 5 * 1024 * 1024) { setErr('The sample file must be 5 MB or smaller.'); return; } const r = new FileReader(); r.onload = () => setMedia({ name: file.name, mime: file.type || 'application/octet-stream', b64: String(r.result).split(',')[1] ?? '' }); r.readAsDataURL(file); };
+  const headerBody = f.hkind === 'TEXT' && f.header.trim() ? { format: 'TEXT', text: f.header.trim() } : f.hkind !== 'NONE' && f.hkind !== 'TEXT' && media ? { format: f.hkind, sample_base64: media.b64, mime: media.mime } : null;
   const [ex, setEx] = useState<string[]>([]); const [btns, setBtns] = useState<Btn[]>([]); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const toast = useToast();
   const need = useMemo(() => { const n = [...f.body.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1])); return n.length ? Math.max(...n) : 0; }, [f.body]);
   const set = (p: Partial<typeof f>) => setF({ ...f, ...p });
+  const [exKey, setExKey] = useState('');
+  const applyExample = (key: string) => {
+    setExKey(key); const e = TEMPLATE_EXAMPLES.find((x) => x.key === key); if (!e) return;
+    setF({ ...f, name: e.name, language: e.language, category: e.category, hkind: e.header.kind, header: e.header.text ?? '', body: e.body, footer: e.footer ?? '' });
+    setEx([...e.examples]); setBtns((e.buttons ?? []).map((b) => ({ ...b }))); setMedia(null); setErr('');
+  };
+  const chosen = TEMPLATE_EXAMPLES.find((x) => x.key === exKey);
   const filled = (s: string) => s.replace(/\{\{\s*(\d+)\s*\}\}/g, (_, i) => ex[Number(i) - 1] || `{{${i}}}`);
   const save = async () => { setBusy(true); setErr(''); try {
-    const r = await api.post('/api/engage/templates', { connection_id: f.connection_id, name: f.name, language: f.language, category: f.category, header: f.header.trim() ? { format: 'TEXT', text: f.header.trim() } : null, body: f.body, examples: ex.slice(0, need), footer: f.footer.trim() || null, buttons: btns.filter((b) => b.text.trim()) });
+    const r = await api.post('/api/engage/templates', { connection_id: f.connection_id, name: f.name, language: f.language, category: f.category, header: headerBody, body: f.body, examples: ex.slice(0, need), footer: f.footer.trim() || null, buttons: btns.filter((b) => b.text.trim()) });
     toast(`Submitted to Meta: ${cap(r.data.status)}. Approval usually takes minutes to a day.`); done();
   } catch (e: any) { setErr(e?.message ?? 'Could not submit.'); } finally { setBusy(false); } };
-  return <Modal wide title="New message template" onClose={close} footer={<><button className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !f.name || !f.body.trim() || ex.slice(0, need).some((x) => !x?.trim()) || ex.length < need} onClick={() => void save()}>{busy ? 'Submitting…' : 'Submit to Meta'}</button></>}>
+  return <Modal wide title="New message template" onClose={close} footer={<><button className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !f.name || !f.body.trim() || (f.hkind !== 'NONE' && f.hkind !== 'TEXT' && !media) || ex.slice(0, need).some((x) => !x?.trim()) || ex.length < need} onClick={() => void save()}>{busy ? 'Submitting…' : 'Submit to Meta'}</button></>}>
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
       <div style={{ display: 'grid', gap: 10 }}>
+        <Field label="Start from an example (optional)" hint={chosen ? `When to use: ${chosen.when.charAt(0).toLowerCase()}${chosen.when.slice(1)}. Edit anything before submitting.` : 'Ready-made wording that follows Meta’s rules. Everything stays editable.'}>
+          <select className="input" value={exKey} onChange={(e) => applyExample(e.target.value)}>
+            <option value="">— Write my own —</option>
+            {(['UTILITY', 'MARKETING'] as const).map((c) => <optgroup key={c} label={c === 'UTILITY' ? 'Updates and reminders (Utility)' : 'Offers and news (Marketing, needs opt-in)'}>
+              {TEMPLATE_EXAMPLES.filter((x) => x.category === c).map((x) => <option key={x.key} value={x.key}>{x.title}</option>)}</optgroup>)}
+          </select></Field>
         {conns.length > 1 && <Field label="Number"><select className="input" value={f.connection_id} onChange={(e) => set({ connection_id: e.target.value })}>{conns.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></Field>}
         <Field label="Name" hint="Lowercase, digits and _ (e.g. fee_reminder). Cannot be changed later."><input className="input" value={f.name} onChange={(e) => set({ name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} /></Field>
         <div className="row" style={{ gap: 8 }}>
-          <Field label="Category"><select className="input" value={f.category} onChange={(e) => set({ category: e.target.value })}><option value="UTILITY">Utility (updates, reminders)</option><option value="MARKETING">Marketing (offers, news)</option><option value="AUTHENTICATION">Authentication (codes)</option></select></Field>
-          <Field label="Language"><select className="input" value={f.language} onChange={(e) => set({ language: e.target.value })}>{[['en', 'English'], ['en_US', 'English (US)'], ['hi', 'Hindi'], ['te', 'Telugu'], ['ta', 'Tamil'], ['kn', 'Kannada'], ['ur', 'Urdu'], ['mr', 'Marathi']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+          <Field label="Category"><select className="input" value={f.category} onChange={(e) => set({ category: e.target.value })}><option value="UTILITY">Utility (updates, reminders)</option><option value="MARKETING">Marketing (offers, news)</option></select></Field>
+          <Field label="Language"><select className="input" value={f.language} onChange={(e) => set({ language: e.target.value })}>{[['en', 'English'], ['en_US', 'English (US)'], ['hi', 'Hindi'], ['te', 'Telugu'], ['ta', 'Tamil'], ['kn', 'Kannada'], ['ml', 'Malayalam'], ['mr', 'Marathi'], ['gu', 'Gujarati'], ['bn', 'Bengali'], ['pa', 'Punjabi'], ['ur', 'Urdu']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
         </div>
-        <Field label="Header (optional)" hint="Bold first line, up to 60 characters."><input className="input" maxLength={60} value={f.header} onChange={(e) => set({ header: e.target.value })} /></Field>
+        <Field label="Header (optional)"><select className="input" value={f.hkind} onChange={(e) => { set({ hkind: e.target.value }); setMedia(null); }}><option value="NONE">None</option><option value="TEXT">Text</option><option value="IMAGE">Photo</option><option value="VIDEO">Video</option><option value="DOCUMENT">Document (PDF)</option></select></Field>
+        {f.hkind === 'TEXT' && <Field label="Header text" hint="Bold first line, up to 60 characters."><input className="input" maxLength={60} value={f.header} onChange={(e) => set({ header: e.target.value })} /></Field>}
+        {f.hkind !== 'NONE' && f.hkind !== 'TEXT' && <Field label="Sample file for Meta's review" hint="Meta only uses it to review the template. When you send, you choose the actual file. Up to 5 MB."><input className="input" type="file" accept={f.hkind === 'IMAGE' ? 'image/jpeg,image/png' : f.hkind === 'VIDEO' ? 'video/mp4' : 'application/pdf'} onChange={(e) => pick(e.target.files?.[0])} />{media && <span className="small muted">{media.name}</span>}</Field>}
         <Field label="Message" hint="Use {{1}}, {{2}} … for values filled in when sending."><textarea className="input" rows={5} maxLength={1024} value={f.body} onChange={(e) => set({ body: e.target.value })} /></Field>
         {need > 0 && <div style={{ display: 'grid', gap: 6 }}><span className="small"><b>Sample values</b> <span className="muted">(Meta needs them to review)</span></span>
           {Array.from({ length: need }, (_, i) => <input key={i} className="input" placeholder={`{{${i + 1}}} e.g. ${i === 0 ? 'Ravi' : 'Saturday 10 am'}`} value={ex[i] ?? ''} onChange={(e) => { const c = [...ex]; c[i] = e.target.value; setEx(c); }} />)}</div>}
@@ -298,8 +320,8 @@ function TemplateModal({ conns, close, done }: { conns: any[]; close: () => void
           {btns.length < 3 && <button className="btn sm" style={{ justifySelf: 'start' }} onClick={() => setBtns([...btns, { type: 'QUICK_REPLY', text: '' }])}>＋ Add button</button>}</div>
         {err && <div className="err">{err}</div>}
       </div>
-      <div><span className="small"><b>Preview</b></span><Preview body={filled(f.body)} header={f.header || undefined} footer={f.footer || undefined} buttons={btns.map((b) => b.text || 'Button')} />
-        <p className="muted small">Marketing templates cost more and need opt-in. Utility templates must be about something the person already asked for or bought.</p></div>
+      <div><span className="small"><b>Preview</b></span><Preview body={filled(f.body)} header={f.hkind === 'TEXT' ? f.header || undefined : f.hkind !== 'NONE' ? `[${f.hkind === 'IMAGE' ? 'photo' : f.hkind.toLowerCase()}]` : undefined} footer={f.footer || undefined} buttons={btns.map((b) => b.text || 'Button')} />
+        <p className="muted small">Marketing templates cost more and need opt-in. Utility templates must be about something the person already asked for or bought. Codes (OTP) templates use a fixed text set by Meta and are made in WhatsApp Manager; they appear here after the next sync.</p></div>
     </div>
   </Modal>;
 }

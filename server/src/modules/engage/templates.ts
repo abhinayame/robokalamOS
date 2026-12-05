@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
-import { exec, newId, query, queryOne } from '../../db/pool.js';
+import { exec, newId, query, queryOne, tx } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
+import { logger } from '../../lib/logger.js';
+import { notifyUsers } from '../../lib/notify.js';
 import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { normalizeMobile } from '../../lib/phone.js';
@@ -31,10 +33,11 @@ async function connOf(orgId: string, id: string) {
 async function upsert(orgId: string, c: Creds, t: MetaTemplate, userId: string | null) {
   const text = bodyText(t.components); const vars = Array.from({ length: varCount(text) }, (_, i) => `Value ${i + 1}`);
   const status = t.status === 'APPROVED' ? 'active' : 'inactive';
-  const have = await queryOne(`SELECT id FROM whatsapp_templates WHERE org_id = $1 AND (meta_template_id = $2 OR (meta_template_id IS NULL AND aisensy_campaign_name = $3 AND COALESCE(language, $4) = $4)) LIMIT 1`, [orgId, t.id, t.name, t.language]);
+  const have = await queryOne(`SELECT id, meta_status FROM whatsapp_templates WHERE org_id = $1 AND (meta_template_id = $2 OR (meta_template_id IS NULL AND aisensy_campaign_name = $3 AND COALESCE(language, $4) = $4)) LIMIT 1`, [orgId, t.id, t.name, t.language]);
   if (have) {
     await exec(`UPDATE whatsapp_templates SET meta_template_id = $2, connection_id = $3, language = $4, category = $5, components = $6, meta_status = $7, rejection_reason = $8, quality = $9, body_preview = $10, variable_names = $11, status = $12, aisensy_campaign_name = $13, synced_at = NOW(3) WHERE id = $1`,
       [have.id, t.id, c.id, t.language, t.category, JSON.stringify(t.components), t.status, t.rejected_reason, t.quality, text.slice(0, 2000), JSON.stringify(vars), status, t.name]);
+    if (have.meta_status !== t.status) await tellTeam(orgId, t.id, t.status, t.rejected_reason);
     return 'updated';
   }
   let name = t.language === 'en' || t.language === 'en_US' ? t.name : `${t.name} (${t.language})`;
@@ -44,6 +47,60 @@ async function upsert(orgId: string, c: Creds, t: MetaTemplate, userId: string |
     [newId(), orgId, name.slice(0, 120), t.name, t.category.toLowerCase().slice(0, 40), text.slice(0, 2000), JSON.stringify(vars), status, userId, c.id, t.id, t.language, t.category, JSON.stringify(t.components), t.status, t.rejected_reason, t.quality]);
   return 'added';
 }
+// ------------------------------------------------------------------ status changes (webhook, sync) and the background sync
+const NOTIFY: Record<string, string> = { APPROVED: 'approved by Meta ✅', REJECTED: 'rejected by Meta', PAUSED: 'paused by Meta (low quality)', DISABLED: 'disabled by Meta' };
+/** Tell whoever submitted the template, and the organization's Engage managers, that Meta approved / rejected / paused it. */
+async function tellTeam(orgId: string, metaId: string, metaStatus: string, reason: string | null) {
+  const what = NOTIFY[metaStatus]; if (!what) return;
+  const t = await queryOne(`SELECT aisensy_campaign_name AS name, language, created_by FROM whatsapp_templates WHERE org_id = $1 AND meta_template_id = $2`, [orgId, metaId]); if (!t) return;
+  const managers = await query(`SELECT DISTINCT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id
+    WHERE u.org_id = $1 AND u.status = 'active' AND u.deleted_at IS NULL AND p.code IN ('engage:manage', 'engage:marketing')`, [orgId]);
+  const ids = [...(t.created_by ? [t.created_by as string] : []), ...managers.map((m: any) => m.id as string)];
+  if (!ids.length) return;
+  await tx((db) => notifyUsers(db, { orgId, userIds: ids, kind: 'engage.template', title: `Template ${t.name} (${t.language}) was ${what}`,
+    body: metaStatus === 'APPROVED' ? 'It can now be used in campaigns, workflows and the inbox.' : reason ? `Meta's reason: ${reason}` : 'Open WhatsApp Engage → Templates for details.', link: '/engage/templates' })).catch((e) => logger.warn({ err: e }, 'template notice not saved'));
+}
+/** Meta's `message_template_status_update` webhook. REINSTATED means approved again. Only APPROVED templates can be sent. */
+export async function applyTemplateEvent(orgId: string, metaId: string, event: string, reason: string | null) {
+  const st = event === 'REINSTATED' ? 'APPROVED' : event;
+  const usable = st === 'APPROVED' ? 'active' : ['REJECTED', 'PAUSED', 'DISABLED', 'PENDING_DELETION', 'DELETED'].includes(st) ? 'inactive' : null;   // FLAGGED, IN_APPEAL…: leave as is
+  const before = await queryOne(`SELECT meta_status FROM whatsapp_templates WHERE org_id = $1 AND meta_template_id = $2`, [orgId, metaId]); if (!before) return 0;
+  const r: any = await exec(`UPDATE whatsapp_templates SET meta_status = $3, rejection_reason = $4, status = COALESCE($5, status), synced_at = NOW(3) WHERE org_id = $1 AND meta_template_id = $2`,
+    [orgId, metaId, st.slice(0, 20), st === 'APPROVED' ? null : reason, usable]);
+  if (before.meta_status !== st) await tellTeam(orgId, metaId, st, reason);
+  return Number(r?.affectedRows ?? 0);
+}
+/** Meta's `template_category_update` webhook: Meta moved a template to another category (this changes its price). */
+export async function applyCategoryEvent(orgId: string, metaId: string, category: string) {
+  if (!['MARKETING', 'UTILITY', 'AUTHENTICATION'].includes(category)) return 0;
+  const r: any = await exec(`UPDATE whatsapp_templates SET category = $3, use_case = LOWER($3), synced_at = NOW(3) WHERE org_id = $1 AND meta_template_id = $2`, [orgId, metaId, category]);
+  return Number(r?.affectedRows ?? 0);
+}
+/**
+ * Background sync, in case a webhook is missed or not set up: every pass re-reads Meta for numbers that have templates waiting for review
+ * (at most every 10 minutes each), and does a full sync of every Meta number every 6 hours (this also picks up templates made in Meta's
+ * WhatsApp Manager).
+ */
+const lastFull = new Map<string, number>();
+export async function runTemplateSyncOnce() {
+  const conns = await query(`SELECT c.*, EXISTS (SELECT 1 FROM whatsapp_templates t WHERE t.connection_id = c.id AND t.meta_status IN ('PENDING','IN_APPEAL') AND (t.synced_at IS NULL OR t.synced_at < DATE_SUB(NOW(3), INTERVAL 10 MINUTE))) AS waiting
+    FROM wa_connections c WHERE c.provider = 'meta' AND c.status <> 'disconnected' AND c.token_enc IS NOT NULL AND c.waba_id IS NOT NULL LIMIT 200`) as (ConnRow & { waiting: number })[];
+  let synced = 0;
+  for (const r of conns) {
+    const full = Date.now() - (lastFull.get(r.id) ?? 0) > 6 * 3600_000;
+    if (!Number(r.waiting) && !full) continue;
+    const c = credsOf(r); if (!c) continue;
+    try { await syncTemplates(r.org_id, c, null); lastFull.set(r.id, Date.now()); synced++; }
+    catch (e) { logger.warn({ err: e, connection: r.id }, 'template sync failed'); }
+    if (synced >= 20) break;
+  }
+  return { synced };
+}
+export const resetTemplateSync = () => lastFull.clear();
+let syncTimer: NodeJS.Timeout | null = null;
+export function startTemplateSync() { if (!syncTimer) { syncTimer = setInterval(() => { void runTemplateSyncOnce().then(async () => (await import('../system/ops.js')).beat('templates')).catch((e) => logger.warn({ err: e }, 'template sync pass failed')); }, 5 * 60_000); syncTimer.unref?.(); } }
+export function stopTemplateSync() { if (syncTimer) clearInterval(syncTimer); syncTimer = null; }
+
 export async function syncTemplates(orgId: string, c: Creds, userId: string | null) {
   const r = await listTemplates(c); if (!r.ok) throw conflict(`Meta did not return the templates: ${r.error}`, 'META_REJECTED');
   let added = 0; let updated = 0;
@@ -110,7 +167,9 @@ export async function buildComponents(c: Creds, b: z.infer<typeof createBody>) {
   return comps;
 }
 tplRouter.post('/templates', manage, limit('engage template', 30), wrap(async (req, res) => {
-  const b = parse(createBody, req.body); const orgId = orgIdOf(req); const c = await connOf(orgId, b.connection_id);
+  const b = parse(createBody, req.body); const orgId = orgIdOf(req);
+  if (b.category === 'AUTHENTICATION') throw badRequest("Codes (OTP) templates use a fixed text set by Meta: make them in Meta's WhatsApp Manager. They appear here after the next sync.");
+  const c = await connOf(orgId, b.connection_id);
   const components = await buildComponents(c, b);
   const r = await createTemplate(c, { name: b.name, language: b.language, category: b.category, components });
   if (!r.ok || !r.json?.id) throw conflict(`Meta did not accept the template: ${r.error}`, 'META_REJECTED');

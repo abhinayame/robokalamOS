@@ -26,6 +26,8 @@ beforeAll(async () => {
       if (p[1] === 'message_templates' && req.method === 'POST') return send(200, { id: `55${++n}`, status: 'PENDING', category: body.category });
       if (p[1] === 'message_templates' && req.method === 'DELETE') return send(200, { success: true });
       if (p[1] === 'messages') return send(200, { messages: [{ id: `wamid.out.${++n}` }] });
+      if (p[1] === 'uploads' && req.method === 'POST') return send(200, { id: 'upload:sample1' });
+      if (p[0] === 'upload:sample1' && req.method === 'POST') return send(200, { h: '4::sample-handle' });
       if (p.length === 1) return send(200, { display_phone_number: '+91 90000 11111', verified_name: 'Robo Academy', quality_rating: 'GREEN', messaging_limit_tier: 'TIER_1K', name_status: 'APPROVED', code_verification_status: 'VERIFIED' });
       send(404, { error: { message: 'unknown' } });
     });
@@ -175,7 +177,9 @@ describe('messages on an organization\'s own number', () => {
     expect(sub.components.map((x: any) => x.type)).toEqual(['HEADER', 'BODY', 'FOOTER', 'BUTTONS']); expect(sub.components[1].example.body_text).toEqual([['Ravi', 'Saturday 10 am']]);
     // approval arrives by webhook
     await hook(`/api/webhooks/meta/c/${conn.id}`, { object: 'whatsapp_business_account', entry: [{ id: '666000111', changes: [{ field: 'message_template_status_update', value: { event: 'APPROVED', message_template_id: Number(c.body.data.meta_template_id), message_template_name: 'class_moved', reason: 'NONE' } }] }] }, 'admissions-secret-123456');
-    expect(await queryOne(`SELECT meta_status FROM whatsapp_templates WHERE meta_template_id = $1`, [c.body.data.meta_template_id])).toMatchObject({ meta_status: 'APPROVED' });
+    expect(await queryOne(`SELECT meta_status, status FROM whatsapp_templates WHERE meta_template_id = $1`, [c.body.data.meta_template_id])).toMatchObject({ meta_status: 'APPROVED', status: 'active' });   // usable straight away, no manual sync
+    const told = await query(`SELECT title, link FROM notifications WHERE org_id = $1 AND kind = 'engage.template'`, [w.orgId]);
+    expect(told.length).toBeGreaterThanOrEqual(1); expect(told[0]).toMatchObject({ title: 'Template class_moved (en) was approved by Meta ✅', link: '/engage/templates' });
     // send: approved only, values required, opted-out numbers refused, language from the template
     expect((await w.admin.post(`/api/engage/templates/${diwali.id}/send`, { to: '+919812345678', params: [] })).body.error.code).toBe('NOT_APPROVED');
     expect((await w.admin.post(`/api/engage/templates/${fee.id}/send`, { to: '+919812345678', params: ['Ravi'] })).status).toBe(400);
@@ -188,6 +192,66 @@ describe('messages on an organization\'s own number', () => {
     // deleted at Meta: no longer usable after the next sync
     templates = templates.filter((t) => t.id !== '902');
     expect((await w.admin.post('/api/engage/templates/sync', { connection_id: conn.id })).body.data.removed).toBeGreaterThanOrEqual(1);
+  });
+
+  it('follows pauses, reinstatements and category changes, and syncs pending templates in the background when a webhook is missed', async () => {
+    const make = async (name: string) => { const r = await w.admin.post('/api/engage/templates', { connection_id: conn.id, name, language: 'en', category: 'UTILITY', body: 'Hello {{1}}', examples: ['Ravi'] }); expect(r.status).toBe(201); return String(r.body.data.meta_template_id); };
+    const ev = (id: string, field: string, value: object) => hook(`/api/webhooks/meta/c/${conn.id}`, { object: 'whatsapp_business_account', entry: [{ id: '666000111', changes: [{ field, value: { message_template_id: Number(id), ...value } }] }] }, 'admissions-secret-123456');
+    const row = (id: string) => queryOne(`SELECT meta_status, status, category, rejection_reason FROM whatsapp_templates WHERE org_id = $1 AND meta_template_id = $2`, [w.orgId, id]);
+    const a = await make(`batch_update_${uniq()}`.toLowerCase());
+    await ev(a, 'message_template_status_update', { event: 'APPROVED', reason: 'NONE' }); expect(await row(a)).toMatchObject({ status: 'active' });
+    await ev(a, 'message_template_status_update', { event: 'PAUSED', reason: 'LOW_QUALITY' }); expect(await row(a)).toMatchObject({ meta_status: 'PAUSED', status: 'inactive', rejection_reason: 'LOW_QUALITY' });
+    await ev(a, 'message_template_status_update', { event: 'REINSTATED', reason: 'NONE' }); expect(await row(a)).toMatchObject({ meta_status: 'APPROVED', status: 'active', rejection_reason: null });
+    await ev(a, 'template_category_update', { previous_category: 'UTILITY', new_category: 'MARKETING' }); expect(await row(a)).toMatchObject({ category: 'MARKETING', status: 'active' });
+    // the other organization's copy is never touched by this number's webhooks
+    expect(await queryOne(`SELECT COUNT(*) AS n FROM whatsapp_templates WHERE org_id = $1 AND meta_template_id = $2`, [other.orgId, a])).toMatchObject({ n: 0 });
+
+    // a photo header: Meta first takes the sample file, then the template refers to it; codes templates are refused with a reason
+    (env as any).META_APP_ID = '123456';
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64'); calls = [];
+    const ph = await w.admin.post('/api/engage/templates', { connection_id: conn.id, name: `camp_poster_${uniq()}`.toLowerCase(), language: 'te', category: 'MARKETING', header: { format: 'IMAGE', sample_base64: png, mime: 'image/png' }, body: 'Summer robotics camp from {{1}}!', examples: ['1 May'] });
+    expect(ph.status, JSON.stringify(ph.body)).toBe(201);
+    expect(calls.find((x) => x.method === 'POST' && x.url.includes('/message_templates'))!.body.components[0]).toEqual({ type: 'HEADER', format: 'IMAGE', example: { header_handle: ['4::sample-handle'] } });
+    const otp = await w.admin.post('/api/engage/templates', { connection_id: conn.id, name: 'login_code', language: 'en', category: 'AUTHENTICATION', body: 'Your code is {{1}}', examples: ['123456'] });
+    expect(otp.status).toBe(400); expect(otp.body.error.message).toMatch(/WhatsApp Manager/);
+
+    // a webhook that never arrives: the background sync reads Meta for templates still waiting for review
+    const b = await make(`exam_notice_${uniq()}`.toLowerCase());
+    await exec(`UPDATE whatsapp_templates SET synced_at = DATE_SUB(NOW(3), INTERVAL 20 MINUTE) WHERE meta_template_id = $1`, [b]);
+    templates = [...templates, { id: b, name: 'exam_notice', language: 'en', status: 'REJECTED', category: 'UTILITY', components: [{ type: 'BODY', text: 'Hello {{1}}' }], rejected_reason: 'INVALID_FORMAT' }];
+    const { resetTemplateSync, runTemplateSyncOnce } = await import('../src/modules/engage/templates.js');
+    resetTemplateSync(); calls = [];
+    expect((await runTemplateSyncOnce()).synced).toBeGreaterThanOrEqual(1);
+    expect(calls.some((x) => x.method === 'GET' && x.url.includes('/666000111/message_templates'))).toBe(true);
+    expect(await row(b)).toMatchObject({ meta_status: 'REJECTED', status: 'inactive', rejection_reason: 'INVALID_FORMAT' });
+    const told = await query(`SELECT title, body FROM notifications WHERE org_id = $1 AND kind = 'engage.template' ORDER BY created_at DESC`, [w.orgId]);
+    expect(told.some((t: any) => /was rejected by Meta/.test(t.title) && /INVALID_FORMAT/.test(t.body))).toBe(true);
+    // nothing waiting and the full sync done recently: the next pass reads nothing from Meta
+    calls = []; await runTemplateSyncOnce(); expect(calls.filter((x) => x.url.includes('message_templates'))).toHaveLength(0);
+  });
+
+  it('every ready-made example on the New template form is accepted and follows Meta\'s wording rules', async () => {
+    const src = new URL('../../web/src/pages/templateExamples.ts', import.meta.url).href;   // the web form's own list (outside the server's rootDir)
+    const { TEMPLATE_EXAMPLES } = (await import(/* @vite-ignore */ src)) as { TEMPLATE_EXAMPLES: any[] };
+    expect(TEMPLATE_EXAMPLES.length).toBeGreaterThanOrEqual(15);
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64'); (env as any).META_APP_ID = '123456';
+    const seen = new Set<string>();
+    for (const e of TEMPLATE_EXAMPLES) {
+      const key = `${e.name}:${e.language}`; expect(seen.has(key), key).toBe(false); seen.add(key);
+      const vars = [...e.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+      expect(vars, e.key).toEqual(vars.map((_, i) => i + 1));                          // {{1}}, {{2}} … in order
+      expect(e.examples.length, e.key).toBe(vars.length);                               // a sample for each value
+      expect(e.body.trim(), e.key).not.toMatch(/^\{\{|\}\}$/);                         // Meta: not at the start or the end
+      expect(e.body, e.key).not.toMatch(/\}\}\s*\{\{/);                                 // Meta: no two values side by side
+      for (const b of e.buttons ?? []) expect(b.text.length, `${e.key} ${b.text}`).toBeLessThanOrEqual(25);
+      if (e.category === 'MARKETING') expect(e.footer, e.key).toMatch(/STOP/);
+      calls = [];
+      const header = e.header.kind === 'TEXT' ? { format: 'TEXT', text: e.header.text } : e.header.kind === 'NONE' ? null : { format: e.header.kind, sample_base64: png, mime: 'image/png' };
+      const r = await w.admin.post('/api/engage/templates', { connection_id: conn.id, name: `${e.name}_${uniq()}`.toLowerCase().slice(0, 500), language: e.language, category: e.category, header, body: e.body, examples: e.examples, footer: e.footer ?? null, buttons: e.buttons ?? [] });
+      expect(r.status, `${e.key}: ${JSON.stringify(r.body)}`).toBe(201);
+      const sent = calls.find((x) => x.method === 'POST' && x.url.includes('/message_templates'))!.body;
+      expect(sent.components.find((c: any) => c.type === 'BODY').example?.body_text?.[0] ?? [], e.key).toEqual(e.examples);
+    }
   });
 
   it('shows the overview from stored events only, for this organization only', async () => {
