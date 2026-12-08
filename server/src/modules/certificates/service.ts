@@ -16,6 +16,8 @@ export const fmtDate = (d: string | Date) => new Date(d).toLocaleDateString('en-
 export interface IssueArgs {
   orgId: string; orgName: string; design: any; learner: { id: string; full_name: string }; date: string; issuedBy: string | null;
   batch?: { id: string; name: string; course_name: string } | null; courseName?: string | null;
+  /** Phase 45: a participation certificate for a competition or event. */
+  eventId?: string | null;
 }
 /**
  * Give one learner one certificate. The wording, template and colors are frozen on the row, so editing a design later never changes
@@ -27,9 +29,9 @@ export async function issueCertificate(db: Db, a: IssueArgs): Promise<string | n
   const id = newId();
   for (let attempt = 0; ; attempt++) {
     try {
-      await exec(`INSERT INTO certificates (id, org_id, learner_id, batch_id, design_id, code, title, recipient_name, body, course_name, batch_name, signatory_name, signatory_title, issued_on, issued_by, template, accent)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
-        [id, a.orgId, a.learner.id, a.batch?.id ?? null, a.design.id, newCode(), a.design.title_text, a.learner.full_name, body, course || null, a.batch?.name ?? null, a.design.signatory_name, a.design.signatory_title, a.date, a.issuedBy, a.design.template ?? 'classic', a.design.accent ?? null], db);
+      await exec(`INSERT INTO certificates (id, org_id, learner_id, batch_id, design_id, code, title, recipient_name, body, course_name, batch_name, signatory_name, signatory_title, issued_on, issued_by, template, accent, event_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+        [id, a.orgId, a.learner.id, a.batch?.id ?? null, a.design.id, newCode(), a.design.title_text, a.learner.full_name, body, course || null, a.batch?.name ?? null, a.design.signatory_name, a.design.signatory_title, a.date, a.issuedBy, a.design.template ?? 'classic', a.design.accent ?? null, a.eventId ?? null], db);
       break;
     } catch (e: any) {
       if (e?.errno === 1062 && String(e.message).includes('uq_cert_code') && attempt < 5) continue;

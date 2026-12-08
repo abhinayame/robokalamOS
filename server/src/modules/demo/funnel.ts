@@ -157,6 +157,7 @@ export async function runBookingNudgeOnce() {
 
 export async function runDemoFunnelOnce() {
   await runBookingNudgeOnce().catch((e) => logger.error({ err: e }, 'demo funnel: unpaid-seat reminders failed'));
+  await (await import('../events/index.js')).runEventsOnce().catch((e) => logger.error({ err: e }, 'events: worker failed'));   // Phase 45
   const due = await query(`SELECT id, org_id, learner_id, provider_link_id FROM demo_bookings WHERE status = 'pending_payment' AND hold_expires_at < NOW(3) ORDER BY hold_expires_at LIMIT 100`);
   const out = { checked: due.length, paid: 0, released: 0 };
   const provider = getPaymentProvider();

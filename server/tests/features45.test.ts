@@ -7,6 +7,7 @@ import { processInbound } from '../src/modules/comms/inbound.js';
 import { setProvider, setSessionSender, type SendInput, type SessionMessage } from '../src/modules/comms/aisensy.js';
 import { setPaymentProvider, type LinkInput, type LinkResult, type PaymentProvider, type SubInput, type SubResult } from '../src/modules/fees/razorpay.js';
 import { runBookingNudgeOnce } from '../src/modules/demo/funnel.js';
+import { runEventsOnce } from '../src/modules/events/index.js';
 import { setMediaFetcher } from '../src/modules/bots/media.js';
 import { setAiRunner } from '../src/lib/ai.js';
 
@@ -301,5 +302,87 @@ describe('F5 changing plans on WhatsApp', () => {
   it('plain words about other things are left for the bots', async () => {
     const m = mobile(); await wa(m, 'what are the fees for robotics?');
     expect(msgs(m).some((x) => x.type === 'list' && /miss|new time/i.test(x.body))).toBe(false);
+  });
+});
+
+describe('F6 competitions and events', () => {
+  let ev: any; let slug = ''; let design = '';
+  const body = (extra: object = {}) => ({ title: `Robo League ${uniq()}`, kind: 'competition', venue: 'Main hall', starts_at: iso(20), ends_at: iso(24), fee: 500, team_min: 1, team_max: 3, capacity: 2, grade_min: 4, grade_max: 9, status: 'open', ...extra });
+  beforeAll(async () => {
+    slug = (await w.admin.get('/api/organizations/current')).body.data.slug;
+    design = (await w.admin.post('/api/certificates/designs', { name: `Participation ${uniq()}`, title_text: 'Certificate of Participation', body_text: 'took part in {course_name} on {date}.' })).body.data.id;
+  });
+  it('creates an event with checked fields', async () => {
+    expect((await w.admin.post('/api/events', body({ team_min: 3, team_max: 2 }))).status).toBe(400);
+    const r = await w.admin.post('/api/events', body({ certificate_design_id: design }));
+    expect(r.status).toBe(201); ev = r.body.data;
+    expect(ev).toMatchObject({ fee: 500, team_max: 3, status: 'open', certificate_design_id: design });
+    const list = (await w.admin.get('/api/events')).body.data;
+    expect(list.items.find((x: any) => x.id === ev.id)).toMatchObject({ teams: 0 });
+  });
+  it('a family registers a team on the public page, reusing existing children, and pays through Razorpay', async () => {
+    const pub = await request(app).get(`/api/public/events/${slug}/${ev.slug}`);
+    expect(pub.status).toBe(200); expect(pub.body.data.event).toMatchObject({ open: true, places_left: 2, fee: 500 });
+    const pm = mobile();
+    const kid = await newLearner(w, { full_name: 'Asha League', parent: { full_name: 'League Parent', mobile: pm } });
+    const r = await request(app).post(`/api/public/events/${slug}/${ev.slug}/register`).send({ team_name: 'Bolt Bots', parent_name: 'League Parent', mobile: pm, members: [{ name: 'Asha League', grade: 6 }, { name: 'Ravi League', grade: 7 }] });
+    expect(r.status, JSON.stringify(r.body)).toBe(201); expect(r.body.data).toMatchObject({ status: 'pending_payment', amount: 500 }); expect(r.body.data.pay_url).toMatch(/rzp\.io/);
+    const team = await queryOne(`SELECT * FROM comp_teams WHERE event_id = $1 AND name = 'Bolt Bots'`, [ev.id]);
+    const members = await query(`SELECT learner_id FROM comp_members WHERE team_id = $1`, [team!.id]);
+    expect(members.map((m) => m.learner_id)).toContain(kid.id);                                   // not a second Asha
+    expect(Number((await queryOne(`SELECT COUNT(*) AS n FROM learners WHERE org_id = $1 AND full_name = 'Asha League'`, [w.orgId]))!.n)).toBe(1);
+    // the same child cannot be in two teams; a grade outside the band is refused
+    expect((await request(app).post(`/api/public/events/${slug}/${ev.slug}/register`).send({ team_name: 'Other', parent_name: 'League Parent', mobile: pm, members: [{ name: 'Asha League', grade: 6 }] })).body.error.code).toBe('ALREADY_IN_TEAM');
+    expect((await request(app).post(`/api/public/events/${slug}/${ev.slug}/register`).send({ team_name: 'Tiny', parent_name: 'P', mobile: mobile(), members: [{ name: 'Small One', grade: 1 }] })).status).toBe(400);
+    // paid only when Razorpay says so
+    expect((await hook({ event: 'payment_link.paid', payload: { payment_link: { entity: { id: team!.provider_link_id, amount_paid: 50000, status: 'paid' } }, payment: { entity: { id: `pay_${uniq()}`, amount: 50000, method: 'upi' } } } })).body.data.outcome).toBe('event_paid');
+    const after = await queryOne(`SELECT status, payment_status, payment_id FROM comp_teams WHERE id = $1`, [team!.id]);
+    expect(after).toMatchObject({ status: 'registered', payment_status: 'paid' });
+    const pay = await queryOne(`SELECT amount, unallocated_amount, note FROM payments WHERE id = $1`, [after!.payment_id]);
+    expect(Number(pay!.amount)).toBe(500); expect(pay!.note).toContain('Event:');
+  });
+  it('fills up at its capacity, and an unpaid place is given back after the hold', async () => {
+    const r = await request(app).post(`/api/public/events/${slug}/${ev.slug}/register`).send({ team_name: 'Late Bots', parent_name: 'Late Parent', mobile: mobile(), members: [{ name: 'Late Kid', grade: 5 }] });
+    expect(r.status).toBe(201);
+    const full = await request(app).post(`/api/public/events/${slug}/${ev.slug}/register`).send({ team_name: 'Third', parent_name: 'Third Parent', mobile: mobile(), members: [{ name: 'Third Kid', grade: 5 }] });
+    expect(full.body.error.code).toBe('FULL');
+    await exec(`UPDATE comp_teams SET created_at = DATE_SUB(NOW(3), INTERVAL 50 MINUTE) WHERE event_id = $1 AND name = 'Late Bots'`, [ev.id]);
+    await runEventsOnce();
+    expect(await queryOne(`SELECT status FROM comp_teams WHERE event_id = $1 AND name = 'Late Bots'`, [ev.id])).toMatchObject({ status: 'cancelled' });
+    expect((await request(app).get(`/api/public/events/${slug}/${ev.slug}`)).body.data.event.places_left).toBe(1);
+  });
+  it('staff add a team, take money at the desk, record a result and issue participation certificates once', async () => {
+    const a = await newLearner(w, { full_name: 'Desk One' }); const b = await newLearner(w, { full_name: 'Desk Two' });
+    const t = await w.admin.post(`/api/events/${ev.id}/teams`, { name: 'Desk Bots', learner_ids: [a.id, b.id] });
+    expect(t.status).toBe(201); expect(t.body.data.status).toBe('registered');
+    const paid = await w.admin.post(`/api/events/teams/${t.body.data.id}/paid`, { method: 'cash' });
+    expect(paid.status).toBe(200); expect(paid.body.data.receipt_no).toMatch(/-RCT-/);
+    expect((await w.admin.post(`/api/events/teams/${t.body.data.id}/paid`, { method: 'cash' })).status).toBe(409);
+    expect((await w.admin.put(`/api/events/teams/${t.body.data.id}/result`, { result: 'Winner' })).status).toBe(200);
+    const c = await w.admin.post(`/api/events/${ev.id}/certificates`, {});
+    expect(c.status).toBe(200); expect(c.body.data.issued).toBe(4);                              // Bolt Bots (2) + Desk Bots (2)
+    expect((await w.admin.post(`/api/events/${ev.id}/certificates`, {})).body.data.issued).toBe(0);
+    const d = (await w.admin.get(`/api/events/${ev.id}`)).body.data;
+    expect(d.event.status).toBe('done');
+    expect(d.teams.find((x: any) => x.name === 'Desk Bots')).toMatchObject({ result: 'Winner', payment_status: 'paid' });
+    expect(d.teams.find((x: any) => x.name === 'Desk Bots').members.every((m: any) => /^RKC-/.test(m.certificate_code))).toBe(true);
+    // the same design for another event gives the same child a second certificate
+    const ev2 = (await w.admin.post('/api/events', body({ fee: 0, certificate_design_id: design }))).body.data;
+    await w.admin.post(`/api/events/${ev2.id}/teams`, { name: 'Again', learner_ids: [a.id] });
+    expect((await w.admin.post(`/api/events/${ev2.id}/certificates`, {})).body.data.issued).toBe(1);
+  });
+  it('reminds registered teams the day before, once', async () => {
+    const ev3 = (await w.admin.post('/api/events', body({ fee: 0, starts_at: iso(10), ends_at: iso(12) }))).body.data;
+    const pm = mobile(); await wa(pm, 'hi');
+    const k = await newLearner(w, { full_name: 'Remind Kid' });
+    await w.admin.post(`/api/events/${ev3.id}/teams`, { name: 'Remind Bots', learner_ids: [k.id], contact_name: 'R P', contact_phone: `+91${pm}` });
+    await runEventsOnce();
+    expect(last(pm).text).toMatch(/^Reminder: team Remind Bots is registered for Robo League/);
+    const n = msgs(pm).length; await runEventsOnce(); expect(msgs(pm).length).toBe(n);
+  });
+  it('keeps events private to the organization', async () => {
+    const other = await buildWorld();
+    expect((await other.admin.get(`/api/events/${ev.id}`)).status).toBe(404);
+    expect((await request(app).get(`/api/public/events/${slug}/no-such-event`)).status).toBe(404);
   });
 });

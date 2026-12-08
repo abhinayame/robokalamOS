@@ -34,6 +34,7 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
       if (event === 'payment_link.paid' && link?.id && pay?.id) {
         const l = await queryOne(`SELECT id, org_id, learner_id, installment_ids, status FROM payment_links WHERE provider = 'razorpay' AND provider_link_id = $1 FOR UPDATE`, [String(link.id)], db);
         if (!l) outcome = (await applyDemoPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method })) ?? (await applyEnrolPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method }))
+          ?? (await (await import('../events/index.js')).applyEventPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || 0, method: pay.method }))   // Phase 45: an event team
           ?? (await (await import('../engage/shop/index.js')).applyServerLinkPaid(String(link.id), { id: String(pay.id), amount: Number(pay.amount) || 0 })) ?? 'unmatched';   // Phase 43: an Engage order   // a paid demo seat (Phase 24)
         else if (l.status === 'paid') outcome = 'duplicate';
         else {
@@ -49,6 +50,7 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
         await exec(`UPDATE payment_links SET status = $2 WHERE provider = 'razorpay' AND provider_link_id = $1 AND status = 'created'`, [String(link.id), event.endsWith('expired') ? 'expired' : 'cancelled'], db);
         await expireDemoLink(db, String(link.id));
         await expireEnrolLink(db, String(link.id));
+        await (await import('../events/index.js')).expireEventLink(db, String(link.id));
         outcome = 'applied';
       }
       await exec(`UPDATE webhook_events SET outcome = $1 WHERE provider = 'razorpay' AND event_key = $2`, [outcome, key], db);
