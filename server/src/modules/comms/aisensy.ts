@@ -6,7 +6,16 @@ import { normalizeMobile } from '../../lib/phone.js';
  * AiSensy WhatsApp, backend only. The API key is read from the environment, sent only to AiSensy,
  * and never logged, returned, or stored.
  */
-export interface SendInput { destination: string; campaignName: string; userName: string; templateParams: string[]; language?: string | null }
+export interface SendInput { destination: string; campaignName: string; userName: string; templateParams: string[]; language?: string | null;
+  /** Phase 45: an AUTHENTICATION template's one-time code, also filled into its copy-code button. */
+  codeButton?: string | null }
+/** The body (and, for a one-time code, the copy-code button) of a template message. */
+const templateComponents = (m: SendInput, fmt: (v: string) => string) => {
+  const c: any[] = [];
+  if (m.templateParams.length) c.push({ type: 'body', parameters: m.templateParams.map((t) => ({ type: 'text', text: fmt(t) })) });
+  if (m.codeButton) c.push({ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: m.codeButton }] });
+  return c;
+};
 export type SendResult =
   | { ok: true; providerId: string | null; via?: string }
   | { ok: false; retriable: boolean; code: string; message: string; via?: string };
@@ -66,8 +75,8 @@ const metaText = (v: string) => (v.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, 
 export class MetaProvider implements WhatsAppProvider {
   async send(m: SendInput): Promise<SendResult> {
     if (!(env.META_WA_TOKEN && env.META_PHONE_NUMBER_ID)) return { ok: false, retriable: false, code: 'NOT_CONFIGURED', message: 'WhatsApp is not configured.' };
-    const template: any = { name: m.campaignName, language: { code: env.META_TEMPLATE_LANGUAGE } };
-    if (m.templateParams.length) template.components = [{ type: 'body', parameters: m.templateParams.map((t) => ({ type: 'text', text: metaText(t) })) }];
+    const template: any = { name: m.campaignName, language: { code: m.language || env.META_TEMPLATE_LANGUAGE } };
+    const comps = templateComponents(m, metaText); if (comps.length) template.components = comps;
     let res: Response;
     try {
       res = await fetch(`${env.META_API_BASE}/${env.META_API_VERSION}/${env.META_PHONE_NUMBER_ID}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.META_WA_TOKEN}` }, body: JSON.stringify({ messaging_product: 'whatsapp', to: m.destination, type: 'template', template }), signal: AbortSignal.timeout(15_000) });
@@ -129,7 +138,7 @@ class RoutingProvider implements WhatsAppProvider {
     const c = hooks ? await hooks.resolve(m.destination, false) : null;
     if (!c) return this.fallback.send(m);
     const template: any = { name: m.campaignName, language: { code: m.language || env.META_TEMPLATE_LANGUAGE } };
-    if (m.templateParams.length) template.components = [{ type: 'body', parameters: m.templateParams.map((t) => ({ type: 'text', text: metaText(t) })) }];
+    const comps = templateComponents(m, metaText); if (comps.length) template.components = comps;
     return hooks!.send(c, m.destination, { type: 'template', template });
   }
 }

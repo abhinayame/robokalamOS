@@ -2,9 +2,9 @@ import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { exec, query, queryOne } from '../src/db/pool.js';
-import { app, buildWorld, mobile, newLearner, uniq, type World } from './helpers.js';
+import { PASSWORD, app, buildWorld, client, login, mobile, newLearner, uniq, type World } from './helpers.js';
 import { processInbound } from '../src/modules/comms/inbound.js';
-import { setSessionSender, type SessionMessage } from '../src/modules/comms/aisensy.js';
+import { setProvider, setSessionSender, type SendInput, type SessionMessage } from '../src/modules/comms/aisensy.js';
 import { setPaymentProvider, type LinkInput, type LinkResult, type PaymentProvider, type SubInput, type SubResult } from '../src/modules/fees/razorpay.js';
 import { runBookingNudgeOnce } from '../src/modules/demo/funnel.js';
 import { setMediaFetcher } from '../src/modules/bots/media.js';
@@ -194,5 +194,55 @@ describe('F3 payment screenshots', () => {
     expect((await w.admin.post(`/api/fees/proofs/${p.id}/reject`, { note: 'x' })).status).toBe(400);
     const r = await w.admin.post(`/api/fees/proofs/${p.id}/reject`, { note: 'The screenshot shows a failed payment.', tell_family: true });
     expect(r.body.data.status).toBe('rejected'); expect(last(m).text).toContain('could not find this payment');
+  });
+});
+
+describe('F4 sign in with a WhatsApp code', () => {
+  const tpl: SendInput[] = [];
+  let pm = ''; let parentEmail = '';
+  beforeAll(async () => {
+    setProvider({ send: async (m) => { tpl.push(m); return { ok: true, providerId: 'tpl' }; } });
+    pm = mobile();
+    const kid = await newLearner(w, { full_name: 'Code Kid', parent: { full_name: 'Code Parent', mobile: pm, email: `cp-${uniq()}@fam.test` }, batch_ids: [w.batches.roboA] });
+    const parentId = (await w.admin.get(`/api/learners/${kid.id}`)).body.data.parents[0].id;
+    parentEmail = (await w.admin.post(`/api/parents/${parentId}/login`, { password: PASSWORD })).body.data.email;
+  });
+  afterAll(() => setProvider(null));
+  const ask = (m: string) => request(app).post('/api/auth/wa-code/request').send({ mobile: m });
+  const verify = (m: string, code: string) => request(app).post('/api/auth/wa-code/verify').send({ mobile: m, code });
+  it('is off until an admin names the AUTHENTICATION template', async () => {
+    expect((await ask(`+91${pm}`)).body.data.sent).toBe(true);           // same answer, but nothing is sent
+    expect(tpl).toHaveLength(0);
+    const bad = await w.admin.put('/api/organizations/current/sign-in', { wa_login_enabled: true, wa_otp_template: null });
+    expect(bad.status).toBe(400);
+    const r = await w.admin.put('/api/organizations/current/sign-in', { wa_login_enabled: true, wa_otp_template: 'login_code', wa_otp_language: 'en' });
+    expect(r.status).toBe(200); expect(r.body.data).toMatchObject({ wa_login_enabled: true, wa_otp_template: 'login_code' });
+    expect((await request(app).get('/api/auth/capabilities')).body.data.whatsapp_code).toBe(true);
+  });
+  it('sends a 6-digit code with the copy-code button, and signs the parent in with the normal session', async () => {
+    expect((await ask(`+91${pm}`)).status).toBe(200);
+    const t = tpl.at(-1)!;
+    expect(t).toMatchObject({ destination: `+91${pm}`, campaignName: 'login_code', language: 'en' });
+    const code = t.templateParams[0]!; expect(code).toMatch(/^\d{6}$/); expect(t.codeButton).toBe(code);
+    const wrong = code === '000000' ? '111111' : '000000';
+    expect((await verify(`+91${pm}`, wrong)).status).toBe(401);
+    const ok = await verify(pm, code);                                         // without +91 works too
+    expect(ok.status).toBe(200); expect(ok.body.data.user.email).toBe(parentEmail); expect(ok.body.data.user.roles).toContain('parent');
+    const me = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${ok.body.data.access_token}`);
+    expect(me.status).toBe(200);
+    expect((await verify(pm, code)).status).toBe(401);                         // used once only
+  });
+  it('locks a code after 5 wrong tries, limits codes per number, and never works for staff', async () => {
+    await exec(`DELETE FROM login_codes WHERE phone = $1`, [`+91${pm}`]);
+    await ask(pm); const code = tpl.at(-1)!.templateParams[0]!;
+    for (let i = 0; i < 5; i++) await verify(pm, code === '123456' ? '654321' : '123456');
+    expect((await verify(pm, code)).status).toBe(401);
+    await ask(pm); await ask(pm);
+    expect((await ask(pm)).status).toBe(429);
+    // a staff member with the same kind of number gets nothing
+    const sm = mobile(); const n = tpl.length;
+    await w.admin.post('/api/users', { full_name: 'Staff Mobile', email: `sm-${uniq()}@test.dev`, mobile: `+91${sm}`, password: PASSWORD, roles: [{ role: 'teacher' }] });
+    expect((await ask(sm)).body.data.sent).toBe(true);
+    expect(tpl.length).toBe(n);
   });
 });

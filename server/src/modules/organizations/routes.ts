@@ -99,6 +99,25 @@ router.patch('/current', requireOrg, requirePerm('org:manage'), wrap(async (req,
   ok(res, next);
 }));
 
+// Phase 45: parents and learners may sign in with a WhatsApp code (needs an approved AUTHENTICATION template); the unpaid-seat reminder delay
+router.get('/current/sign-in', requireOrg, requirePerm('org:manage'), wrap(async (req, res) => {
+  ok(res, await queryOne(`SELECT wa_login_enabled, wa_otp_template, wa_otp_language, demo_nudge_minutes FROM organizations WHERE id = $1`, [req.orgId]));
+}));
+router.put('/current/sign-in', requireOrg, requirePerm('org:manage'), wrap(async (req, res) => {
+  const b = parse(z.object({
+    wa_login_enabled: z.boolean(),
+    wa_otp_template: z.string().trim().regex(/^[a-z0-9_]{1,120}$/, 'Use the template name exactly as in WhatsApp Manager (lowercase letters, numbers and _).').nullable(),
+    wa_otp_language: z.string().trim().regex(/^[a-z]{2}(_[A-Z]{2})?$/, 'A language code such as en or en_US.').default('en'),
+    demo_nudge_minutes: z.number().int().min(0).max(60).optional(),
+  }).refine((v) => !v.wa_login_enabled || !!v.wa_otp_template, { message: 'Enter the AUTHENTICATION template name to switch WhatsApp sign-in on.', path: ['wa_otp_template'] }), req.body);
+  const prev = await queryOne(`SELECT wa_login_enabled, wa_otp_template, wa_otp_language, demo_nudge_minutes FROM organizations WHERE id = $1`, [req.orgId]);
+  await exec(`UPDATE organizations SET wa_login_enabled = $2, wa_otp_template = $3, wa_otp_language = $4, demo_nudge_minutes = COALESCE($5, demo_nudge_minutes) WHERE id = $1`,
+    [req.orgId, b.wa_login_enabled, b.wa_otp_template, b.wa_otp_language, b.demo_nudge_minutes ?? null]);
+  const next = await queryOne(`SELECT wa_login_enabled, wa_otp_template, wa_otp_language, demo_nudge_minutes FROM organizations WHERE id = $1`, [req.orgId]);
+  await audit({ orgId: req.orgId!, actor: req.user, action: 'organization.sign_in_updated', entityType: 'organization', entityId: req.orgId, previous: prev, next, req });
+  ok(res, next);
+}));
+
 router.patch('/:id/status', requireSuperAdmin, wrap(async (req, res) => {
   const id = parse(uuid, req.params.id);
   const { status } = parse(z.object({ status: z.enum(['active', 'suspended', 'archived']) }), req.body);
