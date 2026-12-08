@@ -103,7 +103,7 @@ export async function noteIncoming(orgId: string, m: Incoming) {
   { const { emit } = await import('../engage/workflows.js');   // Phase 41: workflows can start from (or wait for) a message
     if (first) await emit(orgId, 'contact.created', m.phone, { source: channelOf(m.phone) });
     await emit(orgId, 'message.received', m.phone, { text: String(m.text).slice(0, 500) }); }
-  return { first, paused: !!c?.paused };
+  return { first, paused: !!c?.paused, mediaId };
 }
 /** Phase 37: a photo or file with no words goes to the team (no bot answers it); the person the chat is assigned to gets a push. */
 export async function mediaForTeam(orgId: string, phone: string, what: string) {

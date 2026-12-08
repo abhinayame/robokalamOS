@@ -13,6 +13,7 @@ import { fromPaise, rupees, toPaise, todayIn } from './money.js';
 import { getPaymentProvider, isConfigured, isWebhookConfigured } from './razorpay.js';
 import { createPayLink } from './paylinks.js';
 import { autopayRouter } from './autopay.js';
+import { proofsRouter } from './proofs.js';
 import { editPayment, setFeeDiscount, voidPayment, checkDiscountAllowed } from './adjust.js';
 import { RECEIPT_TEMPLATES, drawReceipt, loadReceiptData, newReceiptDoc, receiptFileName, sampleReceipt } from './receipt.js';
 import { METHODS, applyPayment, assignPlan, learnerLedger, loadPayment, orgInfo, refundPayment } from './service.js';
@@ -385,5 +386,6 @@ router.post('/pay-links', limit('paylink', 20), requireAnyPerm('payment:record',
 }));
 
 router.use(autopayRouter);             // Phase 45: fee autopay (Razorpay Subscriptions)
+router.use(proofsRouter);              // Phase 45: payment screenshots from WhatsApp, checked by a person
 
 export default router;

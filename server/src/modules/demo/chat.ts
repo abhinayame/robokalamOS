@@ -170,6 +170,9 @@ export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: bool
     // Phase 43: a submitted WhatsApp form is kept as answered; a cart from the WhatsApp catalog becomes an order (even while a person handles the chat)
     if (m.replyId?.startsWith('form:')) await (await import('../engage/forms.js')).recordForm(o.id, e164, m.replyId, m.text);
     if (m.replyId === 'order:cart' && await (await import('../engage/shop/index.js')).handleCart(o, e164, m.text)) return { handled: true, replied: true, orgId: o.id };
+    // Phase 45: a payment screenshot goes to the accounts queue (read by AI when set up); a person always confirms it, never the bot
+    const proof = m.media?.kind === 'image' && note.mediaId ? await (await import('../fees/proofs.js')).takeProof(o, e164, m.text, note.mediaId, m.media).catch((e) => { logger.warn({ err: e }, 'payment proof not kept'); return null; }) : null;
+    if (proof && !note.paused) { await reply(e164, { type: 'text', text: proof }); return { handled: true, replied: true, orgId: o.id }; }
     if (note.paused) return { handled: false, replied: false, orgId: o.id };                 // a person is handling this chat
     if (m.mediaOnly) { await bots.mediaForTeam(o.id, e164, m.text); return { handled: true, replied: false, orgId: o.id }; }   // Phase 37: a photo with no words is for the team
     // "I paid": tell them it is being checked (5–10 minutes), or that it is confirmed once the payment provider has confirmed it

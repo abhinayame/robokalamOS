@@ -7,6 +7,8 @@ import { processInbound } from '../src/modules/comms/inbound.js';
 import { setSessionSender, type SessionMessage } from '../src/modules/comms/aisensy.js';
 import { setPaymentProvider, type LinkInput, type LinkResult, type PaymentProvider, type SubInput, type SubResult } from '../src/modules/fees/razorpay.js';
 import { runBookingNudgeOnce } from '../src/modules/demo/funnel.js';
+import { setMediaFetcher } from '../src/modules/bots/media.js';
+import { setAiRunner } from '../src/lib/ai.js';
 
 class FakeRazorpay implements PaymentProvider {
   links: LinkInput[] = []; subs: SubInput[] = []; cancelled: string[] = []; n = 0;
@@ -32,7 +34,7 @@ beforeAll(async () => {
   w = await buildWorld();
   await w.admin.put('/api/demo/settings', { enabled: true });
 });
-afterAll(async () => { setSessionSender(null); setPaymentProvider(null); });
+afterAll(async () => { setSessionSender(null); setPaymentProvider(null); setMediaFetcher(null as any); setAiRunner(null); });
 
 describe('F1 fee autopay', () => {
   let learner: any; let auto: any;
@@ -117,5 +119,80 @@ describe('F2 unpaid booking reminder', () => {
     await runBookingNudgeOnce();
     expect(msgs(m).some((x) => /still held/.test(x.text ?? ''))).toBe(false);
     await exec(`UPDATE organizations SET demo_nudge_minutes = 10 WHERE id = $1`, [w.orgId]);
+  });
+});
+
+describe('F3 payment screenshots', () => {
+  let aiAnswer: any = null;
+  const img = (digits: string, caption = '') => wa(digits, caption || '[media]', { media: { kind: 'image', id: `img-${uniq()}`, mime: 'image/jpeg', caption: caption || null }, mediaOnly: !caption });
+  const proofs = async (status = 'new') => (await w.admin.get(`/api/fees/proofs?status=${status}`)).body.data;
+  let m = ''; let learnerId = '';
+  beforeAll(async () => {
+    setMediaFetcher(async () => ({ data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]), mime: 'image/jpeg' }));
+    setAiRunner((async () => aiAnswer) as any);
+    const slot = (await w.admin.post('/api/demo/slots', { title: 'Paid Proof Lab', starts_at: iso(70), ends_at: iso(72), capacity: 4, price: 199 })).body.data.id;
+    m = mobile(); await wa(m, 'hello');
+    const slug = (await w.admin.get('/api/organizations/current')).body.data.slug;
+    expect((await request(app).post(`/api/public/demo/${slug}/book`).send({ slot_id: slot, child_name: `Proof ${uniq()}`, parent_name: 'Priya S', mobile: m, grade: 5 })).status).toBe(201);
+    learnerId = (await queryOne(`SELECT learner_id FROM demo_bookings WHERE slot_id = $1`, [slot]))!.learner_id;
+  });
+  it('keeps a payment screenshot for the accounts team with what the AI read, and only says it is being checked', async () => {
+    aiAnswer = { is_payment: true, status_shown: 'success', amount: 199, reference: '4321 9876 5555', paid_at: '8 Dec 2026, 6:10 pm', payee: 'Robokalam' };
+    await img(m, 'paid');
+    expect(last(m).text).toContain('received your payment screenshot');
+    expect(last(m).text).not.toMatch(/✅|confirmed\./);
+    const q = await proofs();
+    const p = q.items.find((x: any) => x.phone === `+91${m}`);
+    expect(p).toMatchObject({ status: 'new', read_status: 'read', read_reference: '432198765555', learner_id: learnerId, has_image: true });
+    expect(Number(p.read_amount)).toBe(199);
+    const pic = await w.admin.get(`/api/fees/proofs/${p.id}/image`);
+    expect(pic.status).toBe(200); expect(pic.headers['content-type']).toBe('image/jpeg');
+    // the same screenshot again is not a second item
+    await img(m, 'payment done');
+    expect(last(m).text).toContain('already have this payment screenshot');
+    expect((await proofs()).items.filter((x: any) => x.phone === `+91${m}`)).toHaveLength(1);
+  });
+  it('ignores ordinary photos: from a number with nothing to pay, or when the AI sees it is not a payment', async () => {
+    const stranger = mobile(); await wa(stranger, 'hi');
+    aiAnswer = { is_payment: true, status_shown: 'success', amount: 500, reference: 'X1', paid_at: null, payee: null };
+    await img(stranger);
+    aiAnswer = { is_payment: false, status_shown: 'unknown', amount: null, reference: null, paid_at: null, payee: null };
+    await img(m);
+    const mine = (await proofs()).items.filter((x: any) => x.phone === `+91${stranger}` || x.phone === `+91${m}`);
+    expect(mine).toHaveLength(1);
+  });
+  it('a person records it only after ticking that the money is in the bank; the family then gets the receipt number', async () => {
+    const p = (await proofs()).items.find((x: any) => x.phone === `+91${m}`);
+    const body = { learner_id: learnerId, amount: 199, reference: '432198765555', paid_on: new Date().toISOString().slice(0, 10), method: 'upi' };
+    expect((await w.admin.post(`/api/fees/proofs/${p.id}/record`, body)).status).toBe(400);
+    const r = await w.admin.post(`/api/fees/proofs/${p.id}/record`, { ...body, checked_with_bank: true });
+    expect(r.status).toBe(201); expect(r.body.data).toMatchObject({ status: 'recorded', whatsapp_sent: true });
+    expect(last(m).text).toMatch(/✅ Payment of ₹199(\.00)? received and checked\. Receipt .+-RCT-/);
+    expect((await w.admin.post(`/api/fees/proofs/${p.id}/record`, { ...body, checked_with_bank: true })).status).toBe(409);
+    const pay = await queryOne(`SELECT reference, provider, note FROM payments WHERE id = $1`, [r.body.data.payment_id]);
+    expect(pay).toMatchObject({ reference: '432198765555', provider: 'manual' });
+  });
+  it('a second screenshot of a payment already recorded is matched to it, not recorded twice', async () => {
+    aiAnswer = { is_payment: true, status_shown: 'success', amount: 199, reference: '432198765555', paid_at: null, payee: null };
+    await exec(`UPDATE payment_proofs SET read_reference = CONCAT(read_reference, 'old') WHERE phone = $1`, [`+91${m}`]);   // pretend it is another picture
+    await img(m, 'I have paid');
+    const p = (await proofs()).items.find((x: any) => x.phone === `+91${m}`);
+    const matches = (await w.admin.get(`/api/fees/proofs/${p.id}/matches`)).body.data;
+    expect(matches[0]).toMatchObject({ same_reference: true, confirmed_by: 'Recorded by staff' });
+    const dup = await w.admin.post(`/api/fees/proofs/${p.id}/record`, { learner_id: learnerId, amount: 199, reference: '432198765555', paid_on: new Date().toISOString().slice(0, 10), checked_with_bank: true });
+    expect(dup.status).toBe(409); expect(dup.body.error.code).toBe('DUPLICATE_REFERENCE');
+    const mt = await w.admin.post(`/api/fees/proofs/${p.id}/match`, { payment_id: matches[0].id });
+    expect(mt.status).toBe(200); expect(mt.body.data.status).toBe('matched');
+  });
+  it('can be rejected with a reason, and other organizations cannot see it', async () => {
+    aiAnswer = { is_payment: true, status_shown: 'failed', amount: 199, reference: 'FAIL-777', paid_at: null, payee: null };
+    await img(m, 'paid');
+    const p = (await proofs()).items.find((x: any) => x.read_reference === 'FAIL-777');
+    expect(p.read_status).toBe('unclear'); expect(p.note).toContain('failed');
+    const other = await buildWorld();
+    expect((await other.admin.get(`/api/fees/proofs/${p.id}/image`)).status).toBe(404);
+    expect((await w.admin.post(`/api/fees/proofs/${p.id}/reject`, { note: 'x' })).status).toBe(400);
+    const r = await w.admin.post(`/api/fees/proofs/${p.id}/reject`, { note: 'The screenshot shows a failed payment.', tell_family: true });
+    expect(r.body.data.status).toBe('rejected'); expect(last(m).text).toContain('could not find this payment');
   });
 });
