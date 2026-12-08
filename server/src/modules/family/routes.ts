@@ -1,3 +1,4 @@
+import { whatsappNumber } from '../../lib/waNumber.js';
 import { Router } from 'express';
 import PDFDocument from 'pdfkit';
 import { z } from 'zod';
@@ -111,7 +112,7 @@ async function kidView(f: Family, k: any) {
 export const publicFamily = Router();
 publicFamily.get('/home/:token', limit('parent home', 60), wrap(async (req, res) => {
   const f = await family(String(req.params.token));
-  const phone = String(f.support_phone ?? '').replace(/\D/g, '');
+  const phone = String((await whatsappNumber(f.org_id, f.support_phone)) ?? '').replace(/\D/g, '');
   const { isConfigured } = await import('../fees/razorpay.js');
   res.set('Cache-Control', 'no-store');
   ok(res, {
@@ -349,7 +350,10 @@ export async function familyCandidates(rule: RuleLike, tz: string, base: Record<
 /** For the WhatsApp "home" bot action: the family page link for a registered number. */
 export async function homeMessage(orgId: string, phone: string) {
   const p = await queryOne(`SELECT pa.id, pa.full_name FROM parents pa WHERE pa.org_id = $1 AND pa.mobile = $2 AND pa.deleted_at IS NULL
-      AND EXISTS (SELECT 1 FROM learner_parents lp JOIN learners l ON l.id = lp.learner_id AND l.deleted_at IS NULL WHERE lp.parent_id = pa.id) LIMIT 1`, [orgId, phone]);
+      AND EXISTS (SELECT 1 FROM learner_parents lp JOIN learners l ON l.id = lp.learner_id AND l.deleted_at IS NULL WHERE lp.parent_id = pa.id) LIMIT 1`, [orgId, phone])
+    // the learner's own number counts too: the page of that learner's main parent
+    ?? await queryOne(`SELECT pa.id, pa.full_name FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id AND pa.deleted_at IS NULL
+      WHERE l.org_id = $1 AND l.mobile = $2 AND l.deleted_at IS NULL ORDER BY lp.is_primary DESC, pa.id LIMIT 1`, [orgId, phone]);
   if (!p) return null;
   return `🏠 Hi ${first(p.full_name)}! Your family page has classes, attendance, fees, report cards, leave and make-up classes:\n\n${homeUrl(p.id)}\n\nThe link is just for you and works for 45 days. Message "home" any time for a fresh one.`;
 }

@@ -20,14 +20,14 @@ export default function DemoManage() {
   const [slot, setSlot] = useState(''); const [course, setCourse] = useState(''); const [batch, setBatch] = useState(''); const [copied, setCopied] = useState(''); const [score, setScore] = useState<number | null>(null); const [fbNote, setFbNote] = useState(''); const [review, setReview] = useState<string | null>(null); const [call, setCall] = useState('any'); const [note, setNote] = useState(''); const [changeOpen, setChangeOpen] = useState(false);
   // Back from Razorpay the webhook may take a moment: look again a few times while the seat is still waiting.
   const waiting = q.data?.booking?.status === 'pending_payment' && new URLSearchParams(window.location.search).has('razorpay_payment_id');
-  useEffect(() => { if (!waiting) return; const t = setInterval(() => q.reload(), 4000); const stop = setTimeout(() => clearInterval(t), 60_000); return () => { clearInterval(t); clearTimeout(stop); }; }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!waiting) return; const t = setInterval(() => q.reload(), 8000); const stop = setTimeout(() => clearInterval(t), 15 * 60_000); return () => { clearInterval(t); clearTimeout(stop); }; }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (path: string, body: object, ok: string) => {
     setBusy(true); setError(''); setMsg('');
     try { await api.post(`${base}${path}`, body); setMsg(ok); q.reload(); } catch (e) { setError(friendly(e)); } finally { setBusy(false); }
   };
   const d = q.data; const b = d?.booking; const st = b ? STATUS[b.status] ?? { text: b.status, tone: 'grey' } : null;
   const p = b ? dayParts(b.starts_at) : null;
-  const wa = waLink(brand.support_phone, `Hi ${d?.organization ?? ''}, about ${d?.child_first_name ?? 'my child'}'s demo booking.`);
+  const wa = waLink(q.data?.whatsapp_phone ?? brand.whatsapp_phone ?? brand.support_phone, `Hi ${d?.organization ?? ''}, about ${d?.child_first_name ?? 'my child'}'s demo booking.`);
   const plan = d?.plan; const share = d?.share; const ref = d?.referral; const fb = d?.feedback;
   const enrolment = plan?.enrolment; const offerFor = (id: string) => plan?.enrol?.[id] ?? null;
   const enrol = async (batchId: string) => {
@@ -78,7 +78,10 @@ export default function DemoManage() {
             <div className="rk-stack" style={{ marginTop: 16 }}>
               {b.join_url && <a className="rk-btn primary block" href={b.join_url} target="_blank" rel="noreferrer noopener">Join the online class</a>}
               {b.status === 'pending_payment' && (b.pay_url
-                ? <><a className="rk-btn primary block" href={b.pay_url}>Pay {rupee(b.amount)} to confirm</a><p className="rk-note" style={{ textAlign: 'center' }}>{waiting ? 'Checking your payment… this page updates by itself.' : `Your seat is held until ${whenLabel(b.hold_expires_at)}.`}</p></>
+                ? waiting
+                  // back from paying: calm words instead of a second Pay button (so nobody pays twice while the bank confirms)
+                  ? <div className="rk-alert info" role="status">🙏 Thank you! We are checking your payment with the bank. It usually takes <b>5–10 minutes</b>. Please don't worry and don't pay again: this page updates by itself, and you will get a message on WhatsApp or e-mail as soon as it is confirmed.</div>
+                  : <><a className="rk-btn primary block" href={b.pay_url}>Pay {rupee(b.amount)} to confirm</a><p className="rk-note" style={{ textAlign: 'center' }}>{`Your seat is held until ${whenLabel(b.hold_expires_at)}. After you pay, the confirmation takes 5–10 minutes.`}</p></>
                 : <p className="rk-note">The time to pay has run out. If you already paid, it will show here in a few minutes.</p>)}
               {b.status === 'expired' && d.slug && <a className="rk-btn primary block" href={`/book-demo/${d.slug}`}>Book again</a>}
               {b.status === 'booked' && (b.confirmed

@@ -1,5 +1,5 @@
 import { BrandMark, useBrand, useInstall } from '../brand';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Bell } from './Bell';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
@@ -13,6 +13,12 @@ const mainEl = () => document.getElementById('main');
 interface Item { to: string; label: string; icon: string; perm?: string; roles?: string[]; end?: boolean }
 interface Group { label: string; items: Item[] }
 
+/** Each part of the menu has its own colour (heading, icon tile, highlight), so people find their way by colour as well as by name. */
+const HUE: Record<string, string> = {
+  Overview: '#4f46e5', Learners: '#2563eb', Batches: '#0d9488', Classroom: '#ea580c', 'My learning': '#9333ea', Certificates: '#e11d48',
+  Finance: '#a16207', CRM: '#c026d3', 'WhatsApp Engage': '#15803d', Communication: '#0284c7', Insights: '#4338ca', Operations: '#78716c',
+  People: '#b45309', Settings: '#475569', Platform: '#334155',
+};
 const STAFF = ['super_admin', 'owner', 'org_admin', 'branch_admin', 'counsellor', 'accountant', 'teacher', 'marketing_manager', 'sales_manager', 'support_manager', 'agent', 'analyst', 'developer'];
 const GROUPS: Group[] = [
   { label: 'Overview', items: [{ to: '/', label: 'Dashboard', icon: '▦', end: true }] },
@@ -24,18 +30,18 @@ const GROUPS: Group[] = [
   ] },
   { label: 'Batches', items: [
     { to: '/batches', label: 'All Batches', icon: '🗂️', perm: 'batch:read', end: true },
-    { to: '/batches?status=active', label: 'Active', icon: '●', perm: 'batch:read' },
-    { to: '/batches?status=upcoming', label: 'Upcoming', icon: '◐', perm: 'batch:read' },
-    { to: '/batches?status=completed', label: 'Completed', icon: '○', perm: 'batch:read' },
+    { to: '/batches?status=active', label: 'Active', icon: 'play', perm: 'batch:read' },
+    { to: '/batches?status=upcoming', label: 'Upcoming', icon: 'calendar', perm: 'batch:read' },
+    { to: '/batches?status=completed', label: 'Completed', icon: 'check', perm: 'batch:read' },
   ] },
   { label: 'Classroom', items: [{ to: '/messages', label: 'Messages', icon: '💬', perm: 'chat:use' }, { to: '/classroom', label: 'Classroom', icon: '🏫', perm: 'classroom:read' }, { to: '/assignments', label: 'Assignments', icon: '📝', roles: ['learner', 'parent'] }, { to: '/portal', label: 'Family portal', icon: '👨‍👩‍👧', roles: ['parent'] }, { to: '/achievements', label: 'Achievements', icon: '🏅', roles: ['learner', 'parent'] }, { to: '/gamification', label: 'Gamification', icon: '🏅', perm: 'gamification:award' }, { to: '/progress', label: 'Progress reports', icon: '📊', perm: 'classroom:manage' }, { to: '/highlights', label: 'Weekly highlights', icon: '✨', perm: 'classroom:manage' }, { to: '/portfolio/review', label: 'Portfolio review', icon: '🖼️', perm: 'portfolio:review' }] },
   { label: 'My learning', items: [{ to: '/learn', label: 'My courses', icon: '📚', roles: ['learner', 'teacher', 'counsellor', 'accountant', 'org_admin', 'branch_admin', 'super_admin'] }, { to: '/catalog', label: 'Course catalog', icon: '🔎', perm: 'lms:learn' }, { to: '/timetable', label: 'Timetable', icon: '🗓️' }, { to: '/classes', label: 'My Classes', icon: '📅', roles: ['learner', 'parent'] }, { to: '/my-certificates', label: 'My certificates', icon: '🎓', roles: ['learner', 'parent'] }, { to: '/my-report', label: 'Progress report', icon: '📊', roles: ['learner', 'parent'] }, { to: '/my-portfolio', label: 'My projects', icon: '🤖', roles: ['learner', 'parent'] }] },
   { label: 'Certificates', items: [{ to: '/question-bank', label: 'Question bank', icon: '❓', perm: 'qbank:manage' }, { to: '/courses', label: 'Courses (LMS)', icon: '📚', perm: 'lms:read' }, { to: '/certificates', label: 'Certificates', icon: '🎓', perm: 'cert:read' }] },
   { label: 'Finance', items: [{ to: '/fees', label: 'Fees', icon: '💰', perm: 'fee:read' }, { to: '/my-fees', label: 'My fees', icon: '🧾', roles: ['learner', 'parent'] }] },
   { label: 'CRM', items: [{ to: '/crm', label: 'Leads', icon: '🎯', perm: 'crm:read', end: true }, { to: '/crm/follow-ups', label: 'Follow-ups', icon: '🔁', perm: 'crm:read' }, { to: '/demo', label: 'Demo classes', icon: '🎈', perm: 'crm:read', end: true }, { to: '/demo/keep', label: 'Keep families', icon: '🔁', perm: 'crm:read' }, { to: '/growth/pages', label: 'Landing pages', icon: '🌐', perm: 'crm:read' }, { to: '/growth/campaigns', label: 'Campaign results', icon: '📈', perm: 'crm:read' }, { to: '/demo/my', label: 'My demo sessions', icon: '👩‍🏫', perm: 'demo:host' }, { to: '/demo/hours', label: 'Demo hours', icon: '🗓️', perm: 'demo:host' }] },
-  { label: 'WhatsApp Engage', items: [{ to: '/engage', label: 'Overview', icon: '📊', perm: 'engage:read', end: true }, { to: '/engage/contacts', label: 'Contacts', icon: '👥', perm: 'engage:read' }, { to: '/engage/campaigns', label: 'Campaigns', icon: '🚀', perm: 'engage:read' }, { to: '/engage/workflows', label: 'Workflows', icon: '🧭', perm: 'engage:read' }, { to: '/engage/agents', label: 'AI agents', icon: '✨', perm: 'engage:read' }, { to: '/engage/shop', label: 'Shop & orders', icon: '🛒', perm: 'engage:read' }, { to: '/engage/links', label: 'Links & QR', icon: '🔗', perm: 'engage:read' }, { to: '/engage/forms', label: 'Form answers', icon: '📝', perm: 'engage:read' }, { to: '/engage/reports', label: 'Reports', icon: '📈', perm: 'engage:read' }, { to: '/engage/developers', label: 'Developers', icon: '🧩', perm: 'engage:manage|engage:developer' }, { to: '/bots/inbox', label: 'Team inbox', icon: '💬', perm: 'crm:read' }, { to: '/bots', label: 'WhatsApp bots', icon: '🤖', perm: 'crm:read', end: true }, { to: '/bots/broadcasts', label: 'Broadcasts', icon: '📣', perm: 'comms:read' }, { to: '/bots/sequences', label: 'Drip sequences', icon: '💧', perm: 'crm:read' }, { to: '/engage/templates', label: 'Templates', icon: '🧾', perm: 'engage:read' }, { to: '/engage/numbers', label: 'Numbers', icon: '📱', perm: 'engage:read' }, { to: '/engage/consent', label: 'Consent', icon: '✅', perm: 'engage:read' }, { to: '/engage/teams', label: 'Teams', icon: '🧑‍🤝‍🧑', perm: 'engage:read' }, { to: '/bots/scorecard', label: 'Team scorecard', icon: '⏱', perm: 'crm:read' }] },
-  { label: 'Communication', items: [{ to: '/communication', label: 'Communication', icon: '💬', perm: 'comms:announce' }] },
-  { label: 'Insights', items: [{ to: '/analytics', label: 'Compare batches', icon: '📈', perm: 'report:read' }, { to: '/reports', label: 'Reports', icon: '🧾', perm: 'report:read' }] },
+  { label: 'WhatsApp Engage', items: [{ to: '/engage', label: 'Overview', icon: '📊', perm: 'engage:read', end: true }, { to: '/engage/contacts', label: 'Contacts', icon: 'phone', perm: 'engage:read' }, { to: '/engage/campaigns', label: 'Campaigns', icon: '🚀', perm: 'engage:read' }, { to: '/engage/workflows', label: 'Workflows', icon: '🧭', perm: 'engage:read' }, { to: '/engage/agents', label: 'AI agents', icon: '✨', perm: 'engage:read' }, { to: '/engage/shop', label: 'Shop & orders', icon: '🛒', perm: 'engage:read' }, { to: '/engage/links', label: 'Links & QR', icon: '🔗', perm: 'engage:read' }, { to: '/engage/forms', label: 'Form answers', icon: '📝', perm: 'engage:read' }, { to: '/engage/reports', label: 'Reports', icon: '📈', perm: 'engage:read' }, { to: '/engage/developers', label: 'Developers', icon: '🧩', perm: 'engage:manage|engage:developer' }, { to: '/bots/inbox', label: 'Team inbox', icon: '💬', perm: 'crm:read' }, { to: '/bots', label: 'WhatsApp bots', icon: '🤖', perm: 'crm:read', end: true }, { to: '/bots/broadcasts', label: 'Broadcasts', icon: '📣', perm: 'comms:read' }, { to: '/bots/sequences', label: 'Drip sequences', icon: '💧', perm: 'crm:read' }, { to: '/engage/templates', label: 'Templates', icon: '🧾', perm: 'engage:read' }, { to: '/engage/numbers', label: 'Numbers', icon: '📱', perm: 'engage:read' }, { to: '/engage/consent', label: 'Consent', icon: '✅', perm: 'engage:read' }, { to: '/engage/teams', label: 'Teams', icon: '🧑‍🤝‍🧑', perm: 'engage:read' }, { to: '/bots/scorecard', label: 'Team scorecard', icon: '⏱', perm: 'crm:read' }] },
+  { label: 'Communication', items: [{ to: '/communication', label: 'Communication', icon: 'megaphone', perm: 'comms:announce' }] },
+  { label: 'Insights', items: [{ to: '/analytics', label: 'Compare batches', icon: '📈', perm: 'report:read' }, { to: '/reports', label: 'Reports', icon: 'bars', perm: 'report:read' }] },
   { label: 'Operations', items: [{ to: '/ops?tab=branches', label: 'Branches', icon: '🏢', perm: 'ops:read' }, { to: '/ops?tab=stock', label: 'Kits & stock', icon: '📦', perm: 'inventory:read' }, { to: '/ops?tab=schools', label: 'School programmes', icon: '🏫', perm: 'ops:read' }, { to: '/ops?tab=accounts', label: 'Tally / Zoho export', icon: '📒', perm: 'ops:read' }] },
   { label: 'People', items: [{ to: '/teachers', label: 'Teachers', icon: '🎓', perm: 'teacher:read' }, { to: '/payroll', label: 'Teacher pay', icon: '💼', perm: 'payroll:read' }] },
   { label: 'Settings', items: [
@@ -44,7 +50,7 @@ const GROUPS: Group[] = [
     { to: '/settings/users', label: 'Staff & Roles', icon: '🔑', perm: 'user:manage' },
     { to: '/settings/branding', label: 'Branding', icon: '🎨', perm: 'org:manage' },
     { to: '/settings/reminders', label: 'Auto reminders', icon: '⏰', perm: 'comms:read' },
-    { to: '/settings/audit', label: 'Audit Log', icon: '🧾', perm: 'audit:read' },
+    { to: '/settings/audit', label: 'Audit Log', icon: 'history', perm: 'audit:read' },
     { to: '/settings/billing', label: 'Plan & billing', icon: '💳', perm: 'billing:read' },
     { to: '/settings/system', label: 'System Status', icon: '🩺', perm: 'system:read' },
   ] },
@@ -85,7 +91,7 @@ export default function Layout(): ReactNode {
         <div className="brand"><BrandMark /><div className="nav-text"><b>{brand.app_name}</b><span>{brand.default ? 'Learner OS' : (brand.tagline ?? 'Learner OS')}</span></div>
           <button className="nav-collapse" onClick={() => setMini(!mini)} aria-label={mini ? 'Expand the menu' : 'Collapse the menu'} title={mini ? 'Expand the menu' : 'Collapse the menu'} aria-expanded={!mini}>{mini ? '»' : '«'}</button></div>
         {groups.map((g) => (
-          <nav key={g.label} className="nav-group" aria-label={g.label}>
+          <nav key={g.label} className="nav-group hued" aria-label={g.label} style={{ '--g': HUE[g.label] ?? 'var(--brand)' } as CSSProperties}>
             <div className="nav-label">{g.label}</div>
             {g.items.map((i) => {
               const [path, search] = i.to.split('?');

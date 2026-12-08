@@ -1,3 +1,4 @@
+import { ownsNumber } from '../../lib/phone.js';
 import { z } from 'zod';
 import { exec, query, queryOne, tx } from '../../db/pool.js';
 import { appUrl } from '../../lib/appurl.js';
@@ -7,6 +8,7 @@ import { aiConfigured, runAi } from '../../lib/ai.js';
 import { sendSessionMessage, sessionReplies, type SessionMessage } from '../comms/aisensy.js';
 import { alertTeam, cancelByParent, confirmBooking, manageUrl } from './funnel.js';
 import { publicBook } from './routes.js';
+import { AFTER_PAY_NOTE } from './paycheck.js';
 
 /**
  * Phase 29: what the demo funnel does with a WhatsApp message a parent sends us.
@@ -113,7 +115,7 @@ async function bot(m: ChatMessage, e164: string, o: any): Promise<boolean> {
         const r = await publicBook(o, { slot_id: data.slot_id, child_name: data.child_name, parent_name: parent.length >= 2 ? parent : 'Parent', mobile: e164, email: null, grade: g, source: data.ad ? 'whatsapp_ad' : 'whatsapp', campaign: data.ad?.headline ?? null, promo_code: null, invite: null, school: null, ad: data.ad ? { ctwa_clid: data.ad.ctwa_clid ?? null, ad_id: data.ad.ad_id ?? null } : null } as any, 'WhatsApp');
         const first = String(data.child_name).split(' ')[0];
         await reply(e164, { type: 'text', text: r.status === 'pending_payment' && r.pay_url
-          ? `Almost done! Pay ${rupee(r.price * 100)} here to confirm ${first}'s seat: ${r.pay_url}\nThe seat is held for a short time. You'll get the confirmation here as soon as it is paid.`
+          ? `Almost done! Pay ${rupee(r.price * 100)} here to confirm ${first}'s seat: ${r.pay_url}\nThe seat is held for a short time.\n${AFTER_PAY_NOTE}`
           : `Booked! ✅ ${first}'s seat for ${r.title} on ${when(r.starts_at, o.timezone)} is confirmed. Your booking details: ${r.manage_url}` });
       } catch (e) {
         if (!(e instanceof AppError)) throw e;
@@ -125,8 +127,7 @@ async function bot(m: ChatMessage, e164: string, o: any): Promise<boolean> {
   if (HELLO.test(t)) {
     // A family with a seat coming up gets their booking back (not a fresh menu), unless they ask to book again: "Book" always shows the times.
     const live = /^(hi|hii|hello|hey|namaste|menu)$/.test(t) ? await queryOne(`SELECT b.id, s.title, s.starts_at, l.full_name AS child FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id JOIN learners l ON l.id = b.learner_id
-        JOIN learner_parents lp ON lp.learner_id = b.learner_id JOIN parents pa ON pa.id = lp.parent_id
-        WHERE pa.mobile = $1 AND b.org_id = $2 AND b.status IN ('pending_payment','booked') AND s.starts_at > NOW(3) ORDER BY s.starts_at LIMIT 1`, [e164, o.id]) : null;
+        WHERE ${ownsNumber('$1')} AND b.org_id = $2 AND b.status IN ('pending_payment','booked') AND s.starts_at > NOW(3) ORDER BY s.starts_at LIMIT 1`, [e164, o.id]) : null;
     if (live) {
       await reply(e164, { type: 'text', text: `Hello from ${o.brand_app_name || o.name}! 👋 ${String(live.child).split(/\s+/)[0]} is booked for ${live.title} on ${when(live.starts_at, o.timezone)}. Your booking details: ${manageUrl(live.id)}\nTo book for another child, reply "Book".` });
       return true;
@@ -171,6 +172,12 @@ export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: bool
     if (m.replyId === 'order:cart' && await (await import('../engage/shop/index.js')).handleCart(o, e164, m.text)) return { handled: true, replied: true, orgId: o.id };
     if (note.paused) return { handled: false, replied: false, orgId: o.id };                 // a person is handling this chat
     if (m.mediaOnly) { await bots.mediaForTeam(o.id, e164, m.text); return { handled: true, replied: false, orgId: o.id }; }   // Phase 37: a photo with no words is for the team
+    // "I paid": tell them it is being checked (5–10 minutes), or that it is confirmed once the payment provider has confirmed it
+    if (!m.replyId) {
+      const lang = (await queryOne(`SELECT lang FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [o.id, e164]))?.lang ?? 'en';
+      const pc = await (await import('./paycheck.js')).paymentCheck(o, e164, m.text, String(lang));
+      if (pc) { await reply(e164, { type: 'text', text: pc }); return { handled: true, replied: true, orgId: o.id }; }
+    }
     const s = await getSession(e164);
     const midBooking = !!m.replyId?.startsWith('bk:') || (!!s && s.org_id === o.id && ['child', 'grade'].includes(s.step));
     if (o.demo_wa_bot && midBooking && await bot(m, e164, o)) return { handled: true, replied: true, orgId: o.id };

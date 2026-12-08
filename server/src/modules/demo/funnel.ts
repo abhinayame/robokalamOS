@@ -131,7 +131,7 @@ export async function runDemoFunnelOnce() {
       const captured = st?.payments.find((p) => p.status === 'captured');
       if (st && (st.status === 'paid' || captured)) {
         const r = await tx((db) => applyDemoPayment(db, b.provider_link_id, { id: captured?.id ?? `link:${b.provider_link_id}`, amount: captured?.amount ?? 0, method: captured?.method }));
-        if (r === 'demo_paid') out.paid++;
+        if (r === 'demo_paid') { out.paid++; await (await import('./paycheck.js')).tellPaidOnWhatsApp(b.provider_link_id).catch(() => false); }
         continue;
       }
       const released = await tx(async (db) => {
@@ -208,7 +208,7 @@ publicFunnel.post('/demo/:slug/enquire', limit('demo enquiry', 6), wrap(async (r
 /** What a parent sees on the self-service page. Only this booking, nothing about anyone else. */
 async function loadManaged(bookingId: string) {
   return queryOne(`SELECT b.id, b.org_id, b.learner_id, b.status, b.payment_status, b.amount_paise, b.hold_expires_at, b.pay_url, b.paid_at, b.reschedule_count, b.slot_id, b.confirmed_at,
-      s.title, s.starts_at, s.ends_at, s.meeting_url, s.location, s.price_paise, s.course_id, l.full_name AS child, o.slug, COALESCE(o.brand_app_name, o.name) AS org_name, o.timezone
+      s.title, s.starts_at, s.ends_at, s.meeting_url, s.location, s.price_paise, s.course_id, l.full_name AS child, o.slug, COALESCE(o.brand_app_name, o.name) AS org_name, o.timezone, o.id AS org_id_, o.support_phone
     FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id JOIN learners l ON l.id = b.learner_id JOIN organizations o ON o.id = b.org_id WHERE b.id = $1`, [bookingId]);
 }
 const canReschedule = (m: any) => (m.status === 'booked' && new Date(m.starts_at).getTime() > Date.now() + 2 * 3600_000 && m.reschedule_count < 2) || m.status === 'no_show';
@@ -226,7 +226,7 @@ publicFunnel.get('/demo/manage/:token', wrap(async (req, res) => {
   const extra = await (await import('./after.js')).afterBlocks({ id: m.id, org_id: m.org_id, learner_id: m.learner_id, status: m.status, payment_status: m.payment_status, amount_paise: Number(m.amount_paise), starts_at: m.starts_at });
   ok(res, {
     ...extra,
-    organization: m.org_name, slug: m.slug, child_first_name: String(m.child).split(/\s+/)[0],
+    organization: m.org_name, whatsapp_phone: await (await import('../../lib/waNumber.js')).whatsappNumber(m.org_id_, m.support_phone), slug: m.slug, child_first_name: String(m.child).split(/\s+/)[0],
     booking: { status: m.status, payment_status: m.payment_status, amount: Number(m.amount_paise) / 100, title: m.title, starts_at: m.starts_at, ends_at: m.ends_at, online: !!m.meeting_url, location: m.location,
       join_url: live && m.payment_status !== 'pending' ? m.meeting_url : null, pay_url: m.status === 'pending_payment' && m.pay_url && new Date(m.hold_expires_at).getTime() > Date.now() ? m.pay_url : null, hold_expires_at: m.status === 'pending_payment' ? m.hold_expires_at : null, confirmed: !!m.confirmed_at },
     can_reschedule: canReschedule(m), can_cancel: m.status === 'booked' && new Date(m.starts_at).getTime() > Date.now(), slots: slots.map((s) => ({ ...s, online: !!s.online, seats_left: Number(s.seats_left) })),

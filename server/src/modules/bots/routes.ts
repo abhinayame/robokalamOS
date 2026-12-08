@@ -1,3 +1,4 @@
+import { ownsNumber } from '../../lib/phone.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { exec, newId, query, queryOne } from '../../db/pool.js';
@@ -136,7 +137,7 @@ router.post('/simulate', limit('bot simulate', 300), wrap(async (req, res) => {
     r = run(d.data, r.state, b.input, base); out.push(...r.out); actions.push(...r.actions); visited.push(...r.visited);
     timeline.push(...r.out.map((m) => ({ kind: 'out', m })), ...r.actions.map((a) => ({ kind: 'action', a })));
   }
-  ok(res, { out, actions, state: r.state, visited, waits, timeline });
+  ok(res, { out, actions, state: r.state, vars: r.vars ?? {}, visited, waits, timeline });
 }));
 
 // ------------------------------------------------------------------ team inbox
@@ -158,7 +159,7 @@ router.get('/inbox', wrap(async (req, res) => {
       (SELECT status FROM wa_conversation w WHERE w.org_id = c.org_id AND w.phone = c.phone ORDER BY w.id DESC LIMIT 1) AS last_status,
       (SELECT body FROM wa_conversation w WHERE w.org_id = c.org_id AND w.phone = c.phone ORDER BY w.id DESC LIMIT 1) AS last_body,
       (SELECT direction FROM wa_conversation w WHERE w.org_id = c.org_id AND w.phone = c.phone ORDER BY w.id DESC LIMIT 1) AS last_dir,
-      (SELECT l.id FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id WHERE pa.mobile = c.phone AND l.org_id = c.org_id AND l.deleted_at IS NULL LIMIT 1) AS learner_id
+      (SELECT l.id FROM learners l WHERE ${ownsNumber('c.phone')} AND l.org_id = c.org_id AND l.deleted_at IS NULL LIMIT 1) AS learner_id
     FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to LEFT JOIN inbox_teams t ON t.id = c.team_id LEFT JOIN users lu ON lu.id = c.locked_by AND c.locked_until > NOW(3)
     WHERE c.org_id = $1 AND c.last_in_at > DATE_SUB(NOW(3), INTERVAL 30 DAY)${extra} ORDER BY FIELD(c.priority, 'high', 'urgent') DESC, c.last_in_at DESC LIMIT 200`, p);
   ok(res, rows.map((r: any) => ({ ...r, paused: !!r.paused, unread: Number(r.unread), labels: r.labels ? JSON.parse(r.labels) : [], open: !!r.last_in_at && new Date(r.last_in_at).getTime() > Date.now() - 24 * 3600_000 })));

@@ -1,3 +1,4 @@
+import { whatsappNumber } from '../../lib/waNumber.js';
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { exec, newId, queryOne, tx } from '../../db/pool.js';
@@ -43,14 +44,14 @@ async function logoVersion(o: any) {
 const publicShape = async (o: any) => {
   const v = await logoVersion(o);
   return { default: false, slug: o.slug, name: o.name, app_name: o.brand_app_name || o.name, tagline: o.brand_tagline ?? null, color: o.brand_color || DEFAULT_BRAND.color, accent: o.brand_accent || DEFAULT_BRAND.accent,
-    logo_url: v ? `/api/public/orgs/${o.slug}/logo?v=${v}` : null, manifest_url: `/api/public/orgs/${o.slug}/manifest.webmanifest`, support_email: o.support_email ?? null, support_phone: o.support_phone ?? null };
+    logo_url: v ? `/api/public/orgs/${o.slug}/logo?v=${v}` : null, manifest_url: `/api/public/orgs/${o.slug}/manifest.webmanifest`, support_email: o.support_email ?? null, support_phone: o.support_phone ?? null, whatsapp_phone: await whatsappNumber(o.id, o.support_phone) };
 };
 
 /** Branding for the sign-in page: by `?org=slug`, else by the domain the app is opened on, else the platform default. Public fields only. */
 publicRouter.get('/branding', wrap(async (req, res) => {
   const o = await findOrg(typeof req.query.org === 'string' ? req.query.org : undefined, req.hostname);
   res.setHeader('Cache-Control', 'public, max-age=60');
-  ok(res, o ? await publicShape(o) : { default: true, slug: null, ...DEFAULT_BRAND, logo_url: null, manifest_url: '/manifest.webmanifest', support_email: null, support_phone: null });
+  ok(res, o ? await publicShape(o) : { default: true, slug: null, ...DEFAULT_BRAND, logo_url: null, manifest_url: '/manifest.webmanifest', support_email: null, support_phone: null, whatsapp_phone: null });
 }));
 
 publicRouter.get('/orgs/:slug/logo', wrap(async (req, res) => {

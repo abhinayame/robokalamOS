@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from './auth';
 
-export interface Brand { default: boolean; slug: string | null; name: string; app_name: string; tagline: string | null; color: string; accent: string; logo_url: string | null; manifest_url: string; support_email: string | null; support_phone: string | null }
+export interface Brand { default: boolean; slug: string | null; name: string; app_name: string; tagline: string | null; color: string; accent: string; logo_url: string | null; manifest_url: string; support_email: string | null; support_phone: string | null; /** the connected WhatsApp number (the chatbot's), else the support phone */ whatsapp_phone?: string | null }
 const FALLBACK: Brand = { default: true, slug: null, name: 'Robokalam Learner OS', app_name: 'Robokalam', tagline: 'One Operating System for Every Learner.', color: '#12263f', accent: '#f5a524', logo_url: null, manifest_url: '/manifest.webmanifest', support_email: null, support_phone: null };
 const KEY = 'rk_brand'; const ORG = 'rk_org';
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } } };

@@ -88,3 +88,13 @@ body { background-image: radial-gradient(900px 420px at 90% -10%, color-mix(in s
   .app.nav-mini .nav-link { justify-content: center; padding: 9px 0; }
 }
 @media (max-width: 860px) { .nav-collapse { display: none; } }
+
+/* Coloured menu sections: each group's heading, icon tiles and highlight use its own colour (--g, set per group in Layout). */
+.nav-group.hued .nav-label { color: var(--g); display: flex; align-items: center; gap: 7px; }
+.nav-group.hued .nav-label::before { content: ""; width: 8px; height: 8px; border-radius: 3px; background: var(--g); flex: none; }
+.nav-group.hued .nav-ico { background: color-mix(in srgb, var(--g) 13%, transparent); color: var(--g); }
+.nav-group.hued .nav-link:hover { background: color-mix(in srgb, var(--g) 8%, transparent); }
+.nav-group.hued .nav-link.active { background: color-mix(in srgb, var(--g) 13%, transparent); color: var(--g); }
+.nav-group.hued .nav-link.active .nav-ico { background: var(--g); color: #fff; box-shadow: 0 6px 14px -4px color-mix(in srgb, var(--g) 60%, transparent); }
+.nav-group.hued .nav-link.active::after { background: var(--g); }
+:root[data-theme="dark"] .nav-group.hued .nav-label, :root[data-theme="dark"] .nav-group.hued .nav-ico, :root[data-theme="dark"] .nav-group.hued .nav-link.active { color: color-mix(in srgb, var(--g) 55%, #fff); }
