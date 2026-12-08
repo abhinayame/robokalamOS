@@ -80,10 +80,15 @@ export type Out = { type: 'text'; text: string } | { type: 'buttons'; body: stri
   | { type: 'flow'; body: string; button: string; flow_id: string; token: string };
 export type Action = { action: (typeof ACTIONS)[number] | 'jump' | 'crm' | 'ai' | 'http' | 'set_field' | 'assign_team' | 'email' | 'template'; vars: Record<string, string>; step?: string; params?: Record<string, unknown> };
 /** resume: 'now' = carry on as soon as the actions are done; a number = carry on after that many seconds. */
-export interface Result { out: Out[]; state: State | null; actions: Action[]; resume?: 'now' | number; visited: string[] }
+export interface Result { out: Out[]; state: State | null; actions: Action[]; resume?: 'now' | number; visited: string[]; vars?: Record<string, string>; nav?: 'switch' | 'menu' }
 
 /** {name}, {phone}, {org} and any saved answer ({child_name}, {grade} …). Unknown names are left blank. */
 export const fill = (t: string, vars: Record<string, string>) => t.replace(/\{([a-z][a-z0-9_]*)\}/g, (_m, k) => vars[k] ?? '').replace(/[ \t]{2,}/g, ' ').trim();
+/** After this many taps on options from earlier menus, the bot offers the main menu or a person instead of leaving the parent to guess. */
+export const NUDGE_AFTER = 3;
+const NUDGE = 'You have looked at a few options 😊 To see everything again, tap *Main menu*. If you would rather talk to our team, tap *Talk to a person*.';
+/** A message that is clearly asking to start over, when it is not an answer to the question in front of the person. */
+const MENU_WORDS = new Set(['menu', 'main menu', 'start again', 'start over', 'restart', 'మెనూ', 'ప్రధాన మెనూ', 'मेनू', 'मुख्य मेनू']);
 /** Phase 37: the bot's own prompts (retries, hand-over) in Telugu and Hindi, chosen by the person's language (vars._lang). */
 const SYS: Record<string, { te: string; hi: string }> = {
   'Please tap one of the options.': { te: 'దయచేసి ఇచ్చిన ఎంపికల్లో ఒకదాన్ని నొక్కండి.', hi: 'कृपया दिए गए विकल्पों में से एक चुनें।' },
@@ -93,6 +98,9 @@ const SYS: Record<string, { te: string; hi: string }> = {
   'Please reply with the grade as a number from 1 to 12.': { te: 'దయచేసి తరగతిని 1 నుండి 12 వరకు సంఖ్యగా టైప్ చేయండి.', hi: 'कृपया कक्षा 1 से 12 के बीच संख्या में लिखें।' },
   'Please type a 10 digit mobile number.': { te: 'దయచేసి 10 అంకెల మొబైల్ నంబర్ టైప్ చేయండి.', hi: 'कृपया 10 अंकों का मोबाइल नंबर लिखें।' },
   'No problem. A member of our team will help you.': { te: 'పర్వాలేదు. మా టీమ్ సభ్యులు మీకు సహాయం చేస్తారు.', hi: 'कोई बात नहीं। हमारी टीम का कोई सदस्य आपकी मदद करेगा।' },
+  [NUDGE]: { te: 'మీరు కొన్ని ఎంపికలు చూశారు 😊 అన్నీ మళ్ళీ చూడాలంటే *ప్రధాన మెనూ* నొక్కండి. మా టీమ్‌తో మాట్లాడాలంటే *వ్యక్తితో మాట్లాడండి* నొక్కండి.', hi: 'आपने कुछ विकल्प देखे हैं 😊 सब कुछ फिर से देखने के लिए *मुख्य मेनू* दबाएँ। हमारी टीम से बात करनी हो तो *किसी से बात करें* दबाएँ।' },
+  'Main menu': { te: 'ప్రధాన మెనూ', hi: 'मुख्य मेनू' },
+  'Talk to a person': { te: 'వ్యక్తితో మాట్లాడండి', hi: 'किसी से बात करें' },
   'Sorry, some answers were missing. Let us try once more.': { te: 'క్షమించండి, కొన్ని సమాధానాలు రాలేదు. మళ్ళీ ప్రయత్నిద్దాం.', hi: 'माफ़ कीजिए, कुछ जवाब छूट गए। एक बार फिर कोशिश करते हैं।' },
 };
 export const sys = (text: string, vars: Record<string, string>) => { const l = vars._lang; return (l === 'te' || l === 'hi') && SYS[text] ? SYS[text]![l] : text; };
@@ -153,6 +161,14 @@ function formReply(s: Extract<Step, { type: 'form' }>, json: string): Record<str
   return got;
 }
 
+/** A tap on an option of a menu the person was shown earlier (not the one the bot is waiting on): the step and option it belongs to. */
+function earlierTap(def: Definition, waiting: string | null, input: Input): { step: Extract<Step, { type: 'buttons' | 'list' }>; i: number } | null {
+  const m = /^opt:(.+):(\d+)$/.exec(input.replyId ?? ''); if (!m || m[1] === waiting) return null;
+  const s = def.steps.find((x) => x.id === m[1]);
+  if (!s || (s.type !== 'buttons' && s.type !== 'list') || !s.options[Number(m[2])]) return null;
+  return { step: s, i: Number(m[2]) };
+}
+
 function answer(step: Step, input: Input): { ok: boolean; next?: string | null; value?: string; error?: string } {
   if (step.type === 'buttons' || step.type === 'list') {
     const byId = input.replyId?.startsWith(`opt:${step.id}:`) ? Number(input.replyId.split(':').pop()) : NaN;
@@ -181,11 +197,36 @@ function check(r: z.infer<typeof rule>, vars: Record<string, string>) {
 
 /** Run a flow: from the start (state = null), from the step the person is answering, or (enter) at a step after a pause. */
 export function run(def: Definition, state: State | null, input: Input, base: Record<string, string> = {}): Result {
+  const vars = { ...base, ...(state?.vars ?? {}) };
+  const r = runWith(def, state, input, vars);
+  return { ...r, vars };
+}
+/**
+ * Real chats are not tidy: a parent picks one option, reads the answer, then scrolls up and taps another option on the same (or an
+ * older) menu, sometimes after the bot has finished. Such a tap is answered as a choice on that menu. After NUDGE_AFTER of them the
+ * bot offers the main menu or a person. `_ended` as the waiting step means the bot had finished (the runtime and simulator pass it).
+ */
+function runWith(def: Definition, state: State | null, input: Input, vars: Record<string, string>): Result {
   const steps = new Map(def.steps.map((s) => [s.id, s]));
   const out: Out[] = []; const actions: Action[] = []; const visited: string[] = [];
-  const vars = { ...base, ...(state?.vars ?? {}) };
-  let cur: string | null = null;
-  if (state?.step && state.enter) cur = state.step;
+  let cur: string | null = null; let nav: Result['nav'];
+  const tap = state?.step && !state.enter ? earlierTap(def, state.step, input) : null;
+  const typed = norm(input.text);
+  const waiting = state?.step && !state.enter ? steps.get(state.step) : undefined;
+  const wantsMenu = !!state?.step && !state.enter && (input.replyId === 'nav:menu' || (!input.replyId && MENU_WORDS.has(typed) && !(waiting && (waiting.type === 'buttons' || waiting.type === 'list') && answer(waiting, input).ok)));
+  if (state?.step && !state.enter && input.replyId === 'nav:human') {
+    return { out: [{ type: 'text', text: sys('No problem. A member of our team will help you.', vars) }], state: null, actions: [{ action: 'handoff', vars }], visited };
+  }
+  if (wantsMenu) {
+    vars._switches = '0'; delete vars._fi; nav = 'menu'; vars.last_message = input.text.slice(0, 500);
+    cur = def.steps[0]!.id;
+  } else if (tap) {
+    const o = tap.step.options[tap.i]!;
+    vars[`${tap.step.id}_choice`] = o.label; vars.last_message = input.text.slice(0, 500); delete vars._fi;
+    vars._switches = String(Number(vars._switches ?? 0) + 1); nav = 'switch';
+    cur = o.next ?? null;
+  } else if (state?.step === '_ended') return { out, state: null, actions, visited };     // nothing to pick up
+  else if (state?.step && state.enter) cur = state.step;
   else if (state?.step) {
     const w = steps.get(state.step);
     if (!w) return { out, state: null, actions, visited };
@@ -220,6 +261,23 @@ export function run(def: Definition, state: State | null, input: Input, base: Re
     if (w.type !== 'form') vars.last_message = input.text.slice(0, 500);
     cur = a.next ?? null;
   } else { cur = def.steps[0]!.id; vars.last_message = input.text.slice(0, 500); }
+  const r = walk(def, steps, cur, vars, out, actions, visited);
+  r.nav = nav;
+  // the nudge: only while the chat is in the bot's hands (not after a hand-over or booking), and once every NUDGE_AFTER jumps
+  const n = Number(vars._switches ?? 0);
+  if (nav === 'switch' && n >= NUDGE_AFTER && n % NUDGE_AFTER === 0 && !r.actions.some((a) => ['handoff', 'booking', 'jump', 'camps'].includes(a.action))) {
+    const nudge: Out = { type: 'buttons', body: sys(NUDGE, vars), buttons: [{ id: 'nav:menu', title: sys('Main menu', vars) }, { id: 'nav:human', title: sys('Talk to a person', vars) }] };
+    if (r.resume === undefined) r.out.push(nudge); else vars._nudge = '1';                     // after a pause: sent when the bot stops to listen
+  }
+  if (r.resume === undefined && vars._nudge === '1' && nav !== 'switch') {
+    delete vars._nudge;
+    r.out.push({ type: 'buttons', body: sys(NUDGE, vars), buttons: [{ id: 'nav:menu', title: sys('Main menu', vars) }, { id: 'nav:human', title: sys('Talk to a person', vars) }] });
+  }
+  return r;
+}
+
+function walk(def: Definition, steps: Map<string, Step>, start: string | null, vars: Record<string, string>, out: Out[], actions: Action[], visited: string[]): Result {
+  let cur = start;
   const pause = (nextId: string | null | undefined, resume: 'now' | number): Result => ({ out, actions, visited, resume, state: nextId ? { step: nextId, vars, tries: 0, enter: true } : null });
 
   for (let guard = 0; cur && guard < 40; guard++) {

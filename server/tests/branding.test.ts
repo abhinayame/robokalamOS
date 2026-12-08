@@ -84,7 +84,7 @@ describe('public branding and the installable app', () => {
     const b = (await get(`/api/public/branding?org=${slug}`)).body.data;
     expect(b).toMatchObject({ default: false, slug, app_name: 'Bright Minds', tagline: 'Learn. Build. Grow.', color: '#7a1f3d', accent: '#ffc107', support_email: 'help@bright.in' });
     expect(b.logo_url).toContain(`/api/public/orgs/${slug}/logo`); expect(b.manifest_url).toBe(`/api/public/orgs/${slug}/manifest.webmanifest`);
-    expect(Object.keys(b).sort()).toEqual(['accent', 'app_name', 'color', 'default', 'logo_url', 'manifest_url', 'name', 'slug', 'support_email', 'support_phone', 'tagline']);   // no ids, no settings
+    expect(Object.keys(b).sort()).toEqual(['accent', 'app_name', 'color', 'default', 'logo_url', 'manifest_url', 'name', 'slug', 'support_email', 'support_phone', 'tagline', 'whatsapp_phone']);   // no ids, no settings
     expect(JSON.stringify(b)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
   });
   it('finds the organization by its own domain, falls back to the platform default, and ignores suspended or unknown ones', async () => {

@@ -466,30 +466,32 @@ const actionNote = (a: any): string => {
 type Bubble = { who: 'bot' | 'me' | 'note'; text: string; buttons?: { id: string; title: string }[]; list?: { button: string; rows: { id: string; title: string }[] } };
 function Simulator({ definition }: { definition: any }) {
   const [known, setKnown] = useState(false); const [office, setOffice] = useState(true);
-  const [chat, setChat] = useState<Bubble[]>([]); const [state, setState] = useState<any>(null); const [text, setText] = useState(''); const [err, setErr] = useState(''); const [openList, setOpenList] = useState<number | null>(null);
+  const [chat, setChat] = useState<Bubble[]>([]); const [state, setState] = useState<any>(null); const lastVars = useRef<Record<string, string>>({}); const [text, setText] = useState(''); const [err, setErr] = useState(''); const [openList, setOpenList] = useState<number | null>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [chat]);
   const sendIt = async (t: string, replyId?: string) => {
     setErr(''); setOpenList(null); const mine: Bubble[] = [...chat, { who: 'me', text: t }];
     try {
-      const r = (await api.post('/api/bots/simulate', { definition, state, input: { text: t, replyId: replyId ?? null }, context: { known_parent: known, office_hours: office } })).data;
+      // a tap on an older menu (or Main menu) after the bot finished is still answered, as on WhatsApp
+      const tapAfterEnd = !state && chat.length > 0 && /^(opt|nav):/.test(replyId ?? '');
+      const r = (await api.post('/api/bots/simulate', { definition, state: tapAfterEnd ? { step: '_ended', vars: lastVars.current, tries: 0 } : state, input: { text: t, replyId: replyId ?? null }, context: { known_parent: known, office_hours: office } })).data;
       const bubble = (o: any): Bubble => (o.type === 'text' ? { who: 'bot', text: o.text } : o.type === 'media' ? { who: 'bot', text: `${o.kind === 'document' ? '📄' : o.kind === 'video' ? '🎬' : '🖼'} ${o.filename ?? o.url}${o.caption ? `\n${o.caption}` : ''}` }
         : o.type === 'buttons' ? { who: 'bot', text: o.body, buttons: o.buttons } : { who: 'bot', text: o.body, list: { button: o.button, rows: o.rows } });
       const add: Bubble[] = (r.timeline as any[]).map((t) => (t.kind === 'out' ? bubble(t.m) : t.kind === 'wait' ? { who: 'note', text: `⏱ Here the bot waits ${waitLabel(t.seconds)} (skipped in the simulator).` } : { who: 'note', text: actionNote(t.a) }));
       if (!r.state && !r.out.length && !r.actions.length) add.push({ who: 'note', text: 'The chat ended.' });
-      setChat([...mine, ...add]); setState(r.state);
+      setChat([...mine, ...add]); setState(r.state); lastVars.current = r.vars ?? {};
     } catch (e) { setChat(mine); setErr(friendly(e)); }
   };
   return (
     <aside className="rk-sim">
-      <div className="rk-sim-head"><b>📱 Try it</b><button className="rk-btn ghost xs" onClick={() => { setChat([]); setState(null); setErr(''); }}>Restart</button></div>
-      <div className="rk-sim-ctx"><label><input type="checkbox" checked={known} onChange={(e) => setKnown(e.target.checked)} /> Enrolled family</label><label><input type="checkbox" checked={office} onChange={(e) => setOffice(e.target.checked)} /> Office hours</label></div>
+      <div className="rk-sim-head"><b>📱 Try it</b><button className="rk-btn ghost xs" onClick={() => { setChat([]); setState(null); setErr(''); lastVars.current = {}; }}>Restart</button></div>
+      <div className="rk-sim-ctx"><span className="rk-sim-legend">Left: the parent · Right: your bot</span><label><input type="checkbox" checked={known} onChange={(e) => setKnown(e.target.checked)} /> Enrolled family</label><label><input type="checkbox" checked={office} onChange={(e) => setOffice(e.target.checked)} /> Office hours</label></div>
       <div className="rk-sim-body">
-        {!chat.length && <p className="rk-sim-hint">Type any message (e.g. “hi”) to start this bot. Nothing is sent to WhatsApp. Click a step on the canvas to edit it.</p>}
+        {!chat.length && <p className="rk-sim-hint">Type any message (e.g. “hi”) to start this bot. Nothing is sent to WhatsApp. Buttons on older messages work too, as parents often scroll up and tap them. Click a step on the canvas to edit it.</p>}
         {chat.map((b, i) => <div key={i} className={`rk-bub ${b.who}`}>
           <div className="t">{b.text}</div>
-          {b.buttons && <div className="rk-bub-btns">{b.buttons.map((x) => <button key={x.id} onClick={() => void sendIt(x.title, x.id)} disabled={i !== chat.length - 1}>{x.title}</button>)}</div>}
-          {b.list && <div className="rk-bub-btns"><button disabled={i !== chat.length - 1} onClick={() => setOpenList(openList === i ? null : i)}>☰ {b.list.button}</button>
+          {b.buttons && <div className="rk-bub-btns">{b.buttons.map((x) => <button key={x.id} onClick={() => void sendIt(x.title, x.id)}>{x.title}</button>)}</div>}
+          {b.list && <div className="rk-bub-btns"><button onClick={() => setOpenList(openList === i ? null : i)}>☰ {b.list.button}</button>
             {openList === i && <div className="rk-bub-list">{b.list.rows.map((x) => <button key={x.id} onClick={() => void sendIt(x.title, x.id)}>{x.title}</button>)}</div>}</div>}
         </div>)}
         <div ref={end} />

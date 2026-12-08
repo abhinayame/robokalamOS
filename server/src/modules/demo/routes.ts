@@ -1,3 +1,4 @@
+import { whatsappNumber } from '../../lib/waNumber.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { Params, exec, newId, query, queryOne, tx } from '../../db/pool.js';
@@ -228,7 +229,7 @@ publicDemo.use(limit('public demo', 60));
 const slugRe = /^[a-z0-9][a-z0-9-]{1,48}$/;
 async function openOrg(slug: string) {
   if (!slugRe.test(slug)) return null;
-  return queryOne(`SELECT id, name, brand_app_name, brand_color FROM organizations WHERE slug = $1 AND status = 'active' AND deleted_at IS NULL AND demo_booking_enabled = TRUE`, [slug]);
+  return queryOne(`SELECT id, name, brand_app_name, brand_color, support_phone FROM organizations WHERE slug = $1 AND status = 'active' AND deleted_at IS NULL AND demo_booking_enabled = TRUE`, [slug]);
 }
 publicDemo.get('/demo/:slug/slots', wrap(async (req, res) => {
   const o = await openOrg(String(req.params.slug)); if (!o) throw notFound('Demo page');
@@ -239,7 +240,7 @@ publicDemo.get('/demo/:slug/slots', wrap(async (req, res) => {
       FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 90 MINUTE) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) HAVING seats_left <= 0 ORDER BY s.starts_at LIMIT 20`, [o.id]);
   res.set('Cache-Control', 'no-store');
   const visible = (r: any) => Number(r.price) === 0 || paymentsConfigured();
-  ok(res, { organization: o.brand_app_name || o.name, payments: paymentsConfigured(), slots: rows.map((r) => ({ ...r, online: !!r.online, price: Number(r.price), sibling_discount: Number(r.sibling_discount ?? 0), seats_left: Number(r.seats_left) })).filter(visible),
+  ok(res, { organization: o.brand_app_name || o.name, support_phone: o.support_phone ?? null, whatsapp_phone: await whatsappNumber(o.id, o.support_phone), payments: paymentsConfigured(), slots: rows.map((r) => ({ ...r, online: !!r.online, price: Number(r.price), sibling_discount: Number(r.sibling_discount ?? 0), seats_left: Number(r.seats_left) })).filter(visible),
     full: full.filter(visible).map((r) => ({ id: r.id, title: r.title, starts_at: r.starts_at, ends_at: r.ends_at, location: r.location, online: !!r.online, price: Number(r.price), grade_min: r.grade_min, grade_max: r.grade_max, waiting: Number(r.waiting) })) });
 }));
 

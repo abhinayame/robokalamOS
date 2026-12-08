@@ -90,7 +90,8 @@ export default function DemoBooking() {
   const countdown = useCountdown(next?.starts_at);
   const step = !slot ? 1 : basics ? 3 : 2;
   const common = { child_name: f.child_name, parent_name: f.parent_name, mobile: f.mobile, email: f.email || null, grade: f.grade ? Number(f.grade) : null, website: f.website, source: attr.source, campaign: attr.campaign, school: schoolCode, ad };
-  const wa = waLink(brand.support_phone, `Hi ${org}, I have a question about the robot workshop.`);
+  const callPhone: string | null = q.data?.support_phone ?? brand.support_phone ?? null;
+  const wa = waLink(q.data?.whatsapp_phone ?? brand.whatsapp_phone ?? brand.support_phone, `Hi ${org}, I have a question about the robot workshop.`);
   const goBook = () => bookRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const goForm = () => (formRef.current ?? bookRef.current)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const askCall = () => { setMode('enquire'); setError(''); setTimeout(goBook, 30); };
@@ -166,7 +167,7 @@ export default function DemoBooking() {
   return (
     <div className="rkf v3">
       {next && <div className="rk-banner">🤖 Next {Number(next.price) > 0 ? 'robot workshop' : 'demo class'} · {whenLabel(next.starts_at)} · {next.seats_left} seat{next.seats_left === 1 ? '' : 's'} left<a href="#book" onClick={(e) => { e.preventDefault(); goBook(); }}>Reserve a seat →</a></div>}
-      <TopBar name={org}><div className="rk-top-cta">{brand.support_phone && <a className="rk-pill" href={`tel:${brand.support_phone.replace(/[^\d+]/g, '')}`}>📞 Call us</a>}{wa && <a className="rk-pill wa" href={wa} target="_blank" rel="noreferrer noopener">WhatsApp</a>}</div></TopBar>
+      <TopBar name={org}><div className="rk-top-cta">{callPhone && <a className="rk-pill" href={`tel:${callPhone.replace(/[^\d+]/g, '')}`}>📞 Call us</a>}{wa && <a className="rk-pill wa" href={wa} target="_blank" rel="noreferrer noopener">WhatsApp</a>}</div></TopBar>
       {school && <div className="rk-invite-banner"><div>🏫 For families of <b>{school.name}</b>{school.promo_code ? ' · your school offer is applied at checkout' : ''}</div></div>}
       {inviteInfo?.valid && <div className="rk-invite-banner"><div>🎁 {inviteInfo.label}{Number(inviteInfo.discount) > 0 ? ` · you get ${rupee(inviteInfo.discount)} off a paid workshop seat` : ''}</div></div>}
 

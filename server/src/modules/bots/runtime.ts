@@ -15,6 +15,8 @@ import { definitionSchema, run, triggers, type Action, type Definition, type Res
 import { channelOf, isSocial, sendMessenger } from './messenger.js';
 import { detectLang, langCommand, saveMedia, type PreparedMedia } from './media.js';
 import { createHash } from 'node:crypto';
+import { ownsNumber } from '../../lib/phone.js';
+import { AFTER_PAY_NOTE } from '../demo/paycheck.js';
 
 /**
  * Phase 31 / 32: running bots on real messages (WhatsApp, Instagram, Facebook), the conversation log, the team inbox (assignment, alerts)
@@ -64,8 +66,8 @@ export async function teamFor(orgId: string, text: string): Promise<string | nul
 }
 async function counsellorFor(orgId: string, phone: string): Promise<string | null> {
   if (isSocial(phone)) return null;
-  const r = await queryOne(`SELECT cl.counsellor_user_id FROM crm_leads cl JOIN learner_parents lp ON lp.learner_id = cl.learner_id JOIN parents pa ON pa.id = lp.parent_id
-      WHERE cl.org_id = $1 AND pa.mobile = $2 AND cl.counsellor_user_id IS NOT NULL ORDER BY cl.updated_at DESC LIMIT 1`, [orgId, phone]);
+  const r = await queryOne(`SELECT cl.counsellor_user_id FROM crm_leads cl JOIN learners l ON l.id = cl.learner_id
+      WHERE cl.org_id = $1 AND ${ownsNumber('$2')} AND cl.counsellor_user_id IS NOT NULL ORDER BY cl.updated_at DESC LIMIT 1`, [orgId, phone]);
   return r?.counsellor_user_id ?? null;
 }
 export async function assign(orgId: string, phone: string, userId: string | null, opts: { why?: string; notify?: boolean } = {}) {
@@ -144,8 +146,9 @@ export function isOfficeHours(org: { timezone?: string | null; office_days?: str
 async function baseVars(o: Org, phone: string, name?: string | null) {
   const org = await queryOne(`SELECT timezone, office_days, office_open, office_close FROM organizations WHERE id = $1`, [o.id]);
   const office = isOfficeHours(org ?? {});
-  const known = isSocial(phone) ? null : await queryOne(`SELECT 1 AS x FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id
-      JOIN learner_batch_memberships m ON m.learner_id = l.id AND m.status = 'active' WHERE l.org_id = $1 AND pa.mobile = $2 AND l.deleted_at IS NULL LIMIT 1`, [o.id, phone]);
+  // the learner's own number or a parent's: either one is an existing family's number
+  const known = isSocial(phone) ? null : await queryOne(`SELECT 1 AS x FROM learners l
+      JOIN learner_batch_memberships m ON m.learner_id = l.id AND m.status = 'active' WHERE l.org_id = $1 AND ${ownsNumber('$2')} AND l.deleted_at IS NULL LIMIT 1`, [o.id, phone]);
   const lang = (await queryOne(`SELECT lang FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [o.id, phone]))?.lang ?? 'en';
   return { name: String(name ?? '').split(/\s+/)[0] || 'there', phone, org: o.brand_app_name || o.name, _known: known ? '1' : '0', _office: office ? '1' : '0', _flows: !isSocial(phone) && metaReady() ? '1' : '0', _lang: String(lang) };
 }
@@ -166,6 +169,7 @@ async function execute(o: Org, phone: string, flow: FlowRow, state: State | null
   }
   const v = flow.variant ?? null;
   let res: Result = run(flow.definition, state, input, base);
+  if (res.nav) await event(o.id, flow.id, phone, res.nav, null, input.replyId ?? null, v);      // 'switch': an earlier menu was tapped; 'menu': started over
   for (let loop = 0; loop < 10; loop++) {
     for (const s of res.visited) await event(o.id, flow.id, phone, 'step', s, null, v);
     for (const m of res.out) await send(phone, m as SessionMessage, { flowId: flow.id, orgId: o.id });
@@ -255,8 +259,8 @@ async function enquiry(o: Org, phone: string, flow: FlowRow, vars: Record<string
 }
 
 /** The families this number belongs to (enrolled children first). */
-const childrenOf = (orgId: string, phone: string) => query(`SELECT DISTINCT l.id, l.full_name FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id
-    WHERE l.org_id = $1 AND pa.mobile = $2 AND l.deleted_at IS NULL AND l.status = 'active' ORDER BY l.full_name LIMIT 5`, [orgId, phone]);
+const childrenOf = (orgId: string, phone: string) => query(`SELECT DISTINCT l.id, l.full_name FROM learners l
+    WHERE l.org_id = $1 AND ${ownsNumber('$2')} AND l.deleted_at IS NULL AND l.status = 'active' ORDER BY l.full_name LIMIT 5`, [orgId, phone]);
 async function updateCrm(o: Org, phone: string, p: Record<string, unknown>, flowName: string) {
   if (isSocial(phone)) return;
   const kids = await childrenOf(o.id, phone);
@@ -289,7 +293,7 @@ async function selfService(o: Org, phone: string, flow: FlowRow, what: string) {
       const total = due.reduce((s: number, d: any) => s + Number(d.left_amount), 0); const late = due.filter((d: any) => d.overdue).reduce((s: number, d: any) => s + Number(d.left_amount), 0);
       let link = '';
       if (paymentsConfigured()) { try { link = (await createPayLink({ orgId: o.id, userId: null }, k.id, due.map((d: any) => d.id))).short_url; } catch { /* the amount is still shown */ } }
-      lines.push(`💰 ${first}: ${money(total)} due${late ? ` (${money(late)} overdue)` : ''}, next on ${new Date(String(due[0].due_date)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}.${link ? ` Pay here: ${link}` : ''}`);
+      lines.push(`💰 ${first}: ${money(total)} due${late ? ` (${money(late)} overdue)` : ''}, next on ${new Date(String(due[0].due_date)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}.${link ? ` Pay here: ${link}\n${AFTER_PAY_NOTE}` : ''}`);
     } else if (what === 'next_class') {
       const c = await queryOne(`SELECT s.title, s.starts_at, s.meeting_url, b.name AS batch FROM class_sessions s JOIN learner_batch_memberships m ON m.batch_id = s.batch_id AND m.learner_id = $1 AND m.status = 'active' JOIN batches b ON b.id = s.batch_id
           WHERE s.org_id = $2 AND s.starts_at > NOW(3) AND s.status <> 'cancelled' ORDER BY s.starts_at LIMIT 1`, [k.id, o.id]);
@@ -321,7 +325,7 @@ export async function handOff(o: Org, phone: string, why: string) {
  */
 export async function botsHandle(o: Org, m: Incoming, ctx: { first: boolean }, stage: 'main' | 'fallback'): Promise<boolean> {
   const flows = await activeFlows(o.id); if (!flows.length) return false;
-  const base = await baseVars(o, m.phone, m.name);
+  const base: Record<string, string> = await baseVars(o, m.phone, m.name);
   const input = { text: m.text, replyId: m.replyId ?? null };
   // Phase 37: among the bots that match, the one in the person's language wins (then English, then any)
   const lang = base._lang || 'en';
@@ -331,9 +335,28 @@ export async function botsHandle(o: Org, m: Incoming, ctx: { first: boolean }, s
     await execute(o, m.phone, f, null, input, base); return true;
   }
   const msg = { text: m.text, firstMessage: ctx.first, fromAd: !!m.adRef };
-  const starting = !/^(opt|fld|form):/.test(m.replyId ?? '') ? pick(flows.filter((f) => f.trigger_type !== 'fallback' && triggers(f, msg))) : undefined;
+  const starting = !/^(opt|fld|form|nav):/.test(m.replyId ?? '') ? pick(flows.filter((f) => f.trigger_type !== 'fallback' && triggers(f, msg))) : undefined;
   const sess = await queryOne(`SELECT flow_id, step_id, vars, tries, resume_at, enter_step, variant FROM wa_flow_sessions WHERE phone = $1 AND org_id = $2 AND updated_at > DATE_SUB(NOW(3), INTERVAL 24 HOUR)`, [m.phone, o.id]);
   const inFlow = sess && !sess.resume_at ? flows.find((f) => f.id === sess.flow_id) : undefined;       // a bot that is only waiting a few minutes does not take the message
+  // A tap on a menu shown earlier (the parent scrolled up), or on "Main menu" / "Talk to a person": answered by the bot that sent it,
+  // even when that bot had finished. How many times they have hopped between options recently decides when the bot offers help.
+  const nav = /^(opt:|nav:)/.test(m.replyId ?? '');
+  if (nav) {
+    const sw = await queryOne(`SELECT COUNT(*) AS n FROM wa_flow_events WHERE org_id = $1 AND phone = $2 AND kind = 'switch' AND created_at > DATE_SUB(NOW(3), INTERVAL 2 HOUR)
+        AND id > COALESCE((SELECT MAX(id) FROM wa_flow_events WHERE org_id = $1 AND phone = $2 AND kind = 'menu'), 0)`, [o.id, m.phone]);
+    base._switches = String(Number(sw?.n ?? 0));
+  }
+  const tapStep = /^opt:(.+):\d+$/.exec(m.replyId ?? '')?.[1];
+  const hasStep = (f: FlowRow) => !!tapStep && f.definition.steps.some((s) => s.id === tapStep);
+  const waitingHere = inFlow && (!tapStep || hasStep(inFlow));
+  if (nav && !waitingHere && !(inFlow && m.replyId?.startsWith('nav:'))) {
+    const last = await query(`SELECT DISTINCT flow_id FROM wa_flow_events WHERE org_id = $1 AND phone = $2 AND flow_id IS NOT NULL AND created_at > DATE_SUB(NOW(3), INTERVAL 7 DAY) ORDER BY flow_id`, [o.id, m.phone]);
+    const recent = await queryOne(`SELECT flow_id FROM wa_flow_events WHERE org_id = $1 AND phone = $2 AND flow_id IS NOT NULL ORDER BY id DESC LIMIT 1`, [o.id, m.phone]);
+    const used = new Set(last.map((r: any) => r.flow_id));
+    const cands = flows.filter((f) => f.trigger_type !== 'fallback' && (tapStep ? hasStep(f) : f.id === recent?.flow_id));
+    const f = cands.find((x) => x.id === recent?.flow_id) ?? cands.find((x) => used.has(x.id)) ?? (cands.length === 1 ? cands[0] : undefined);
+    if (f) { await execute(o, m.phone, f, { step: '_ended', vars: { ...base }, tries: 0 }, input, base); return true; }
+  }
   if (inFlow && !(starting && starting.trigger_type === 'keyword' && starting.id !== inFlow.id)) {
     await execute(o, m.phone, withVariant(inFlow, sess!.variant), { step: sess!.step_id, vars: { ...JSON.parse(String(sess!.vars || '{}')), ...base }, tries: Number(sess!.tries) }, input, base); return true;
   }

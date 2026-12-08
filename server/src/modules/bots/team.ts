@@ -1,3 +1,4 @@
+import { ownsNumber } from '../../lib/phone.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { exec, query, queryOne, tx } from '../../db/pool.js';
@@ -79,8 +80,8 @@ teamRouter.get('/scorecard', read, wrap(async (req, res) => {
   const per = async (sql: string) => Object.fromEntries((await query(sql, [orgId, days])).map((r: any) => [r.u, Number(r.n)]));
   const assigned = await per(`SELECT assigned_to AS u, COUNT(*) AS n FROM wa_contacts WHERE org_id = $1 AND assigned_to IS NOT NULL AND last_in_at > DATE_SUB(NOW(3), INTERVAL $2 DAY) GROUP BY assigned_to`);
   const breaches = await per(`SELECT assigned_to AS u, COUNT(*) AS n FROM wa_sla_breaches WHERE org_id = $1 AND assigned_to IS NOT NULL AND created_at > DATE_SUB(NOW(3), INTERVAL $2 DAY) GROUP BY assigned_to`);
-  const converted = await per(`SELECT c.assigned_to AS u, COUNT(DISTINCT cl.learner_id) AS n FROM wa_contacts c JOIN parents pa ON pa.mobile = c.phone JOIN learner_parents lp ON lp.parent_id = pa.id
-      JOIN crm_leads cl ON cl.learner_id = lp.learner_id AND cl.org_id = c.org_id WHERE c.org_id = $1 AND c.assigned_to IS NOT NULL AND cl.converted_at > DATE_SUB(NOW(3), INTERVAL $2 DAY) GROUP BY c.assigned_to`);
+  const converted = await per(`SELECT c.assigned_to AS u, COUNT(DISTINCT cl.learner_id) AS n FROM wa_contacts c JOIN learners l ON l.org_id = c.org_id AND ${ownsNumber('c.phone')}
+      JOIN crm_leads cl ON cl.learner_id = l.id AND cl.org_id = c.org_id WHERE c.org_id = $1 AND c.assigned_to IS NOT NULL AND cl.converted_at > DATE_SUB(NOW(3), INTERVAL $2 DAY) GROUP BY c.assigned_to`);
   const unassignedBreaches = Number((await queryOne(`SELECT COUNT(*) AS n FROM wa_sla_breaches WHERE org_id = $1 AND assigned_to IS NULL AND created_at > DATE_SUB(NOW(3), INTERVAL $2 DAY)`, [orgId, days]))?.n ?? 0);
   const people = team.map((u) => {
     const w = waits[u.id] ?? [];
@@ -100,7 +101,7 @@ async function context(orgId: string, phone: string, n = 30) {
   const msgs = (await query(`SELECT w.direction, w.body, w.flow_id, u.full_name AS by_user FROM wa_conversation w LEFT JOIN users u ON u.id = w.by_user_id WHERE w.org_id = $1 AND w.phone = $2 ORDER BY w.id DESC LIMIT ${n}`, [orgId, phone])).reverse();
   const kids = phone.startsWith('+') ? await query(`SELECT l.full_name, cl.lead_status, (SELECT z.grade FROM demo_bookings z WHERE z.learner_id = l.id AND z.grade IS NOT NULL ORDER BY z.created_at DESC LIMIT 1) AS grade,
       (SELECT GROUP_CONCAT(b.name SEPARATOR ', ') FROM learner_batch_memberships m JOIN batches b ON b.id = m.batch_id WHERE m.learner_id = l.id AND m.status = 'active') AS batches
-      FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id LEFT JOIN crm_leads cl ON cl.learner_id = l.id WHERE l.org_id = $1 AND pa.mobile = $2 AND l.deleted_at IS NULL LIMIT 5`, [orgId, phone]) : [];
+      FROM learners l LEFT JOIN crm_leads cl ON cl.learner_id = l.id WHERE l.org_id = $1 AND ${ownsNumber('$2')} AND l.deleted_at IS NULL LIMIT 5`, [orgId, phone]) : [];
   const transcript = msgs.map((m) => `${m.direction === 'in' ? 'Parent' : m.by_user ? `Team (${String(m.by_user).split(' ')[0]})` : 'Bot'}: ${String(m.body).replace(/\s+/g, ' ').slice(0, 500)}`).join('\n');
   const family = kids.map((k: any) => `- ${k.full_name}${k.grade ? `, grade ${k.grade}` : ''}${k.batches ? `, in ${k.batches}` : ''}${k.lead_status ? `, lead status ${k.lead_status}` : ''}`).join('\n') || '- not known yet';
   return { school: org?.brand_app_name || org?.name || 'the school', facts: String(org?.demo_ai_facts ?? '').slice(0, 5000), name: c.name as string | null, transcript, family };

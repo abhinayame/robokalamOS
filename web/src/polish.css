@@ -50,3 +50,16 @@
 /* links inside running text are underlined, so they are not told apart by colour alone */
 :is(p, .muted, .small, .hint, .s, .banner) a:not(.btn) { text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
 .table-wrap:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* Buttons on the dark welcome banner (Dashboard, Classroom, Reports …): the general button hover paints a near-white background,
+   which hid their white labels. Keep them readable on hover: a slightly brighter glass chip, and the gold chip stays gold. */
+.hero-actions .btn:hover:not(:disabled) { background: rgba(255,255,255,.3); color: #fff; border-color: transparent; box-shadow: none; }
+.hero-actions .btn.primary:hover:not(:disabled) { background: var(--gold); color: var(--ink); filter: brightness(1.05); }
+.hero-actions .btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* Error pop-ups: the toast's "err" class also picked up the general ".err { color: red }" rule, so the message was red on red and
+   could not be read (Staff & roles, and every other page that shows an error toast). Light red card, dark red text, clear edge. */
+.toast.err { background: #fff1f0; color: #8a1c12; border: 1px solid #f4b8b0; border-left: 5px solid var(--bad); font-weight: 600; }
+.toast.ok { color: #fff; }
+.btn.on-dark:hover:not(:disabled) { background: var(--gold); color: var(--ink); filter: brightness(1.05); }
+.landing-hero .btn:not(.on-dark):hover:not(:disabled), .player-head .btn:not(.primary):not(.player-back):hover:not(:disabled) { background: rgba(255,255,255,.22); color: #fff; border-color: transparent; }

@@ -1,3 +1,4 @@
+import { whatsappNumber } from '../../lib/waNumber.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { exec, newId, query, queryOne } from '../../db/pool.js';
@@ -146,7 +147,7 @@ publicPages.get('/landing/:org/:page', limit('landing page', 120), wrap(async (r
       s.capacity - (SELECT COUNT(*) FROM demo_bookings x WHERE x.slot_id = s.id AND x.status IN ('pending_payment','booked','attended')) AS seats_left
       FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 1 HOUR) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) ORDER BY s.starts_at LIMIT 30`, [p.oid]) : [];
   const q = `utm_source=landing&utm_campaign=${encodeURIComponent(p.slug)}`;
-  const phone = String(p.support_phone ?? '').replace(/\D/g, '');
+  const phone = String((await whatsappNumber(p.oid, p.support_phone)) ?? '').replace(/\D/g, '');
   ok(res, {
     title: p.title, description: p.description, image_url: p.image_url, accent: p.accent || p.brand_color || '#6c5ce7', slug: p.slug, blocks: p.blocks,
     org: { name: p.brand_app_name || p.org_name, slug: orgSlug, logo_url: p.brand_logo_file_id ? `/api/public/orgs/${orgSlug}/logo` : null, timezone: p.timezone || 'Asia/Kolkata' },

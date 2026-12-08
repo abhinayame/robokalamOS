@@ -52,6 +52,8 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
       await exec(`UPDATE webhook_events SET outcome = $1 WHERE provider = 'razorpay' AND event_key = $2`, [outcome, key], db);
       return outcome;
     });
+    // a paid demo seat: the parent hears it on WhatsApp too (after the commit, and never blocking the webhook's answer)
+    if (out === 'demo_paid' && body?.payload?.payment_link?.entity?.id) void (await import('../demo/paycheck.js')).tellPaidOnWhatsApp(String(body.payload.payment_link.entity.id)).catch((e) => logger.warn({ err: e }, 'paid WhatsApp not sent'));
     res.json({ ok: true, data: { outcome: out } });
   } catch (e) {
     logger.error({ err: e }, 'razorpay webhook processing failed');

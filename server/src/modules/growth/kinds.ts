@@ -1,3 +1,4 @@
+import { ownsNumber } from '../../lib/phone.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { exec, query, queryOne, type Db } from '../../db/pool.js';
@@ -99,8 +100,8 @@ staffGrowthKinds.put('/referral-settings', requirePerm('crm:manage'), wrap(async
 // ------------------------------------------------------------------ WhatsApp: "refer a friend" and "holiday camps" bot actions
 /** The registered family's invite link and offer, for the "refer" bot action. Null when the number is not a registered family. */
 export async function referralMessage(orgId: string, phone: string) {
-  const kids = await query(`SELECT l.id, l.full_name FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id JOIN parents pa ON pa.id = lp.parent_id AND pa.deleted_at IS NULL
-     WHERE l.org_id = $1 AND pa.mobile = $2 AND l.deleted_at IS NULL ORDER BY l.created_at LIMIT 1`, [orgId, phone]);
+  const kids = await query(`SELECT l.id, l.full_name FROM learners l
+     WHERE l.org_id = $1 AND ${ownsNumber('$2')} AND l.deleted_at IS NULL ORDER BY l.created_at LIMIT 1`, [orgId, phone]);
   const k = kids[0]; if (!k) return null;
   const { referralSummary } = await import('../demo/growth.js'); const s = await referralSummary(orgId, k.id); const w = await referralWords(orgId);
   const share = `https://wa.me/?text=${encodeURIComponent(`Our child loves the robotics classes here! Book a workshop for your child with our invite (${w.friend_offer}): ${s.link}`)}`;
