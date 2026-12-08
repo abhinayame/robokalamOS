@@ -1,0 +1,44 @@
+/* Phase 45: competitions & events — staff cards and the public sign-up page. */
+.ev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.ev-card { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 12px; padding: 14px; text-align: left; font: inherit; color: inherit; cursor: pointer; transition: transform var(--t-base, .2s) var(--ease, ease), box-shadow var(--t-base, .2s); }
+.ev-card:hover { transform: translateY(-2px); box-shadow: var(--sh-2); }
+.ev-when { display: grid; place-items: center; align-content: center; height: 60px; border-radius: 14px; background: var(--p-violet, #ece4ff); color: var(--p-violet-ink, #5b2bc4); line-height: 1.05; }
+.ev-when b { font-size: 22px; } .ev-when span { font-size: 12px; font-weight: 700; text-transform: uppercase; }
+.k-workshop .ev-when { background: var(--p-mint); color: var(--p-mint-ink); } .k-event .ev-when { background: var(--p-sky); color: var(--p-sky-ink); } .k-exhibition .ev-when { background: var(--p-peach); color: var(--p-peach-ink); }
+.ev-body { display: grid; gap: 4px; min-width: 0; } .ev-title { font-size: 15.5px; overflow-wrap: anywhere; }
+.ev-form { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 14px; margin-bottom: 10px; }
+.ev-share a { overflow-wrap: anywhere; }
+
+.evp { --ev-brand: #4b1d8f; min-height: 100vh; background: radial-gradient(120% 60% at 100% 0%, color-mix(in srgb, var(--ev-brand) 10%, transparent), transparent 60%), #f7f6fb; color: #1b1530; font-family: var(--font, system-ui); }
+.evp-top { padding: 16px 20px; } .evp-org { font-weight: 800; color: var(--ev-brand); }
+.evp-main { max-width: 680px; margin: 0 auto; padding: 0 16px 40px; display: grid; gap: 16px; }
+.evp-foot { text-align: center; color: #6b6480; font-size: 12.5px; padding: 0 16px 28px; }
+.evp-h1 { font-size: clamp(26px, 5vw, 36px); line-height: 1.15; margin: 6px 0 10px; letter-spacing: -.02em; }
+.evp-hero { padding: 8px 2px 0; }
+.evp-kind { display: inline-block; font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--ev-brand); background: color-mix(in srgb, var(--ev-brand) 10%, #fff); padding: 4px 10px; border-radius: 999px; }
+.evp-facts { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 6px; }
+.evp-facts li { display: flex; gap: 8px; align-items: baseline; }
+.evp-desc { white-space: pre-wrap; color: #3d3654; line-height: 1.55; }
+.evp-card { background: #fff; border: 1px solid #e7e3f0; border-radius: 18px; padding: 18px; box-shadow: 0 10px 30px -18px rgba(27,21,48,.25); }
+.evp-card h2 { margin: 0 0 10px; font-size: 20px; }
+.evp-loading { text-align: center; color: #6b6480; }
+.evp-list { display: grid; gap: 10px; }
+.evp-item { display: grid; gap: 4px; color: inherit; text-decoration: none; }
+.evp-item:hover { border-color: var(--ev-brand); }
+.evp-meta { color: #6b6480; font-size: 13.5px; }
+.evp-form { display: grid; gap: 12px; }
+.evp-form label { display: grid; gap: 5px; font-weight: 700; font-size: 14px; }
+.evp-form input, .evp-form select { font: inherit; font-weight: 400; padding: 11px 12px; border-radius: 12px; border: 1.5px solid #ddd7ea; background: #fff; min-height: 46px; width: 100%; box-sizing: border-box; }
+.evp-form input:focus, .evp-form select:focus { outline: none; border-color: var(--ev-brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ev-brand) 18%, transparent); }
+.evp-form fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; } .evp-form legend { font-weight: 700; font-size: 14px; margin-bottom: 5px; }
+.evp-kid { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 8px; align-items: center; }
+.evp-kid select { width: 120px; }
+@media (max-width: 420px) { .evp-kid { grid-template-columns: minmax(0, 1fr) 96px auto; } .evp-kid select { width: 96px; } }
+.evp-x { border: 0; background: #f0edf7; border-radius: 10px; width: 38px; height: 38px; font-size: 18px; cursor: pointer; }
+.evp-add { justify-self: start; border: 1.5px dashed #cfc6e3; background: transparent; border-radius: 12px; padding: 8px 12px; font: inherit; font-weight: 700; color: var(--ev-brand); cursor: pointer; }
+.evp-btn { min-height: 50px; border: 0; border-radius: 14px; background: var(--ev-brand); color: #fff; font: inherit; font-weight: 800; font-size: 16px; cursor: pointer; box-shadow: 0 12px 24px -12px var(--ev-brand); }
+.evp-btn:disabled { opacity: .55; cursor: not-allowed; box-shadow: none; }
+.evp-small { margin: 0; font-size: 13px; color: #6b6480; }
+.evp-err { background: #fdecea; color: #a12a1e; border-radius: 12px; padding: 10px 12px; font-weight: 600; }
+.evp-hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+.evp-done { border-color: #bfe8d2; background: linear-gradient(180deg, #effaf4, #fff); }

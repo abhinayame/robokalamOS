@@ -9,6 +9,10 @@ import Billing from './pages/Billing';
 import { PlatformBilling, PlatformHealth } from './pages/Platform';
 import Fees from './pages/Fees';
 import Branding from './pages/Branding';
+import SignInSettings from './pages/SignInSettings';
+import Holidays from './pages/Holidays';
+import Competitions from './pages/Competitions';
+import EventPublic from './pages/EventPublic';
 import MyFees from './pages/MyFees';
 import Reminders from './pages/Reminders';
 import ImportLearners from './pages/ImportLearners';
@@ -111,6 +115,7 @@ export default function App() {
   if (loc.pathname.startsWith('/home/')) return <Routes><Route path="/home/:token" element={<ParentHome />} /></Routes>;
   if (loc.pathname.startsWith('/showcase/')) return <Routes><Route path="/showcase/:org" element={<ShowcasePage />} /></Routes>;
   if (loc.pathname.startsWith('/l/')) return <Routes><Route path="/l/:org/:page" element={<LandingPublic />} /></Routes>;
+  if (loc.pathname.startsWith('/events/')) return <Routes><Route path="/events/:org/:slug?" element={<EventPublic />} /></Routes>;
   if (loc.pathname.startsWith('/book-demo/')) return <Routes><Route path="/book-demo/manage/:token" element={<DemoManage />} /><Route path="/book-demo/:slug" element={<DemoBooking />} /></Routes>;
   if (!me && !loading && loc.pathname === '/forgot-password') return <ForgotPassword />;
   if (!me && !loading && loc.pathname === '/reset-password') return <ResetPassword />;
@@ -176,6 +181,10 @@ export default function App() {
         <Route path="my-certificates" element={<Guard roles={['learner', 'parent']}><MyCertificates /></Guard>} />
         <Route path="my-fees" element={<Guard roles={['learner', 'parent']}><MyFees /></Guard>} />
         <Route path="settings/branding" element={<Guard perm="org:manage"><Branding /></Guard>} />
+        <Route path="settings/whatsapp-sign-in" element={<Guard perm="org:manage"><SignInSettings /></Guard>} />
+        <Route path="holidays" element={<Guard perm="calendar:manage"><Holidays /></Guard>} />
+        <Route path="competitions" element={<Guard perm="events:manage"><Competitions /></Guard>} />
+        <Route path="competitions/:id" element={<Guard perm="events:manage"><Competitions /></Guard>} />
         <Route path="settings/reminders" element={<Guard perm="comms:read"><Reminders /></Guard>} />
         <Route path="classroom" element={<Guard perm="classroom:read"><Classrooms /></Guard>} />
         <Route path="classroom/:batchId" element={<Guard perm="classroom:read"><Classroom /></Guard>} />
