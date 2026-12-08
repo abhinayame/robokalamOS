@@ -386,3 +386,66 @@ describe('F6 competitions and events', () => {
     expect((await request(app).get(`/api/public/events/${slug}/no-such-event`)).status).toBe(404);
   });
 });
+
+describe('F7 holiday calendar', () => {
+  const session = async (batch: string, hours: number) => {
+    const id = crypto.randomUUID(); const t = Date.now() + hours * 3_600_000;
+    const admin = (await queryOne(`SELECT id FROM users WHERE org_id = $1 LIMIT 1`, [w.orgId]))!.id;
+    await exec(`INSERT INTO class_sessions (id, org_id, batch_id, title, starts_at, ends_at, status, created_by) VALUES ($1,$2,$3,'Class',$4,$5,'scheduled',$6)`, [id, w.orgId, batch, new Date(t), new Date(t + 3_600_000), admin]);
+    return id;
+  };
+  const day = (h: number) => new Date(Date.now() + h * 3_600_000 + 5.5 * 3_600_000).toISOString().slice(0, 10);   // the day in India
+  it('previews, then closes a branch: its classes move a week on (or are cancelled), other branches are untouched, one notice per family', async () => {
+    const branchA = (await queryOne(`SELECT branch_id FROM batches WHERE id = $1`, [w.batches.roboA]))!.branch_id;
+    const pm = mobile();
+    await newLearner(w, { full_name: 'Holiday Kid', parent: { full_name: 'Holiday Parent', mobile: pm }, batch_ids: [w.batches.roboA, w.batches.roboB] });
+    await wa(pm, 'hi');
+    const a1 = await session(w.batches.roboA, 50); const b1 = await session(w.batches.roboB, 52); const py = await session(w.batches.pyB, 50);
+    const blocker = crypto.randomUUID();                                              // roboB already has a class exactly a week later
+    await exec(`INSERT INTO class_sessions (id, org_id, batch_id, title, starts_at, status, created_by) SELECT $1, org_id, batch_id, 'Class', DATE_ADD(starts_at, INTERVAL 7 DAY), 'scheduled', created_by FROM class_sessions WHERE id = $2`, [blocker, b1]);
+    const req = { title: 'Diwali break', branch_id: branchA, from_date: day(50), to_date: day(52), class_action: 'shift', notify: true };
+    const pv = await w.admin.post('/api/closures/preview', req);
+    expect(pv.status).toBe(200); expect(pv.body.data.sessions).toBeGreaterThanOrEqual(2); expect(pv.body.data.notice).toContain('Diwali break');
+    expect(await queryOne(`SELECT status FROM class_sessions WHERE id = $1`, [a1])).toMatchObject({ status: 'scheduled' });   // preview changes nothing
+    const r = await w.admin.post('/api/closures', req);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.data.moved).toBeGreaterThanOrEqual(1); expect(r.body.data.cancelled).toBeGreaterThanOrEqual(1);
+    const A = await queryOne(`SELECT status, starts_at, moved_from FROM class_sessions WHERE id = $1`, [a1]);
+    expect(new Date(A!.starts_at).getTime() - new Date(A!.moved_from).getTime()).toBe(7 * 86_400_000);
+    expect(await queryOne(`SELECT status, cancel_reason FROM class_sessions WHERE id = $1`, [b1])).toMatchObject({ status: 'cancelled', cancel_reason: 'Closed: Diwali break' });
+    expect(await queryOne(`SELECT status, moved_from FROM class_sessions WHERE id = $1`, [py])).toMatchObject({ status: 'scheduled', moved_from: null });
+    expect(blocker).toBeTruthy();
+    expect(msgs(pm).filter((x) => /Diwali break/.test(x.text ?? ''))).toHaveLength(1);
+    expect(r.body.data.sent.whatsapp).toBeGreaterThanOrEqual(1);
+    // overlapping closure is refused
+    expect((await w.admin.post('/api/closures', { ...req, class_action: 'none', notify: false })).body.error.code).toBe('OVERLAP');
+    // removing it puts classes back
+    const del = await w.admin.del(`/api/closures/${r.body.data.id}`);
+    expect(del.status).toBe(200);
+    expect(await queryOne(`SELECT status FROM class_sessions WHERE id = $1`, [b1])).toMatchObject({ status: 'scheduled' });
+    const back = await queryOne(`SELECT starts_at, moved_from FROM class_sessions WHERE id = $1`, [a1]);
+    expect(back!.moved_from).toBeNull(); expect(new Date(back!.starts_at).getTime()).toBe(new Date(A!.moved_from).getTime());
+  });
+  it('pauses reminders for families of a closed branch while it is closed (a receipt still goes)', async () => {
+    const { withoutClosed } = await import('../src/modules/calendar/closures.js');
+    const branchB = (await queryOne(`SELECT branch_id FROM batches WHERE id = $1`, [w.batches.pyB]))!.branch_id;
+    const inB = await newLearner(w, { full_name: 'Branch B Kid', batch_ids: [w.batches.pyB] });
+    const inA = await newLearner(w, { full_name: 'Branch A Kid', batch_ids: [w.batches.roboA] });
+    const today = day(0);
+    const c = await w.admin.post('/api/closures', { title: 'Flood closure', branch_id: branchB, from_date: today, to_date: today, class_action: 'none', notify: false });
+    expect(c.status).toBe(201);
+    const items = [{ learner_id: inB.id }, { learner_id: inA.id }];
+    expect((await withoutClosed(w.orgId, 'class_upcoming', items, today)).map((x) => x.learner_id)).toEqual([inA.id]);
+    expect(await withoutClosed(w.orgId, 'fee_paid', items, today)).toHaveLength(2);
+    expect(await withoutClosed(w.orgId, 'class_upcoming', items, day(48))).toHaveLength(2);
+    await w.admin.del(`/api/closures/${c.body.data.id}`);
+  });
+  it('checks its input and stays inside the organization', async () => {
+    expect((await w.admin.post('/api/closures', { title: 'Bad', from_date: day(48), to_date: day(24) })).status).toBe(400);
+    expect((await w.admin.post('/api/closures', { title: 'Past', from_date: '2020-01-01', to_date: '2020-01-02' })).status).toBe(400);
+    const other = await buildWorld();
+    const mine = await w.admin.post('/api/closures', { title: 'Staff day', from_date: day(24 * 40), to_date: day(24 * 40), class_action: 'none', notify: false });
+    expect((await other.admin.del(`/api/closures/${mine.body.data.id}`)).status).toBe(404);
+    expect((await other.admin.get('/api/closures')).body.data.some((x: any) => x.id === mine.body.data.id)).toBe(false);
+  });
+});

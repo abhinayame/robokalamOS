@@ -212,6 +212,7 @@ export async function runRule(ruleId: string, opts: { force?: boolean; dryRun?: 
   out.candidates = all.length;
   const done = await alreadyDone(rule.id, all.map((c) => c.key));
   let fresh = all.filter((c) => !done.has(c.key));
+  fresh = await (await import('../calendar/closures.js')).withoutClosed(rule.org_id, rule.kind, fresh, todayIn(org.tz));   // Phase 45: paused while a branch is closed
   out.fresh = fresh.length;
   const usesLink = rule.variables.some((v) => /\{pay_link\}/.test(v));
   if (usesLink && !paymentsConfigured()) { if (!opts.dryRun) { out.skipped_reason = 'the message uses {pay_link} but online payments are not configured'; return out; } }

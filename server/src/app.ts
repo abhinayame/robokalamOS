@@ -52,6 +52,7 @@ import userRoutes from './modules/users/routes.js';
 import auditRoutes from './modules/audit/routes.js';
 import feeRoutes from './modules/fees/routes.js';
 import { eventsRouter, publicEvents } from './modules/events/index.js';
+import { closuresRouter } from './modules/calendar/closures.js';
 import reminderRoutes from './modules/reminders/routes.js';
 import importRoutes from './modules/import/routes.js';
 import liveRoutes from './modules/live/routes.js';
@@ -201,6 +202,7 @@ export function createApp() {
   app.use('/api/audit', auditRoutes);
   app.use('/api/fees', feeRoutes);
   app.use('/api/events', eventsRouter);               // Phase 45: competitions and events
+  app.use('/api/closures', closuresRouter);           // Phase 45: holiday calendar
   app.use('/api/reminders', reminderRoutes);
   app.use('/api/import', importRoutes);
   app.use('/api/live', liveRoutes);
