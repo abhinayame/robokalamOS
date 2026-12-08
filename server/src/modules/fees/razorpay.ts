@@ -9,7 +9,10 @@ import { logger } from '../../lib/logger.js';
 export interface LinkInput { amountPaise: number; referenceId: string; description: string; expiresAt: Date; customer: { name: string; contact?: string | null; email?: string | null }; callbackUrl?: string | null }
 export type LinkResult = { ok: true; id: string; shortUrl: string } | { ok: false; retriable: boolean; code: string; message: string };
 export interface LinkStatus { status: string; payments: { id: string; amount: number; method: string | null; status: string }[] }
-export interface PaymentProvider { createLink(i: LinkInput): Promise<LinkResult>; cancelLink(id: string): Promise<void>; /** Optional: look a link up (used to catch payments whose webhook never arrived). */ getLink?(id: string): Promise<LinkStatus | null> }
+/** Fee autopay (UPI AutoPay / card or bank e-mandate): a plan with a fixed amount per period and a subscription the parent approves once. */
+export interface SubInput { amountPaise: number; period: 'weekly' | 'monthly' | 'yearly'; totalCount: number; name: string; notes: Record<string, string>; startAt?: Date | null }
+export type SubResult = { ok: true; planId: string; id: string; shortUrl: string } | { ok: false; retriable: boolean; code: string; message: string };
+export interface PaymentProvider { createSubscription?(i: SubInput): Promise<SubResult>; cancelSubscription?(id: string): Promise<boolean>; createLink(i: LinkInput): Promise<LinkResult>; cancelLink(id: string): Promise<void>; /** Optional: look a link up (used to catch payments whose webhook never arrived). */ getLink?(id: string): Promise<LinkStatus | null> }
 
 export const isConfigured = () => !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
 export const isWebhookConfigured = () => !!env.RAZORPAY_WEBHOOK_SECRET;
@@ -43,6 +46,28 @@ class RazorpayProvider implements PaymentProvider {
       const j: any = await res.json();
       return { status: String(j?.status ?? ''), payments: (Array.isArray(j?.payments) ? j.payments : []).map((p: any) => ({ id: String(p.payment_id ?? p.id ?? ''), amount: Number(p.amount) || 0, method: p.method ? String(p.method) : null, status: String(p.status ?? '') })) };
     } catch (e) { logger.warn({ err: e }, 'could not look up a Razorpay payment link'); return null; }
+  }
+  private async call(method: 'POST' | 'GET', path: string, body?: unknown): Promise<{ ok: boolean; status: number; j: any; text: string }> {
+    try {
+      const res = await fetch(new URL(path, env.RAZORPAY_BASE_URL), { method, headers: { 'Content-Type': 'application/json', Authorization: auth() }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15_000) });
+      const text = await res.text().catch(() => ''); let j: any = null; try { j = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+      return { ok: res.ok, status: res.status, j, text };
+    } catch (e: any) { return { ok: false, status: 0, j: null, text: String(e?.message ?? 'Network error') }; }
+  }
+  async createSubscription(i: SubInput): Promise<SubResult> {
+    if (!isConfigured()) return { ok: false, retriable: false, code: 'NOT_CONFIGURED', message: 'Online payments are not configured.' };
+    const fail = (r: { status: number; j: any; text: string }): SubResult => ({ ok: false, retriable: r.status === 0 || r.status === 429 || r.status >= 500, code: r.status ? `HTTP_${r.status}` : 'NETWORK', message: redact(String(r.j?.error?.description ?? r.text ?? 'Razorpay did not answer')) });
+    const plan = await this.call('POST', '/v1/plans', { period: i.period, interval: 1, item: { name: i.name.slice(0, 100), amount: i.amountPaise, currency: 'INR' }, notes: i.notes });
+    if (!plan.ok || !plan.j?.id) { logger.warn({ status: plan.status }, 'Razorpay rejected an autopay plan'); return fail(plan); }
+    const sub = await this.call('POST', '/v1/subscriptions', { plan_id: plan.j.id, total_count: i.totalCount, quantity: 1, customer_notify: 0, notes: i.notes, ...(i.startAt ? { start_at: Math.floor(i.startAt.getTime() / 1000) } : {}) });
+    if (!sub.ok || !sub.j?.id || !sub.j?.short_url) { logger.warn({ status: sub.status }, 'Razorpay rejected an autopay subscription'); return fail(sub); }
+    return { ok: true, planId: String(plan.j.id), id: String(sub.j.id), shortUrl: String(sub.j.short_url) };
+  }
+  async cancelSubscription(id: string) {
+    if (!isConfigured()) return false;
+    const r = await this.call('POST', `/v1/subscriptions/${encodeURIComponent(id)}/cancel`, { cancel_at_cycle_end: 0 });
+    if (!r.ok) logger.warn({ status: r.status }, 'could not cancel a Razorpay subscription');
+    return r.ok;
   }
   async cancelLink(id: string) {
     if (!isConfigured()) return;

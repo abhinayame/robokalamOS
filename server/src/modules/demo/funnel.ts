@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
-import { Params, exec, newId, query, queryOne, tx, type Db } from '../../db/pool.js';
+import { Params, exec, newId, pool, query, queryOne, tx, type Db } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
 import { appUrl } from '../../lib/appurl.js';
 import { badRequest, conflict, notFound } from '../../lib/errors.js';
@@ -121,7 +121,42 @@ export async function expireDemoLink(db: Db, linkId: string) {
 }
 
 /** One pass: release seats whose hold ran out — after first asking the provider whether the money actually arrived. */
+/**
+ * A parent picked a time but has not paid yet: one WhatsApp message while the seat is still held, with the same payment link.
+ * Sent once per booking, only while WhatsApp's 24-hour window is open for one of the family's numbers (no template needed),
+ * and never after the hold has run out. Set organizations.demo_nudge_minutes to 0 to switch it off.
+ */
+export async function runBookingNudgeOnce() {
+  const due = await query(`SELECT b.id, b.org_id, b.learner_id, b.pay_url, b.hold_expires_at, s.title, s.starts_at, l.full_name AS child, o.timezone
+      FROM demo_bookings b JOIN organizations o ON o.id = b.org_id JOIN demo_slots s ON s.id = b.slot_id JOIN learners l ON l.id = b.learner_id
+     WHERE b.status = 'pending_payment' AND b.nudged_at IS NULL AND b.pay_url IS NOT NULL AND o.demo_nudge_minutes > 0
+       AND b.created_at <= DATE_SUB(NOW(3), INTERVAL o.demo_nudge_minutes MINUTE) AND b.hold_expires_at > DATE_ADD(NOW(3), INTERVAL 2 MINUTE)
+     ORDER BY b.created_at LIMIT 100`);
+  let sent = 0;
+  for (const b of due) {
+    try {
+      // claim it first, so two workers (or a slow send) can never message twice
+      const claimed = await exec(`UPDATE demo_bookings SET nudged_at = NOW(3) WHERE id = $1 AND nudged_at IS NULL AND status = 'pending_payment'`, [b.id]);
+      if (!claimed.affectedRows) continue;
+      const c = await queryOne(`SELECT c.phone FROM wa_contacts c WHERE c.org_id = $1 AND c.last_in_at > DATE_SUB(NOW(3), INTERVAL 23 HOUR)
+          AND c.phone IN (SELECT l.mobile FROM learners l WHERE l.id = $2 UNION SELECT pa.mobile FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id AND pa.deleted_at IS NULL WHERE lp.learner_id = $2)
+          ORDER BY c.last_in_at DESC LIMIT 1`, [b.org_id, b.learner_id]);
+      if (!c) continue;
+      const tz = b.timezone || 'Asia/Kolkata';
+      const at = (d: unknown, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-IN', { timeZone: tz, ...o }).format(new Date(String(d)));
+      const first = String(b.child).split(/\s+/)[0];
+      const { AFTER_PAY_NOTE } = await import('./paycheck.js');
+      const text = `${first}'s seat for ${b.title} on ${at(b.starts_at, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })} is still held for you until ${at(b.hold_expires_at, { hour: 'numeric', minute: '2-digit', hour12: true })}. Pay here to confirm it: ${b.pay_url}\n${AFTER_PAY_NOTE}`;
+      const { runWithCtx } = await import('../engage/context.js'); const { send } = await import('../bots/runtime.js');
+      const r = await runWithCtx({ orgId: b.org_id }, () => send(c.phone, { type: 'text', text }, { orgId: b.org_id }));
+      if (r.ok) { sent++; await logCrmActivity(pool, { orgId: b.org_id, learnerId: b.learner_id, type: 'note', description: 'Reminded on WhatsApp to finish paying for the held demo seat', staffId: null }).catch(() => undefined); }
+    } catch (e) { logger.error({ err: e, booking: b.id }, 'demo funnel: could not send the unpaid-seat reminder'); }
+  }
+  return { nudged: sent };
+}
+
 export async function runDemoFunnelOnce() {
+  await runBookingNudgeOnce().catch((e) => logger.error({ err: e }, 'demo funnel: unpaid-seat reminders failed'));
   const due = await query(`SELECT id, org_id, learner_id, provider_link_id FROM demo_bookings WHERE status = 'pending_payment' AND hold_expires_at < NOW(3) ORDER BY hold_expires_at LIMIT 100`);
   const out = { checked: due.length, paid: 0, released: 0 };
   const provider = getPaymentProvider();

@@ -43,6 +43,8 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
           await exec(`UPDATE payment_links SET status = 'paid', paid_at = NOW(3) WHERE id = $1`, [l.id], db);
           outcome = 'applied';
         }
+      } else if (event.startsWith('subscription.')) {
+        outcome = (await (await import('./autopay.js')).applyAutopayEvent(db, event, body)) ?? 'unmatched';     // Phase 45: fee autopay
       } else if ((event === 'payment_link.expired' || event === 'payment_link.cancelled') && link?.id) {
         await exec(`UPDATE payment_links SET status = $2 WHERE provider = 'razorpay' AND provider_link_id = $1 AND status = 'created'`, [String(link.id), event.endsWith('expired') ? 'expired' : 'cancelled'], db);
         await expireDemoLink(db, String(link.id));
