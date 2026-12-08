@@ -246,15 +246,20 @@ async function loadManaged(bookingId: string) {
       s.title, s.starts_at, s.ends_at, s.meeting_url, s.location, s.price_paise, s.course_id, l.full_name AS child, o.slug, COALESCE(o.brand_app_name, o.name) AS org_name, o.timezone, o.id AS org_id_, o.support_phone
     FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id JOIN learners l ON l.id = b.learner_id JOIN organizations o ON o.id = b.org_id WHERE b.id = $1`, [bookingId]);
 }
-const canReschedule = (m: any) => (m.status === 'booked' && new Date(m.starts_at).getTime() > Date.now() + 2 * 3600_000 && m.reschedule_count < 2) || m.status === 'no_show';
+export const canReschedule = (m: any) => (m.status === 'booked' && new Date(m.starts_at).getTime() > Date.now() + 2 * 3600_000 && m.reschedule_count < 2) || m.status === 'no_show';
+
+/** Other open sessions at the same price this booking may move to (none when it can no longer be moved). */
+export async function otherSlots(m: any): Promise<any[]> {
+  return canReschedule(m) ? query(`SELECT s.id, s.title, s.starts_at, s.location, s.meeting_url IS NOT NULL AS online, s.capacity - (SELECT COUNT(*) FROM demo_bookings x WHERE x.slot_id = s.id AND x.status IN ('pending_payment','booked','attended')) AS seats_left
+      FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.id <> $2 AND s.price_paise = $3 AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 2 HOUR) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) HAVING seats_left > 0 ORDER BY s.starts_at LIMIT 30`,
+    [m.org_id, m.slot_id, m.payment_status === 'paid' ? Number(m.amount_paise) : Number(m.price_paise)]) : [];
+}
 
 publicFunnel.get('/demo/manage/:token', wrap(async (req, res) => {
   const id = parseManageToken(String(req.params.token)); if (!id) throw notFound('Booking');
   const m = await loadManaged(id); if (!m) throw notFound('Booking');
   const live = ['booked', 'attended'].includes(m.status);
-  const slots = canReschedule(m) ? await query(`SELECT s.id, s.title, s.starts_at, s.location, s.meeting_url IS NOT NULL AS online, s.capacity - (SELECT COUNT(*) FROM demo_bookings x WHERE x.slot_id = s.id AND x.status IN ('pending_payment','booked','attended')) AS seats_left
-      FROM demo_slots s WHERE s.org_id = $1 AND s.status = 'open' AND s.id <> $2 AND s.price_paise = $3 AND s.starts_at > DATE_ADD(NOW(3), INTERVAL 2 HOUR) AND s.starts_at < DATE_ADD(NOW(3), INTERVAL 60 DAY) HAVING seats_left > 0 ORDER BY s.starts_at LIMIT 30`,
-    [m.org_id, m.slot_id, m.payment_status === 'paid' ? Number(m.amount_paise) : Number(m.price_paise)]) : [];
+  const slots = await otherSlots(m);
   const courses = m.status === 'attended' ? await query(`SELECT c.id, c.name FROM courses c WHERE c.org_id = $1 AND c.deleted_at IS NULL AND c.status = 'active' ORDER BY c.name LIMIT 50`, [m.org_id]).catch(() => query(`SELECT c.id, c.name FROM courses c WHERE c.org_id = $1 ORDER BY c.name LIMIT 50`, [m.org_id])) : [];
   const asked = m.status === 'attended' ? !!(await queryOne(`SELECT 1 FROM crm_activities WHERE learner_id = $1 AND type = 'follow_up' AND description LIKE 'Asked for the next step%' LIMIT 1`, [m.learner_id])) : false;
   res.set('Cache-Control', 'no-store');
@@ -272,11 +277,15 @@ publicFunnel.get('/demo/manage/:token', wrap(async (req, res) => {
 publicFunnel.post('/demo/manage/:token/reschedule', limit('demo change', 10), wrap(async (req, res) => {
   const id = parseManageToken(String(req.params.token)); if (!id) throw notFound('Booking');
   const b = parse(z.object({ slot_id: uuid }), req.body);
-  const out = await tx(async (db) => {
+  ok(res, await moveBooking(id, b.slot_id, 'page'));
+}));
+
+export async function moveBooking(id: string, slotId: string, via: 'page' | 'whatsapp') {
+  return tx(async (db) => {
     const m = await queryOne(`SELECT b.*, s.starts_at, s.title, s.price_paise FROM demo_bookings b JOIN demo_slots s ON s.id = b.slot_id WHERE b.id = $1 FOR UPDATE`, [id], db);
     if (!m) throw notFound('Booking');
     if (!canReschedule(m)) throw conflict('This booking can no longer be moved online. Please call us.', 'CANNOT_RESCHEDULE');
-    const s = await queryOne(`SELECT id, title, status, starts_at, capacity, price_paise FROM demo_slots WHERE id = $1 AND org_id = $2 FOR UPDATE`, [b.slot_id, m.org_id], db);
+    const s = await queryOne(`SELECT id, title, status, starts_at, capacity, price_paise FROM demo_slots WHERE id = $1 AND org_id = $2 FOR UPDATE`, [slotId, m.org_id], db);
     if (!s || s.status !== 'open' || new Date(s.starts_at).getTime() < Date.now() + 2 * 3600_000) throw conflict('That time is no longer available.', 'SLOT_CLOSED');
     const price = m.payment_status === 'paid' ? Number(m.amount_paise) : Number(m.price_paise);
     if (Number(s.price_paise) !== price) throw conflict('Choose a session with the same price.', 'PRICE_MISMATCH');
@@ -284,14 +293,13 @@ publicFunnel.post('/demo/manage/:token/reschedule', limit('demo change', 10), wr
     if (n >= s.capacity) throw conflict('That session just filled up. Please choose another.', 'SLOT_FULL');
     try { await exec(`UPDATE demo_bookings SET slot_id = $2, status = 'booked', reschedule_count = reschedule_count + 1, status_changed_at = NOW(3) WHERE id = $1`, [id, s.id], db); }
     catch (e: any) { if (e?.errno === 1062) throw conflict('Your child is already booked for that session.', 'ALREADY_BOOKED'); throw e; }
-    await logCrmActivity(db, { orgId: m.org_id, learnerId: m.learner_id, type: 'demo_scheduled', description: `Parent moved the demo from "${m.title}" to "${s.title}" (${new Date(s.starts_at).toISOString().slice(0, 16).replace('T', ' ')} UTC)`, staffId: null });
+    await logCrmActivity(db, { orgId: m.org_id, learnerId: m.learner_id, type: 'demo_scheduled', description: `Parent moved the demo${via === 'whatsapp' ? ' on WhatsApp' : ''} from "${m.title}" to "${s.title}" (${new Date(s.starts_at).toISOString().slice(0, 16).replace('T', ' ')} UTC)`, staffId: null });
     const lead = await queryOne(`SELECT lead_status FROM crm_leads WHERE learner_id = $1`, [m.learner_id], db);
     if (lead && ['new', 'contacted', 'interested', 'follow_up'].includes(lead.lead_status)) await changeStatus(db, { orgId: m.org_id, learnerId: m.learner_id, to: 'demo_scheduled', actorId: null });
     await audit({ orgId: m.org_id, actor: null, action: 'demo.booking_rescheduled', entityType: 'demo_booking', entityId: id, previous: { slot_id: m.slot_id }, next: { slot_id: s.id } }, db);
     return { title: s.title, starts_at: s.starts_at };
   });
-  ok(res, out);
-}));
+}
 
 /** The family cancels (booking page link, or "Can't make it" on WhatsApp): the seat goes back (the waitlist picks it up) and the counsellor follows up. */
 export async function cancelByParent(db: Db, id: string, via: 'page' | 'whatsapp') {

@@ -246,3 +246,60 @@ describe('F4 sign in with a WhatsApp code', () => {
     expect(tpl.length).toBe(n);
   });
 });
+
+describe('F5 changing plans on WhatsApp', () => {
+  const session = async (batch: string, hours: number) => {
+    const id = crypto.randomUUID(); const t = Date.now() + hours * 3_600_000;
+    const admin = (await queryOne(`SELECT id FROM users WHERE org_id = $1 LIMIT 1`, [w.orgId]))!.id;
+    await exec(`INSERT INTO class_sessions (id, org_id, batch_id, title, starts_at, ends_at, status, created_by) VALUES ($1,$2,$3,'Class',$4,$5,'scheduled',$6)`, [id, w.orgId, batch, new Date(t), new Date(t + 3_600_000), admin]);
+    return id;
+  };
+  const tap = (digits: string, id: string, title = 'x') => processInbound([{ providerId: `wamid.${uniq()}`, phone: `91${digits}`, text: title, replyId: id, name: 'Kavya Rao', orgId: w.orgId }]);
+  it('"can\'t come" lists the next classes; a tap marks leave and offers make-up classes of the same course; a tap books one', async () => {
+    const m = mobile();
+    const kid = await newLearner(w, { full_name: 'Dev Skip', parent: { full_name: 'Skip Parent', mobile: m }, batch_ids: [w.batches.roboA] });
+    const mine = await session(w.batches.roboA, 30); const optB = await session(w.batches.roboB, 54); await session(w.batches.pyB, 55);
+    await w.admin.put('/api/family/settings', { makeup_enabled: true, makeup_per_month: 2, makeup_window_days: 30, leave_auto_approve: true });
+    await wa(m, "Sorry, Dev can't come to class tomorrow");
+    const list = last(m);
+    expect(list.type).toBe('list');
+    const row = list.rows.find((r: any) => r.id === `rs:skip:${kid.id}:${mine}`); expect(row).toBeTruthy();
+    await tap(m, row.id, row.title);
+    const offer = last(m);
+    expect(offer.body).toMatch(/will miss Robotics Batch A/);
+    expect(offer.rows.map((r: any) => r.id)).toContain(`rs:mk:${kid.id}:${mine}:${optB}`);
+    expect(offer.rows.some((r: any) => /Python/.test(r.description ?? ''))).toBe(false);
+    expect(await queryOne(`SELECT status, reason FROM leave_requests WHERE learner_id = $1`, [kid.id])).toMatchObject({ status: 'approved', reason: 'Asked on WhatsApp' });
+    expect(await queryOne(`SELECT status FROM attendance WHERE session_id = $1 AND learner_id = $2`, [mine, kid.id])).toMatchObject({ status: 'excused' });
+    await tap(m, `rs:mk:${kid.id}:${mine}:${optB}`);
+    expect(last(m).text).toMatch(/^Booked ✅ Dev's make-up class: Robotics Batch B/);
+    expect(await queryOne(`SELECT status, booked_via FROM makeup_bookings WHERE learner_id = $1 AND session_id = $2`, [kid.id, optB])).toMatchObject({ status: 'booked', booked_via: 'parent' });
+    await tap(m, `rs:mk:${kid.id}:${mine}:${optB}`);
+    expect(last(m).text).toMatch(/already booked/);
+    // the team sees it
+    expect(Number((await queryOne(`SELECT COUNT(*) AS n FROM notifications WHERE org_id = $1 AND title LIKE '%Make-up booked on WhatsApp: Dev Skip%'`, [w.orgId]))!.n)).toBeGreaterThan(0);    // one per admin
+    // someone else's child cannot be touched
+    const stranger = mobile(); await wa(stranger, 'hi');
+    await tap(stranger, `rs:skip:${kid.id}:${mine}`);
+    expect(msgs(stranger).some((x) => /will miss/.test(x.body ?? x.text ?? ''))).toBe(false);
+    await w.admin.put('/api/family/settings', { makeup_enabled: true, makeup_per_month: 2, makeup_window_days: 30, leave_auto_approve: false });
+  });
+  it('"reschedule" for a demo lists other open times at the same price and moves the booking on a tap', async () => {
+    const a = (await w.admin.post('/api/demo/slots', { title: 'Free Robot Taster', starts_at: iso(30), ends_at: iso(31), capacity: 4 })).body.data.id;
+    const b2 = (await w.admin.post('/api/demo/slots', { title: 'Free Robot Taster', starts_at: iso(78), ends_at: iso(79), capacity: 4 })).body.data.id;
+    const m = mobile(); await wa(m, 'hello');
+    const slug = (await w.admin.get('/api/organizations/current')).body.data.slug;
+    expect((await request(app).post(`/api/public/demo/${slug}/book`).send({ slot_id: a, child_name: `Mover ${uniq()}`, parent_name: 'Priya M', mobile: m, grade: 4 })).status).toBe(201);
+    await wa(m, 'Can we reschedule to another day?');
+    const l = last(m); expect(l.type).toBe('list');
+    const row = l.rows.find((r: any) => r.id.endsWith(`:${b2}`)); expect(row).toBeTruthy();
+    expect(l.rows.some((r: any) => r.id.endsWith(`:${a}`))).toBe(false);
+    await tap(m, row.id);
+    expect(last(m).text).toMatch(/^Done ✅ .+ is now booked for Free Robot Taster/);
+    expect(await queryOne(`SELECT slot_id, reschedule_count FROM demo_bookings WHERE slot_id = $1 ORDER BY created_at DESC LIMIT 1`, [b2])).toMatchObject({ reschedule_count: 1 });
+  });
+  it('plain words about other things are left for the bots', async () => {
+    const m = mobile(); await wa(m, 'what are the fees for robotics?');
+    expect(msgs(m).some((x) => x.type === 'list' && /miss|new time/i.test(x.body))).toBe(false);
+  });
+});

@@ -181,6 +181,8 @@ export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: bool
       const pc = await (await import('./paycheck.js')).paymentCheck(o, e164, m.text, String(lang));
       if (pc) { await reply(e164, { type: 'text', text: pc }); return { handled: true, replied: true, orgId: o.id }; }
     }
+    // Phase 45: "reschedule" / "can't come": other demo times, or leave + make-up classes, on WhatsApp
+    if (await (await import('../family/reschedule.js')).rescheduleHandle(o, e164, m.text, m.replyId ?? null, (x) => reply(e164, x))) return { handled: true, replied: true, orgId: o.id };
     const s = await getSession(e164);
     const midBooking = !!m.replyId?.startsWith('bk:') || (!!s && s.org_id === o.id && ['child', 'grade'].includes(s.step));
     if (o.demo_wa_bot && midBooking && await bot(m, e164, o)) return { handled: true, replied: true, orgId: o.id };

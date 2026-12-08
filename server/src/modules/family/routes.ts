@@ -27,11 +27,11 @@ const first = (n: unknown) => String(n ?? '').split(/\s+/)[0] ?? '';
 const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const dateRe = /^\d{4}-\d{2}-\d{2}$/;
 
-async function admins(orgId: string, db?: Db) {
+export async function admins(orgId: string, db?: Db) {
   return (await query(`SELECT DISTINCT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id AND p.code = 'attendance:manage'
      WHERE u.org_id = $1 AND u.deleted_at IS NULL AND u.status = 'active' LIMIT 10`, [orgId], db)).map((u) => u.id as string);
 }
-async function anAdmin(orgId: string, db?: Db) {
+export async function anAdmin(orgId: string, db?: Db) {
   const u = await queryOne(`SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id WHERE u.org_id = $1 AND r.code = 'org_admin' AND u.deleted_at IS NULL ORDER BY u.created_at LIMIT 1`, [orgId], db);
   if (!u) throw new AppError(409, 'NO_ADMIN', 'The school has no admin account yet.');
   return u.id as string;
@@ -59,7 +59,7 @@ async function missedFor(orgId: string, learnerId: string, windowDays: number) {
      ORDER BY s.starts_at DESC LIMIT 10`, [orgId, learnerId, windowDays]);
 }
 /** Sessions of other batches of the same course with a free seat, in the next 3 weeks. */
-async function makeupOptions(orgId: string, learnerId: string, missedSessionId: string, onlySession?: string, db?: Db) {
+export async function makeupOptions(orgId: string, learnerId: string, missedSessionId: string, onlySession?: string, db?: Db) {
   const m = await queryOne(`SELECT b.course_id FROM class_sessions s JOIN batches b ON b.id = s.batch_id WHERE s.id = $1 AND s.org_id = $2`, [missedSessionId, orgId], db);
   if (!m) return [];
   return query(`SELECT s.id, s.starts_at, s.ends_at, s.title, s.meeting_url IS NOT NULL AS online, b.name AS batch, b.capacity,
@@ -72,7 +72,7 @@ async function makeupOptions(orgId: string, learnerId: string, missedSessionId: 
      ORDER BY s.starts_at LIMIT 12`, onlySession ? [orgId, m.course_id, learnerId, onlySession] : [orgId, m.course_id, learnerId], db)
     .then((rows) => rows.filter((r) => r.capacity === null || Number(r.taken) < Number(r.capacity)).map((r) => ({ id: r.id, starts_at: r.starts_at, ends_at: r.ends_at, title: r.title, batch: r.batch, online: !!r.online, seats_left: r.capacity === null ? null : Number(r.capacity) - Number(r.taken) })));
 }
-async function makeupsThisMonth(orgId: string, learnerId: string, tz: string) {
+export async function makeupsThisMonth(orgId: string, learnerId: string, tz: string) {
   const from = zonedToUtc(`${todayIn(tz).slice(0, 7)}-01`, '00:00', tz);
   return Number((await queryOne(`SELECT COUNT(*) AS n FROM makeup_bookings WHERE org_id = $1 AND learner_id = $2 AND status <> 'cancelled' AND created_at >= $3`, [orgId, learnerId, from]))?.n ?? 0);
 }
@@ -219,7 +219,7 @@ publicFamily.get('/showcase/:org/photo/:fileId', limit('showcase photo', 300), w
 }));
 
 // ------------------------------------------------------------------ shared actions
-async function decideLeave(db: Db, a: { id: string; orgId: string; status: 'approved' | 'declined'; actorId: string; note: string | null; tz: string }) {
+export async function decideLeave(db: Db, a: { id: string; orgId: string; status: 'approved' | 'declined'; actorId: string; note: string | null; tz: string }) {
   const l = await queryOne(`SELECT * FROM leave_requests WHERE id = $1 AND org_id = $2 FOR UPDATE`, [a.id, a.orgId], db); if (!l) throw notFound('Leave');
   if (l.status !== 'pending') throw conflict('This leave has already been decided.', 'DECIDED');
   await exec(`UPDATE leave_requests SET status = $2, decided_by = $3, decided_at = NOW(3), decision_note = $4 WHERE id = $1`, [a.id, a.status, a.actorId, a.note], db);
