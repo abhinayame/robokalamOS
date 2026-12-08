@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { TEMPLATE_EXAMPLES } from './templateExamples';
+import { useState } from 'react';
+import { TemplatesTab } from './EngageTemplates';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
@@ -38,7 +38,7 @@ export default function Engage() {
     <PageHead title="WhatsApp Engage" sub="Your WhatsApp numbers, message templates, opt-ins and how conversations and messages are going." actions={<div className="row wrap" style={{ gap: 6 }}>
       <Link className="btn" to="/bots/inbox">💬 Team inbox</Link><Link className="btn" to="/bots">🤖 Bots</Link><Link className="btn" to="/bots/broadcasts">📣 Broadcasts</Link></div>} />
     <Tabs tabs={TABS.map(({ id, label }) => ({ id, label }))} value={tab} onChange={(t) => nav(TABS.find((x) => x.id === t)!.path)} />
-    <div style={{ marginTop: 12 }}>{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'campaigns' && <CampaignsTab />}{tab === 'workflows' && <WorkflowsTab />}{tab === 'agents' && <AgentsTab />}{tab === 'shop' && <ShopTab />}{tab === 'links' && <LinksTab />}{tab === 'forms' && <FormsTab />}{tab === 'reports' && <ReportsTab />}{tab === 'developers' && <DevelopersTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <Templates />}{tab === 'consent' && <Consent />}</div>
+    <div style={{ marginTop: 12 }}>{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'campaigns' && <CampaignsTab />}{tab === 'workflows' && <WorkflowsTab />}{tab === 'agents' && <AgentsTab />}{tab === 'shop' && <ShopTab />}{tab === 'links' && <LinksTab />}{tab === 'forms' && <FormsTab />}{tab === 'reports' && <ReportsTab />}{tab === 'developers' && <DevelopersTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <TemplatesTab />}{tab === 'consent' && <Consent />}</div>
   </>;
 }
 
@@ -220,120 +220,6 @@ function WebhookModal({ c, close }: { c: any; close: () => void }) {
 }
 
 // ------------------------------------------------------------------ templates
-const TSTATUS: Record<string, string> = { APPROVED: 'ok', PENDING: 'warn', IN_APPEAL: 'warn', REJECTED: 'bad', PAUSED: 'warn', DISABLED: 'bad', DELETED: '' };
-function Templates() {
-  const { canAny } = useAuth(); const manage = canAny('engage:manage', 'engage:marketing');
-  const q = useFetch(() => api.get('/api/engage/templates').then((r) => r.data as any[]), []);
-  const conns = useFetch(() => api.get('/api/engage/connections').then((r) => (r.data.connections as any[]).filter((c) => c.provider === 'meta')), []);
-  const [filter, setFilter] = useState('all'); const [creating, setCreating] = useState(false); const [sending, setSending] = useState<any>(null); const [viewing, setViewing] = useState<any>(null);
-  const { busy, run } = useAction();
-  const sync = (id: string) => run(async () => { const r = await api.post('/api/engage/templates/sync', { connection_id: id }); q.reload(); return r; }).then((r: any) => r && alertSync(r.data));
-  const toast = useToast(); const alertSync = (d: any) => toast(`Synced ${d.total} templates: ${d.added} new, ${d.updated} updated${d.removed ? `, ${d.removed} removed at Meta` : ''}.`);
-  const waiting = (q.data ?? []).some((t: any) => ['PENDING', 'IN_APPEAL'].includes(t.meta_status));
-  useEffect(() => { if (!waiting) return; const id = setInterval(() => q.reload(), 30_000); return () => clearInterval(id); }, [waiting]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = (q.data ?? []).filter((t: any) => filter === 'all' || (filter === 'approved' ? t.status === 'active' : filter === 'pending' ? ['PENDING', 'IN_APPEAL'].includes(t.meta_status) : filter === 'rejected' ? ['REJECTED', 'DISABLED', 'PAUSED'].includes(t.meta_status) : true));
-  return <>
-    <div className="row wrap" style={{ justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
-      <div className="row wrap" style={{ gap: 6 }}>{[['all', 'All'], ['approved', 'Approved'], ['pending', 'In review'], ['rejected', 'Rejected / paused']].map(([v, l]) => <button key={v} className={`btn sm ${filter === v ? 'primary' : ''}`} aria-pressed={filter === v} onClick={() => setFilter(v!)}>{l}</button>)}</div>
-      {manage && <div className="row wrap" style={{ gap: 6 }}>
-        {(conns.data ?? []).map((c: any) => <button key={c.id} className="btn sm" disabled={busy} onClick={() => void sync(c.id)}>⟳ Sync {conns.data!.length > 1 ? c.label : 'from Meta'}</button>)}
-        <button className="btn primary sm" disabled={!(conns.data ?? []).length} onClick={() => setCreating(true)}>＋ New template</button></div>}
-    </div>
-    {waiting && <div className="banner" style={{ marginBottom: 12 }}>⏳ Templates in review update here by themselves when Meta decides (usually minutes, at most a day). You'll also get a notification.</div>}
-    {manage && conns.data && !conns.data.length && <div className="banner warn" style={{ marginBottom: 12 }}>Connect a Meta number (Numbers tab) to create and sync templates here. Templates registered by name for the server's number keep working in Communication.</div>}
-    <Async q={q} empty={(d: any[]) => !d.length}>{() => !rows.length ? <div className="card"><Empty icon="🧾" title="No templates here" /></div> : <div className="card"><div className="table-wrap"><table className="t">
-      <thead><tr><th>Template</th><th>Category</th><th>Language</th><th>Status</th><th>Number</th><th className="right">Sent in campaigns</th><th /></tr></thead>
-      <tbody>{rows.map((t: any) => <tr key={t.id}>
-        <td><button style={{ background: "none", border: 0, padding: 0, font: "inherit", color: "var(--accent)", cursor: "pointer", textAlign: "left" }} onClick={() => setViewing(t)}><b>{t.name}</b></button><br /><span className="muted small" style={{ display: 'block', maxWidth: 'min(380px, 70vw)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.body_preview}</span></td>
-        <td>{t.category ? cap(t.category) : t.use_case}</td><td>{t.language ?? '—'}</td>
-        <td>{t.meta_status ? <Badge tone={TSTATUS[t.meta_status] ?? ''}>{cap(t.meta_status.replace(/_/g, ' '))}</Badge> : <Badge tone={t.status === 'active' ? 'ok' : ''}>{t.status === 'active' ? 'Active' : 'Inactive'}</Badge>}
-          {t.rejection_reason && <><br /><span className="muted small">{cap(t.rejection_reason.replace(/_/g, ' '))}</span></>}</td>
-        <td>{t.number_label ?? <span className="muted">Server number</span>}</td><td className="right">{fmtNum(t.sent_in_campaigns)}</td>
-        <td className="right" style={{ whiteSpace: 'nowrap' }}>{manage && t.status === 'active' && t.connection_id && <button className="btn sm" onClick={() => setSending(t)}>Send test</button>}
-          {manage && t.meta_status !== 'DELETED' && t.meta_template_id && <button className="btn sm danger" disabled={busy} onClick={() => { if (confirm(`Delete "${t.name}" at Meta? Campaigns that used it keep their history.`)) void run(async () => { await api.del(`/api/engage/templates/${t.id}`); q.reload(); }, 'Template deleted.'); }}>Delete</button>}</td>
-      </tr>)}</tbody></table></div></div>}</Async>
-    {creating && <TemplateModal conns={conns.data ?? []} close={() => setCreating(false)} done={() => { setCreating(false); q.reload(); }} />}
-    {sending && <SendTest t={sending} close={() => setSending(null)} />}
-    {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)}><Preview comps={viewing.components} body={viewing.body_preview} /></Modal>}
-  </>;
-}
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-function Preview({ comps, body, header, footer, buttons }: { comps?: any[] | null; body?: string; header?: string; footer?: string; buttons?: string[] }) {
-  const h = header ?? comps?.find((c) => c.type === 'HEADER'); const f = footer ?? comps?.find((c) => c.type === 'FOOTER')?.text; const b = body ?? comps?.find((c) => c.type === 'BODY')?.text ?? '';
-  const btns = buttons ?? (comps?.find((c) => c.type === 'BUTTONS')?.buttons ?? []).map((x: any) => x.text);
-  const head: ReactNode = typeof h === 'string' ? h : h?.format === 'TEXT' ? h.text : h ? `[${String(h.format).toLowerCase()}]` : null;
-  return <div style={{ background: '#e5ddd5', padding: 14, borderRadius: 12 }}><div style={{ background: '#fff', borderRadius: 10, padding: '8px 10px', maxWidth: 320, boxShadow: '0 1px 1px rgba(0,0,0,.1)', fontSize: 14, color: '#111' }}>
-    {head && <div style={{ fontWeight: 700, marginBottom: 4 }}>{head}</div>}<div style={{ whiteSpace: 'pre-wrap' }}>{b || <span style={{ opacity: .5 }}>Message text</span>}</div>{f && <div style={{ fontSize: 12, color: '#667', marginTop: 4 }}>{f}</div>}
-    {btns.length > 0 && <div style={{ borderTop: '1px solid #eee', marginTop: 6 }}>{btns.map((x: string, i: number) => <div key={i} style={{ textAlign: 'center', color: '#027eb5', padding: 6, borderTop: i ? '1px solid #eee' : 0 }}>{x}</div>)}</div>}
-  </div></div>;
-}
-type Btn = { type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER'; text: string; url?: string; phone_number?: string };
-function TemplateModal({ conns, close, done }: { conns: any[]; close: () => void; done: () => void }) {
-  const [f, setF] = useState({ connection_id: conns.find((c) => c.is_default)?.id ?? conns[0]?.id ?? '', name: '', language: 'en', category: 'UTILITY', hkind: 'NONE', header: '', body: '', footer: '' });
-  const [media, setMedia] = useState<{ name: string; mime: string; b64: string } | null>(null);
-  const pick = (file: File | undefined) => { if (!file) return setMedia(null); if (file.size > 5 * 1024 * 1024) { setErr('The sample file must be 5 MB or smaller.'); return; } const r = new FileReader(); r.onload = () => setMedia({ name: file.name, mime: file.type || 'application/octet-stream', b64: String(r.result).split(',')[1] ?? '' }); r.readAsDataURL(file); };
-  const headerBody = f.hkind === 'TEXT' && f.header.trim() ? { format: 'TEXT', text: f.header.trim() } : f.hkind !== 'NONE' && f.hkind !== 'TEXT' && media ? { format: f.hkind, sample_base64: media.b64, mime: media.mime } : null;
-  const [ex, setEx] = useState<string[]>([]); const [btns, setBtns] = useState<Btn[]>([]); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const toast = useToast();
-  const need = useMemo(() => { const n = [...f.body.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1])); return n.length ? Math.max(...n) : 0; }, [f.body]);
-  const set = (p: Partial<typeof f>) => setF({ ...f, ...p });
-  const [exKey, setExKey] = useState('');
-  const applyExample = (key: string) => {
-    setExKey(key); const e = TEMPLATE_EXAMPLES.find((x) => x.key === key); if (!e) return;
-    setF({ ...f, name: e.name, language: e.language, category: e.category, hkind: e.header.kind, header: e.header.text ?? '', body: e.body, footer: e.footer ?? '' });
-    setEx([...e.examples]); setBtns((e.buttons ?? []).map((b) => ({ ...b }))); setMedia(null); setErr('');
-  };
-  const chosen = TEMPLATE_EXAMPLES.find((x) => x.key === exKey);
-  const filled = (s: string) => s.replace(/\{\{\s*(\d+)\s*\}\}/g, (_, i) => ex[Number(i) - 1] || `{{${i}}}`);
-  const save = async () => { setBusy(true); setErr(''); try {
-    const r = await api.post('/api/engage/templates', { connection_id: f.connection_id, name: f.name, language: f.language, category: f.category, header: headerBody, body: f.body, examples: ex.slice(0, need), footer: f.footer.trim() || null, buttons: btns.filter((b) => b.text.trim()) });
-    toast(`Submitted to Meta: ${cap(r.data.status)}. Approval usually takes minutes to a day.`); done();
-  } catch (e: any) { setErr(e?.message ?? 'Could not submit.'); } finally { setBusy(false); } };
-  return <Modal wide title="New message template" onClose={close} footer={<><button className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !f.name || !f.body.trim() || (f.hkind !== 'NONE' && f.hkind !== 'TEXT' && !media) || ex.slice(0, need).some((x) => !x?.trim()) || ex.length < need} onClick={() => void save()}>{busy ? 'Submitting…' : 'Submit to Meta'}</button></>}>
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
-      <div style={{ display: 'grid', gap: 10 }}>
-        <Field label="Start from an example (optional)" hint={chosen ? `When to use: ${chosen.when.charAt(0).toLowerCase()}${chosen.when.slice(1)}. Edit anything before submitting.` : 'Ready-made wording that follows Meta’s rules. Everything stays editable.'}>
-          <select className="input" value={exKey} onChange={(e) => applyExample(e.target.value)}>
-            <option value="">— Write my own —</option>
-            {(['UTILITY', 'MARKETING'] as const).map((c) => <optgroup key={c} label={c === 'UTILITY' ? 'Updates and reminders (Utility)' : 'Offers and news (Marketing, needs opt-in)'}>
-              {TEMPLATE_EXAMPLES.filter((x) => x.category === c).map((x) => <option key={x.key} value={x.key}>{x.title}</option>)}</optgroup>)}
-          </select></Field>
-        {conns.length > 1 && <Field label="Number"><select className="input" value={f.connection_id} onChange={(e) => set({ connection_id: e.target.value })}>{conns.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></Field>}
-        <Field label="Name" hint="Lowercase, digits and _ (e.g. fee_reminder). Cannot be changed later."><input className="input" value={f.name} onChange={(e) => set({ name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} /></Field>
-        <div className="row" style={{ gap: 8 }}>
-          <Field label="Category"><select className="input" value={f.category} onChange={(e) => set({ category: e.target.value })}><option value="UTILITY">Utility (updates, reminders)</option><option value="MARKETING">Marketing (offers, news)</option></select></Field>
-          <Field label="Language"><select className="input" value={f.language} onChange={(e) => set({ language: e.target.value })}>{[['en', 'English'], ['en_US', 'English (US)'], ['hi', 'Hindi'], ['te', 'Telugu'], ['ta', 'Tamil'], ['kn', 'Kannada'], ['ml', 'Malayalam'], ['mr', 'Marathi'], ['gu', 'Gujarati'], ['bn', 'Bengali'], ['pa', 'Punjabi'], ['ur', 'Urdu']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
-        </div>
-        <Field label="Header (optional)"><select className="input" value={f.hkind} onChange={(e) => { set({ hkind: e.target.value }); setMedia(null); }}><option value="NONE">None</option><option value="TEXT">Text</option><option value="IMAGE">Photo</option><option value="VIDEO">Video</option><option value="DOCUMENT">Document (PDF)</option></select></Field>
-        {f.hkind === 'TEXT' && <Field label="Header text" hint="Bold first line, up to 60 characters."><input className="input" maxLength={60} value={f.header} onChange={(e) => set({ header: e.target.value })} /></Field>}
-        {f.hkind !== 'NONE' && f.hkind !== 'TEXT' && <Field label="Sample file for Meta's review" hint="Meta only uses it to review the template. When you send, you choose the actual file. Up to 5 MB."><input className="input" type="file" accept={f.hkind === 'IMAGE' ? 'image/jpeg,image/png' : f.hkind === 'VIDEO' ? 'video/mp4' : 'application/pdf'} onChange={(e) => pick(e.target.files?.[0])} />{media && <span className="small muted">{media.name}</span>}</Field>}
-        <Field label="Message" hint="Use {{1}}, {{2}} … for values filled in when sending."><textarea className="input" rows={5} maxLength={1024} value={f.body} onChange={(e) => set({ body: e.target.value })} /></Field>
-        {need > 0 && <div style={{ display: 'grid', gap: 6 }}><span className="small"><b>Sample values</b> <span className="muted">(Meta needs them to review)</span></span>
-          {Array.from({ length: need }, (_, i) => <input key={i} className="input" placeholder={`{{${i + 1}}} e.g. ${i === 0 ? 'Ravi' : 'Saturday 10 am'}`} value={ex[i] ?? ''} onChange={(e) => { const c = [...ex]; c[i] = e.target.value; setEx(c); }} />)}</div>}
-        <Field label="Footer (optional)"><input className="input" maxLength={60} value={f.footer} onChange={(e) => set({ footer: e.target.value })} /></Field>
-        <div style={{ display: 'grid', gap: 6 }}><span className="small"><b>Buttons</b> <span className="muted">(up to 3)</span></span>
-          {btns.map((b, i) => <div key={i} className="row wrap" style={{ gap: 6 }}>
-            <select className="input" style={{ width: 130 }} value={b.type} onChange={(e) => { const c = [...btns]; c[i] = { type: e.target.value as Btn['type'], text: b.text }; setBtns(c); }}><option value="QUICK_REPLY">Quick reply</option><option value="URL">Website</option><option value="PHONE_NUMBER">Call</option></select>
-            <input className="input" style={{ flex: 1, minWidth: 100 }} maxLength={25} placeholder="Button text" value={b.text} onChange={(e) => { const c = [...btns]; c[i] = { ...b, text: e.target.value }; setBtns(c); }} />
-            {b.type === 'URL' && <input className="input" style={{ flex: 2, minWidth: 140 }} placeholder="https://…" value={b.url ?? ''} onChange={(e) => { const c = [...btns]; c[i] = { ...b, url: e.target.value }; setBtns(c); }} />}
-            {b.type === 'PHONE_NUMBER' && <input className="input" style={{ flex: 2, minWidth: 140 }} placeholder="+91…" value={b.phone_number ?? ''} onChange={(e) => { const c = [...btns]; c[i] = { ...b, phone_number: e.target.value }; setBtns(c); }} />}
-            <button className="btn sm" aria-label="Remove button" onClick={() => setBtns(btns.filter((_, j) => j !== i))}>×</button></div>)}
-          {btns.length < 3 && <button className="btn sm" style={{ justifySelf: 'start' }} onClick={() => setBtns([...btns, { type: 'QUICK_REPLY', text: '' }])}>＋ Add button</button>}</div>
-        {err && <div className="err">{err}</div>}
-      </div>
-      <div><span className="small"><b>Preview</b></span><Preview body={filled(f.body)} header={f.hkind === 'TEXT' ? f.header || undefined : f.hkind !== 'NONE' ? `[${f.hkind === 'IMAGE' ? 'photo' : f.hkind.toLowerCase()}]` : undefined} footer={f.footer || undefined} buttons={btns.map((b) => b.text || 'Button')} />
-        <p className="muted small">Marketing templates cost more and need opt-in. Utility templates must be about something the person already asked for or bought. Codes (OTP) templates use a fixed text set by Meta and are made in WhatsApp Manager; they appear here after the next sync.</p></div>
-    </div>
-  </Modal>;
-}
-function SendTest({ t, close }: { t: any; close: () => void }) {
-  const [to, setTo] = useState(''); const [params, setParams] = useState<string[]>(t.variable_names.map(() => '')); const { busy, run } = useAction();
-  return <Modal title={`Send "${t.name}"`} onClose={close} footer={<><button className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || to.trim().length < 10 || params.some((p) => !p.trim())} onClick={() => void run(async () => { await api.post(`/api/engage/templates/${t.id}/send`, { to, params }); close(); }, 'Sent.')}>Send</button></>}>
-    <Field label="To (with country code)"><input className="input" inputMode="tel" placeholder="+91 98765 43210" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
-    {params.map((p, i) => <Field key={i} label={`Value {{${i + 1}}}`}><input className="input" value={p} onChange={(e) => { const c = [...params]; c[i] = e.target.value; setParams(c); }} /></Field>)}
-    <p className="muted small">Numbers that opted out are refused.</p>
-  </Modal>;
-}
-
 // ------------------------------------------------------------------ consent
 function Consent() {
   const { can } = useAuth(); const manage = can('crm:manage');

@@ -140,11 +140,15 @@ const createBody = z.object({
     z.object({ format: z.literal('TEXT'), text: z.string().trim().min(1).max(60), example: z.string().trim().max(60).optional() }),
     z.object({ format: z.enum(['IMAGE', 'VIDEO', 'DOCUMENT']), sample_base64: z.string().max(7_000_000), mime: z.string().max(100) }),
   ]).nullable().optional(),
-  body: z.string().trim().min(1).max(1024),
+  body: z.string().trim().max(1024).default(''),
+  /** AUTHENTICATION only: Meta writes the text itself ("<code> is your verification code."); the school picks these two things. */
+  security_note: z.boolean().default(true),
+  code_expiry_minutes: z.number().int().min(1).max(90).nullable().optional(),
+  copy_button_text: z.string().trim().min(1).max(25).default('Copy code'),
   examples: z.array(z.string().trim().min(1).max(200)).max(20).default([]),
   footer: z.string().trim().max(60).nullable().optional(),
   buttons: z.array(btn).max(10).default([]),
-});
+}).refine((b) => b.category === 'AUTHENTICATION' || b.body.length > 0, { message: 'Write the message.', path: ['body'] });
 /** Meta needs a sample of a media header uploaded first (Resumable Upload API, which needs the app id). */
 async function uploadSample(c: Creds, data: Buffer, mime: string) {
   if (!env.META_APP_ID) throw badRequest('Photo, video and document headers need META_APP_ID set on the server (Meta uses it to take the sample file).');
@@ -154,6 +158,14 @@ async function uploadSample(c: Creds, data: Buffer, mime: string) {
   const j: any = await res?.json().catch(() => null);
   if (!res?.ok || !j?.h) throw conflict('Meta did not accept the sample file.', 'META_REJECTED');
   return String(j.h);
+}
+/** Phase 45: a codes (OTP) template in Meta's fixed form — body with an optional security note, an optional expiry line, and a copy-code button. */
+export function authComponents(b: Pick<z.infer<typeof createBody>, 'security_note' | 'code_expiry_minutes' | 'copy_button_text'>) {
+  return [
+    { type: 'BODY', add_security_recommendation: b.security_note },
+    ...(b.code_expiry_minutes ? [{ type: 'FOOTER', code_expiration_minutes: b.code_expiry_minutes }] : []),
+    { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: b.copy_button_text }] },
+  ];
 }
 export async function buildComponents(c: Creds, b: z.infer<typeof createBody>) {
   const need = varCount(b.body);
@@ -168,12 +180,14 @@ export async function buildComponents(c: Creds, b: z.infer<typeof createBody>) {
 }
 tplRouter.post('/templates', manage, limit('engage template', 30), wrap(async (req, res) => {
   const b = parse(createBody, req.body); const orgId = orgIdOf(req);
-  if (b.category === 'AUTHENTICATION') throw badRequest("Codes (OTP) templates use a fixed text set by Meta: make them in Meta's WhatsApp Manager. They appear here after the next sync.");
   const c = await connOf(orgId, b.connection_id);
-  const components = await buildComponents(c, b);
+  const auth = b.category === 'AUTHENTICATION';
+  const components = auth ? authComponents(b) : await buildComponents(c, b);
   const r = await createTemplate(c, { name: b.name, language: b.language, category: b.category, components });
   if (!r.ok || !r.json?.id) throw conflict(`Meta did not accept the template: ${r.error}`, 'META_REJECTED');
-  const t: MetaTemplate = { id: String(r.json.id), name: b.name, language: b.language, status: String(r.json.status ?? 'PENDING'), category: String(r.json.category ?? b.category), components, quality: null, rejected_reason: null };
+  // Our copy shows Meta's fixed wording until the next sync brings Meta's own text.
+  const local = auth ? components.map((x: any) => x.type === 'BODY' ? { ...x, text: `{{1}} is your verification code.${b.security_note ? ' For your security, do not share this code.' : ''}` } : x.type === 'FOOTER' ? { ...x, text: `This code expires in ${b.code_expiry_minutes} minutes.` } : x) : components;
+  const t: MetaTemplate = { id: String(r.json.id), name: b.name, language: b.language, status: String(r.json.status ?? 'PENDING'), category: String(r.json.category ?? b.category), components: local, quality: null, rejected_reason: null };
   await upsert(orgId, c, t, req.user!.id);
   await audit({ orgId, actor: req.user, action: 'engage.template_submitted', entityType: 'whatsapp_template', entityId: t.id, next: { name: b.name, language: b.language, category: b.category }, req });
   ok(res, { meta_template_id: t.id, status: t.status }, undefined, 201);
