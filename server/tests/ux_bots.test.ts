@@ -148,3 +148,11 @@ describe('the WhatsApp number on public pages', () => {
     expect((await request(app).get(`/api/public/branding?org=${slug}`)).body.data.whatsapp_phone).toBe('+91 94915 84580');
   });
 });
+
+describe('adding someone whose email is taken', () => {
+  it('points at the Email box', async () => {
+    const me = (await w.admin.get('/api/auth/me')).body.data.email;
+    const r = await w.admin.post('/api/users', { full_name: 'Xavier Test', email: me, roles: [{ role: 'teacher', branch_id: null }] });
+    expect(r.status).toBe(409); expect(r.body.error.details).toEqual([{ field: 'email', message: expect.stringContaining('already uses this email') }]);
+  });
+});

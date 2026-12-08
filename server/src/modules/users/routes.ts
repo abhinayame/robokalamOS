@@ -107,7 +107,7 @@ async function createStaff(req: Request, forceRole?: z.infer<typeof roleGrant>) 
   await assertWithin(orgIdOf(req), 'staff_users');      // Phase 44: plan seats
   const hash = await hashPassword(password);
   const user = await tx(async (db) => {
-    if (await queryOne(`SELECT 1 FROM users WHERE email = $1 AND deleted_at IS NULL`, [body.email], db)) throw conflict('A user with this email already exists.', 'DUPLICATE');
+    if (await queryOne(`SELECT 1 FROM users WHERE email = $1 AND deleted_at IS NULL`, [body.email], db)) throw conflict('A user with this email already exists.', 'DUPLICATE', [{ field: 'email', message: 'Someone already uses this email. Use a different one, or find them in the list.' }]);
     const id = newId();
     await exec(
       `INSERT INTO users (id, org_id, email, mobile, password_hash, full_name, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7)`,

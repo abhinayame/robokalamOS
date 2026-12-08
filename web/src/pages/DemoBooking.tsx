@@ -68,7 +68,16 @@ export default function DemoBooking() {
   const [slot, setSlot] = useState(''); const [f, setF] = useState({ child_name: '', parent_name: '', mobile: '', email: '', grade: '', message: '', website: '' });
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState<any>(null); const [asked, setAsked] = useState(false);
-  const bookRef = useRef<HTMLElement>(null); const formRef = useRef<HTMLDivElement>(null);
+  const bookRef = useRef<HTMLElement>(null); const formRef = useRef<HTMLDivElement>(null); const ctaRef = useRef<HTMLDivElement>(null);
+  // Phones: the bottom "Book" bar shows only once the hero's own buttons have scrolled away and never while the form is on screen,
+  // so it never covers "Get a call back" or the form. Before a time is picked it also hides over the list of times.
+  const [seen, setSeen] = useState({ cta: true, book: false, form: false });
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((es) => setSeen((v) => { const n = { ...v }; for (const e of es) { if (e.target === ctaRef.current) n.cta = e.isIntersecting; else if (e.target === formRef.current) n.form = e.isIntersecting; else n.book = e.isIntersecting; } return n.cta === v.cta && n.book === v.book && n.form === v.form ? v : n; }), { threshold: 0 });
+    if (ctaRef.current) io.observe(ctaRef.current); if (bookRef.current) io.observe(bookRef.current); if (formRef.current) io.observe(formRef.current);
+    return () => io.disconnect();
+  }, [!!q.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const slots: any[] = q.data?.slots ?? [];
   const full: any[] = q.data?.full ?? [];
   const waitFor = full.find((x) => x.id === waitSlot);
@@ -181,7 +190,7 @@ export default function DemoBooking() {
               <span className="rk-eyebrow">✨ {firstPaid ? `${rupee(firstPaid.price)} · ${durationLabel(firstPaid) || 'hands-on'} workshop` : 'Free hands-on demo class'}{firstPaid && bandOf(firstPaid) ? ` · ${bandOf(firstPaid)}` : ''}</span>
               <h1>Your child builds<br />a <span className="rk-grad-text">real robot</span>.</h1>
               <p className="lead">Motors, sensors and code: in one session at {org}, your child assembles a robot, wires it up and programs it to move. No experience needed.</p>
-              <div className="rk-cta-row">
+              <div className="rk-cta-row" ref={ctaRef}>
                 <button className="rk-btn sun" onClick={() => { setMode('book'); setTimeout(goBook, 30); }}>{firstPaid ? `Book for ${rupee(firstPaid.price)}` : 'Book a free seat'} →</button>
                 <button className="rk-btn glass" onClick={askCall}>Get a call back</button>
               </div>
@@ -317,7 +326,7 @@ export default function DemoBooking() {
         </div></section>
 
         <p className="rk-foot" style={{ paddingBottom: 100 }}>{org}{brand.support_phone ? ` · ${brand.support_phone}` : ''}{brand.support_email ? ` · ${brand.support_email}` : ''} · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>
-        {!enquireMode && mode !== 'wait' && slots.length > 0 && <div className="rk-sticky"><button className="rk-btn primary block" onClick={slot ? goForm : goBook}>{slot ? 'Continue to details' : firstPaid ? `Book ${rupee(firstPaid.price)} workshop` : 'Book a free demo'}</button></div>}
+        {!enquireMode && mode !== 'wait' && slots.length > 0 && !seen.cta && !seen.form && !(seen.book && !slot) && <div className="rk-sticky"><button className="rk-btn primary block" onClick={slot ? goForm : goBook}>{slot ? 'Continue to details' : firstPaid ? `Book ${rupee(firstPaid.price)} workshop` : 'Book a free demo'}</button></div>}
       </>}
     </div>
   );
