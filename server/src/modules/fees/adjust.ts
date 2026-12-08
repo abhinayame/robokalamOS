@@ -6,6 +6,7 @@ import { recordActivity } from '../../lib/timeline.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import { fromPaise, rupees, toPaise } from './money.js';
 import { queueReceiptEmail } from './receipt-mail.js';
+import { refreshInvoice } from './gst.js';
 
 const statusFor = (amountP: number, paidP: number) => (paidP >= amountP ? 'paid' : paidP > 0 ? 'partial' : 'pending');
 
@@ -121,6 +122,7 @@ export async function editPayment(db: Db, c: { orgId: string; user: AuthUser; re
   await exec(`INSERT INTO payment_revisions (org_id, payment_id, revision, kind, reason, before_json, after_json, changed_by) VALUES ($1,$2,$3,'edit',$4,$5,$6,$7)`, [c.orgId, paymentId, rev, reason, JSON.stringify(before), JSON.stringify(after), c.user.id], db);
   await recordActivity(db, { orgId: c.orgId, learnerId: pay.learner_id, type: 'fee.payment_corrected', title: `Payment ${pay.receipt_no} corrected`, description: reason, actorUserId: c.user.id });
   await audit({ orgId: c.orgId, actor: c.user, action: 'payment.edited', entityType: 'payment', entityId: paymentId, previous: before, next: { ...after, reason }, req: c.req }, db);
+  await refreshInvoice(db, paymentId);
   if (sendReceipt) await queueReceiptEmail(db, c.orgId, paymentId, { revision: rev });
   return { id: paymentId, revision: rev, receipt_no: pay.receipt_no };
 }

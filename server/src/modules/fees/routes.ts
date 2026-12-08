@@ -14,6 +14,7 @@ import { getPaymentProvider, isConfigured, isWebhookConfigured } from './razorpa
 import { createPayLink } from './paylinks.js';
 import { autopayRouter } from './autopay.js';
 import { proofsRouter } from './proofs.js';
+import { gstRouter } from './gst.js';
 import { editPayment, setFeeDiscount, voidPayment, checkDiscountAllowed } from './adjust.js';
 import { RECEIPT_TEMPLATES, drawReceipt, loadReceiptData, newReceiptDoc, receiptFileName, sampleReceipt } from './receipt.js';
 import { METHODS, applyPayment, assignPlan, learnerLedger, loadPayment, orgInfo, refundPayment } from './service.js';
@@ -266,7 +267,7 @@ router.get('/payments', staffRead, wrap(async (req, res) => {
   ok(res, rows, { page: q.page, page_size: q.page_size, total: Number(agg!.n), total_pages: Math.ceil(Number(agg!.n) / q.page_size), net_collected: fromPaise(toPaise(agg!.net)) });
 }));
 
-async function visiblePayment(req: Request, id: string) {
+export async function visiblePayment(req: Request, id: string) {
   const d = await loadPayment(orgIdOf(req), id);
   await visibleLearner(req, d.payment.learner_id);
   return d;
@@ -386,6 +387,7 @@ router.post('/pay-links', limit('paylink', 20), requireAnyPerm('payment:record',
 }));
 
 router.use(autopayRouter);             // Phase 45: fee autopay (Razorpay Subscriptions)
+router.use(gstRouter);                 // Phase 45: GST tax invoices, settings and register
 router.use(proofsRouter);              // Phase 45: payment screenshots from WhatsApp, checked by a person
 
 export default router;

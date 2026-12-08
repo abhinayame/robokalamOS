@@ -15,7 +15,7 @@ export const RECEIPT_TEMPLATES = ['classic', 'modern', 'slip'] as const;
 export type ReceiptTemplate = (typeof RECEIPT_TEMPLATES)[number];
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fontDir = path.resolve(here, '../../../assets/fonts');
-const FONT = { r: path.join(fontDir, 'DejaVuSans.ttf'), b: path.join(fontDir, 'DejaVuSans-Bold.ttf') };
+export const FONT = { r: path.join(fontDir, 'DejaVuSans.ttf'), b: path.join(fontDir, 'DejaVuSans-Bold.ttf') };
 
 // ---------------------------------------------------------------------------------------------- words
 const ONES = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];

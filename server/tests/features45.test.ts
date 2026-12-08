@@ -481,3 +481,79 @@ describe('F8 bot results by option', () => {
     await w.admin.post(`/api/bots/flows/${id}/active`, { active: false });
   });
 });
+
+describe('F9 GST invoices, Tally and the branch summary', () => {
+  let g: World; let kid: any; let pay: any;
+  const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  beforeAll(async () => { g = await buildWorld(); kid = await newLearner(g, { full_name: 'Gst Kid', parent: { full_name: 'Gst Parent', mobile: mobile(), email: `gst-${uniq()}@fam.test` }, batch_ids: [g.batches.roboA] });
+    const plan = await g.admin.post('/api/fees/plans', { name: `Gst ${uniq()}`, items: [{ label: 'Term', amount: 10000, due_days: 0 }] });
+    expect((await g.admin.post('/api/fees/assign', { plan_id: plan.body.data.id, selector: { learner_ids: [kid.id] }, start_date: new Date().toISOString().slice(0, 10), confirm: true })).status).toBe(201); });
+
+  it('works the tax out of an inclusive amount so the parts always add up', async () => {
+    const { splitTax } = await import('../src/modules/fees/gst.js');
+    expect(splitTax(1180_00, 18)).toEqual({ taxable: 1000_00, cgst: 90_00, sgst: 90_00, igst: 0, total: 1180_00 });
+    for (const t of [1, 99, 2500_00, 3333_33, 99999_99]) { const s = splitTax(t, 18); expect(s.taxable + s.cgst + s.sgst).toBe(t); expect(Math.abs(s.cgst - s.sgst)).toBeLessThanOrEqual(1); }
+  });
+
+  it('will not switch GST on without a valid GSTIN and state, and is off by default (no invoice, receipt only)', async () => {
+    expect((await g.admin.get('/api/fees/gst-settings')).body.data).toMatchObject({ gst_enabled: false, gst_rate: 18, gst_sac: '999293' });
+    expect((await g.admin.put('/api/fees/gst-settings', { gst_enabled: true, gst_rate: 18, gst_sac: '999293', gst_state: 'Telangana' })).status).toBe(400);
+    expect((await g.admin.put('/api/fees/gst-settings', { gst_enabled: true, gstin: 'NOT-A-GSTIN', gst_rate: 18, gst_sac: '999293', gst_state: 'Telangana' })).status).toBe(400);
+    expect((await g.admin.put('/api/fees/gst-settings', { gst_enabled: true, gstin: '36ABCDE1234F1Z5', gst_rate: 18, gst_sac: '9992', gst_state: '' })).status).toBe(400);
+    const before = await g.admin.post('/api/fees/payments', { learner_id: kid.id, amount: 590, method: 'cash' });
+    expect(before.status, JSON.stringify(before.body)).toBe(201);
+    expect(await queryOne(`SELECT COUNT(*) AS n FROM tax_invoices WHERE payment_id = $1`, [before.body.data.payment.id])).toMatchObject({ n: 0 });
+    expect((await g.admin.get(`/api/fees/payments/${before.body.data.payment.id}/invoice.pdf`)).status).toBe(400);
+  });
+
+  it('issues a numbered invoice with every payment once switched on, and a PDF', async () => {
+    const s = await g.admin.put('/api/fees/gst-settings', { gst_enabled: true, gstin: '36abcde1234f1z5', gst_rate: 18, gst_sac: '999293', gst_state: 'Telangana', gst_legal_name: 'Robo Learning Pvt Ltd', invoice_prefix: 'rk' });
+    expect(s.status).toBe(200); expect(s.body.data).toMatchObject({ gst_enabled: true, gstin: '36ABCDE1234F1Z5', invoice_prefix: 'RK' });
+    expect((await queryOne(`SELECT gst_state_code FROM organizations WHERE id = $1`, [g.orgId]))!.gst_state_code).toBe('36');
+    const r = await g.admin.post('/api/fees/payments', { learner_id: kid.id, amount: 1180, method: 'upi', reference: 'UTR-GST-1' });
+    expect(r.status, JSON.stringify(r.body)).toBe(201); pay = r.body.data.payment;
+    const inv = await queryOne(`SELECT * FROM tax_invoices WHERE payment_id = $1`, [pay.id]);
+    expect(inv).toMatchObject({ seq: 1, sac: '999293', buyer_name: 'Gst Parent (for Gst Kid)', place_of_supply: 'Telangana' });
+    expect(inv!.invoice_no).toMatch(/^RK\/\d{4}\/0001$/); expect(inv!.invoice_no.length).toBeLessThanOrEqual(16);
+    expect([Number(inv!.taxable), Number(inv!.cgst), Number(inv!.sgst), Number(inv!.total)]).toEqual([1000, 90, 90, 1180]);
+    const second = await g.admin.post('/api/fees/payments', { learner_id: kid.id, amount: 100, method: 'cash' });
+    expect((await queryOne(`SELECT seq FROM tax_invoices WHERE payment_id = $1`, [second.body.data.payment.id]))!.seq).toBe(2);
+    const pdf = await g.admin.get(`/api/fees/payments/${pay.id}/invoice.pdf`).buffer(true).parse((res, cb) => { const c: Buffer[] = []; res.on('data', (d: Buffer) => c.push(d)); res.on('end', () => cb(null, Buffer.concat(c))); });
+    expect(pdf.status).toBe(200); expect(pdf.headers['content-type']).toBe('application/pdf'); expect((pdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+    // a corrected amount carries to the invoice; its number stays
+    expect((await g.admin.patch(`/api/fees/payments/${pay.id}`, { amount: 2360, reason: 'Typed the wrong amount' })).status).toBe(200);
+    const after = await queryOne(`SELECT invoice_no, taxable, cgst, total FROM tax_invoices WHERE payment_id = $1`, [pay.id]);
+    expect(after!.invoice_no).toBe(inv!.invoice_no); expect([Number(after!.taxable), Number(after!.cgst), Number(after!.total)]).toEqual([2000, 180, 2360]);
+  });
+
+  it('issues missing invoices for earlier payments, once', async () => {
+    const r = await g.admin.post('/api/fees/invoices/issue-missing', { from: '2020-01-01', to: today() });
+    expect(r.status).toBe(200); expect(r.body.data.issued).toBe(1);
+    expect((await g.admin.post('/api/fees/invoices/issue-missing', { from: '2020-01-01', to: today() })).body.data.issued).toBe(0);
+  });
+
+  it('exports the GST register, Tally sales vouchers with the tax lines, and per-branch tax; a cancelled payment drops out', async () => {
+    const other = await g.admin.post('/api/fees/payments', { learner_id: kid.id, amount: 118, method: 'cash' });
+    expect((await g.admin.post(`/api/fees/payments/${other.body.data.payment.id}/void`, { reason: 'Entered twice' })).status).toBe(200);
+    const csv = await g.admin.get(`/api/fees/gst-register.csv?from=2020-01-01&to=${today()}`);
+    expect(csv.status).toBe(200); expect(csv.text).toContain('Invoice no,Date,Buyer'); expect(csv.text).toContain('2000.00,180.00,180.00');
+    expect(csv.text.trim().split('\r\n')).toHaveLength(5); expect(csv.text).toContain('84.75,7.62,7.63'); // header + 4 invoices (the cancelled one is listed, marked Yes)
+    const xml = await g.admin.get(`/api/ops/export?kind=gst_sales&format=tally&from=2020-01-01&to=${today()}`);
+    expect(xml.status).toBe(200); expect(xml.headers['x-rows']).toBe('3');
+    expect(xml.text).toContain('<LEDGERNAME>Output CGST</LEDGERNAME>'); expect(xml.text).toContain('<LEDGERNAME>Course Fees</LEDGERNAME>');
+    expect(xml.text).toContain('<SVCURRENTCOMPANY>Robo Learning Pvt Ltd</SVCURRENTCOMPANY>'); expect(xml.text).toContain('<AMOUNT>-2360.00</AMOUNT>');
+    const zoho = await g.admin.get(`/api/ops/export?kind=gst_sales&format=zoho&from=2020-01-01&to=${today()}`);
+    expect(zoho.text).toContain('Item Tax %');
+    const br = await g.admin.get(`/api/ops/branches?month=${today().slice(0, 7)}`);
+    const tot = br.body.data.branches.reduce((s: any, b: any) => ({ gst: s.gst + b.now.gst, taxable: s.taxable + b.now.taxable, invoices: s.invoices + b.now.invoices }), { gst: 0, taxable: 0, invoices: 0 });
+    expect(tot.invoices).toBe(3); expect(Math.round(tot.taxable + tot.gst)).toBe(590 + 2360 + 100);
+    expect(br.body.data.totals.now.gst).toBeCloseTo(tot.gst, 2);
+  });
+
+  it('lets the family open its own invoice but not another family\'s, and keeps settings to fee managers', async () => {
+    const otherWorld = await buildWorld();
+    expect((await otherWorld.admin.get(`/api/fees/payments/${pay.id}/invoice.pdf`)).status).toBe(404);
+    const t = await login(g.teachers.t1.email, PASSWORD);
+    expect((await client(t, g.orgId).put('/api/fees/gst-settings', { gst_enabled: false, gst_rate: 18, gst_sac: '999293' })).status).toBe(403);
+  });
+});
