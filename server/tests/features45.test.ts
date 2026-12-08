@@ -449,3 +449,35 @@ describe('F7 holiday calendar', () => {
     expect((await other.admin.get('/api/closures')).body.data.some((x: any) => x.id === mine.body.data.id)).toBe(false);
   });
 });
+
+describe('F8 bot results by option', () => {
+  it('counts each option, and what followed within 24 hours: a booking, a person, or the family going quiet', async () => {
+    const definition = { steps: [
+      { id: 'start', type: 'buttons', text: 'What would you like?', options: [{ label: 'Course info', next: 'info' }, { label: 'Talk to us', next: 'human' }, { label: 'Fees', next: 'fees' }] },
+      { id: 'info', type: 'buttons', text: 'Robotics for grades 3-9. Anything else?', options: [{ label: 'Yes', next: 'start' }, { label: 'No', next: 'bye' }] },
+      { id: 'fees', type: 'message', text: 'Fees start at 1000 a month.', next: 'info' },
+      { id: 'human', type: 'action', action: 'handoff', text: 'Connecting you to the team.', next: null },
+      { id: 'bye', type: 'end', text: 'Thank you!' },
+    ] };
+    const f = await w.admin.post('/api/bots/flows', { name: `Options ${uniq()}`, trigger_type: 'keyword', keywords: ['robo options'], match_mode: 'exact', definition });
+    expect(f.status, JSON.stringify(f.body)).toBe(201);
+    const id = f.body.data.id;
+    expect((await w.admin.post(`/api/bots/flows/${id}/active`, { active: true })).status).toBe(200);
+    const tap = (digits: string, text: string, replyId?: string) => processInbound([{ providerId: `wamid.${uniq()}`, phone: `91${digits}`, text, replyId: replyId ?? null, name: 'Kavya Rao', orgId: w.orgId }]);
+    const a = mobile(); await tap(a, 'robo options'); await tap(a, 'Course info', 'opt:start:0'); await tap(a, 'No', 'opt:info:1');
+    const b = mobile(); await tap(b, 'robo options'); await tap(b, 'Talk to us', 'opt:start:1');
+    const c = mobile(); await tap(c, 'robo options'); await tap(c, 'fees');                    // typed, not tapped
+    // c went quiet: move its choice back in time so "no reply within 24 hours" can be judged
+    await exec(`UPDATE wa_flow_events SET created_at = DATE_SUB(created_at, INTERVAL 2 DAY) WHERE phone = $1 AND kind = 'choice'`, [`+91${c}`]);
+    const r = await w.admin.get(`/api/bots/flows/${id}/options?days=7`);
+    expect(r.status).toBe(200);
+    expect(r.body.data.basis).toMatch(/estimates/);
+    const opt = (step: string, i: number) => r.body.data.options.find((o: any) => o.step_id === step && o.option === i);
+    expect(opt('start', 0)).toMatchObject({ label: 'Course info', chosen: 1, went_quiet: 0 });
+    expect(opt('start', 1)).toMatchObject({ label: 'Talk to us', chosen: 1, handed_over: 1, went_quiet: 0 });
+    expect(opt('start', 2)).toMatchObject({ label: 'Fees', chosen: 1, went_quiet: 1, quiet_pct: 100 });
+    expect(opt('info', 1)).toMatchObject({ label: 'No', chosen: 1, went_quiet: 0 });          // the bot finished: not "quiet"
+    expect(opt('info', 0)).toMatchObject({ chosen: 0, booked_pct: null });
+    await w.admin.post(`/api/bots/flows/${id}/active`, { active: false });
+  });
+});

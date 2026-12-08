@@ -160,6 +160,18 @@ async function saveSession(o: Org, phone: string, flowId: string, st: State | nu
     [phone, o.id, flowId, st.step, JSON.stringify(st.vars), st.tries, resumeAt, !!st.enter, variant]);
 }
 
+/** The menu option this message chooses: a tapped option id (on any menu of the flow), or the label of an option on the step the bot waits on. */
+export function choiceOf(def: any, state: State | null, input: { text: string; replyId?: string | null }): { step: string; i: number } | null {
+  const steps: any[] = Array.isArray(def?.steps) ? def.steps : [];
+  const m = /^opt:(.+):(\d+)$/.exec(input.replyId ?? '');
+  if (m) { const st = steps.find((x) => x.id === m[1]); const i = Number(m[2]); return st && Array.isArray(st.options) && st.options[i] ? { step: st.id, i } : null; }
+  if (!state?.step || input.replyId) return null;
+  const st = steps.find((x) => x.id === state.step && (x.type === 'buttons' || x.type === 'list'));
+  const t = String(input.text ?? '').trim().toLowerCase(); if (!st || !t) return null;
+  const i = (st.options as any[]).findIndex((o) => String(o.label ?? '').trim().toLowerCase() === t);
+  return i >= 0 ? { step: st.id, i } : null;
+}
+
 /** Run one flow from a state; keeps going through actions that answer straight away (fees, AI …); a wait stores when to carry on. */
 async function execute(o: Org, phone: string, flow: FlowRow, state: State | null, input: { text: string; replyId?: string | null }, base: Record<string, string>, depth = 0): Promise<void> {
   if (depth > 5) return;                                                         // jump loops stop here
@@ -168,6 +180,9 @@ async function execute(o: Org, phone: string, flow: FlowRow, state: State | null
     await event(o.id, flow.id, phone, 'start', null, null, flow.variant ?? null); await exec(`UPDATE wa_flows SET runs = runs + 1 WHERE id = $1`, [flow.id]);
   }
   const v = flow.variant ?? null;
+  // Phase 45: which menu option was chosen (a tap, or the option's words typed), for "bot results by option"
+  const chosen = choiceOf(flow.definition, state, input);
+  if (chosen) await event(o.id, flow.id, phone, 'choice', chosen.step, String(chosen.i), v);
   let res: Result = run(flow.definition, state, input, base);
   if (res.nav) await event(o.id, flow.id, phone, res.nav, null, input.replyId ?? null, v);      // 'switch': an earlier menu was tapped; 'menu': started over
   for (let loop = 0; loop < 10; loop++) {
