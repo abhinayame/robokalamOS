@@ -159,7 +159,7 @@ export function createApp() {
   app.use('/api/public', publicAfter);                 // Phase 25: robot share page (parent opt-in), certificate, share switch
   app.use('/api/public', publicPages);                 // Phase 34: published landing pages
   app.use('/api/public', publicFamily);                // Phase 35: parent home, report cards, showcase
-  app.use('/api/public/events', publicEvents);         // Phase 45: competitions and events: public registration
+  app.use('/api/public', publicEvents);                // Phase 45: competitions and events: public registration
   app.use('/api/public', publicReview);                // Phase 34: the counted Google review link for current families
   app.use('/api/public', publicGrow);                  // Phase 30: renewal, progress, check-in and owner-report pages; kit and review links (signed, no login)
   app.use('/api/public', publicFunnel);                // Phase 24: enquiries + the parent's signed self-service link (before publicDemo: /demo/manage/* must not match /demo/:slug)

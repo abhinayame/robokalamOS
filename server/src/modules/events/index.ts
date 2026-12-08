@@ -21,7 +21,7 @@ import { applyPayment } from '../fees/service.js';
  * registering never makes a second copy of a family.
  */
 export const eventsRouter = Router();        // /api/events (staff)
-export const publicEvents = Router();        // /api/public/events
+export const publicEvents = Router();        // mounted at /api/public
 eventsRouter.use(requireOrg);
 const manage = requirePerm('events:manage');
 
@@ -259,21 +259,20 @@ const publicShape = async (e: any) => {
   return { slug: e.slug, title: e.title, kind: e.kind, description: e.description, venue: e.venue, starts_at: e.starts_at, ends_at: e.ends_at, register_by: e.register_by, fee: Number(e.fee_paise) / 100,
     team_min: Number(e.team_min), team_max: Number(e.team_max), grade_min: e.grade_min, grade_max: e.grade_max, places_left: e.capacity == null ? null : Math.max(0, Number(e.capacity) - n), open };
 };
-publicEvents.use(limit('public events', 60));
-publicEvents.get('/:org', wrap(async (req, res) => {
+publicEvents.get('/events/:org', limit('public events', 60), wrap(async (req, res) => {
   const o = await orgOf(String(req.params.org)); if (!o) throw notFound('Events');
   const rows = await query(`SELECT * FROM comp_events WHERE org_id = $1 AND open_to_public = TRUE AND status IN ('open','closed') AND starts_at > NOW(3) ORDER BY starts_at LIMIT 50`, [o.id]);
   res.set('Cache-Control', 'no-store');
   ok(res, { organization: o.brand_app_name || o.name, brand_color: o.brand_color, events: await Promise.all(rows.map(publicShape)) });
 }));
-publicEvents.get('/:org/:slug', wrap(async (req, res) => {
+publicEvents.get('/events/:org/:slug', limit('public events', 60), wrap(async (req, res) => {
   const o = await orgOf(String(req.params.org)); if (!o) throw notFound('Event');
   const e = await queryOne(`SELECT * FROM comp_events WHERE org_id = $1 AND slug = $2 AND open_to_public = TRUE AND status <> 'draft'`, [o.id, String(req.params.slug)]); if (!e) throw notFound('Event');
   res.set('Cache-Control', 'no-store');
   const { whatsappNumber } = await import('../../lib/waNumber.js');
   ok(res, { organization: o.brand_app_name || o.name, brand_color: o.brand_color, whatsapp_phone: await whatsappNumber(o.id, o.support_phone), payments: paymentsConfigured(), event: await publicShape(e) });
 }));
-publicEvents.post('/:org/:slug/register', limit('event registration', 6), wrap(async (req, res) => {
+publicEvents.post('/events/:org/:slug/register', limit('public events', 60), limit('event registration', 6), wrap(async (req, res) => {
   const o = await orgOf(String(req.params.org)); if (!o) throw notFound('Event');
   const e0 = await queryOne(`SELECT * FROM comp_events WHERE org_id = $1 AND slug = $2 AND open_to_public = TRUE`, [o.id, String(req.params.slug)]); if (!e0) throw notFound('Event');
   const b = parse(z.object({

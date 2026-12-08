@@ -115,7 +115,7 @@ export default function App() {
   if (loc.pathname.startsWith('/home/')) return <Routes><Route path="/home/:token" element={<ParentHome />} /></Routes>;
   if (loc.pathname.startsWith('/showcase/')) return <Routes><Route path="/showcase/:org" element={<ShowcasePage />} /></Routes>;
   if (loc.pathname.startsWith('/l/')) return <Routes><Route path="/l/:org/:page" element={<LandingPublic />} /></Routes>;
-  if (loc.pathname.startsWith('/events/')) return <Routes><Route path="/events/:org/:slug?" element={<EventPublic />} /></Routes>;
+  if (loc.pathname.startsWith('/events/')) return <Routes><Route path="/events/:org" element={<EventPublic />} /><Route path="/events/:org/:slug" element={<EventPublic />} /></Routes>;
   if (loc.pathname.startsWith('/book-demo/')) return <Routes><Route path="/book-demo/manage/:token" element={<DemoManage />} /><Route path="/book-demo/:slug" element={<DemoBooking />} /></Routes>;
   if (!me && !loading && loc.pathname === '/forgot-password') return <ForgotPassword />;
   if (!me && !loading && loc.pathname === '/reset-password') return <ResetPassword />;

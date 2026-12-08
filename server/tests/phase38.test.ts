@@ -247,7 +247,7 @@ describe('messages on an organization\'s own number', () => {
       const vars = [...e.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
       expect(vars, e.key).toEqual(vars.map((_, i) => i + 1));                          // {{1}}, {{2}} … in order
       expect(e.examples.length, e.key).toBe(vars.length);                               // a sample for each value
-      expect(e.body.trim(), e.key).not.toMatch(/^\{\{|\}\}$/);                         // Meta: not at the start or the end
+      if (e.category !== 'AUTHENTICATION') expect(e.body.trim(), e.key).not.toMatch(/^\{\{|\}\}$/);   // Meta: not at the start or the end (sign-in codes use Meta's own fixed wording)
       expect(e.body, e.key).not.toMatch(/\}\}\s*\{\{/);                                 // Meta: no two values side by side
       for (const b of e.buttons ?? []) expect(b.text.length, `${e.key} ${b.text}`).toBeLessThanOrEqual(25);
       if (e.category === 'MARKETING') expect(e.footer, e.key).toMatch(/STOP/);
@@ -256,6 +256,7 @@ describe('messages on an organization\'s own number', () => {
       const r = await w.admin.post('/api/engage/templates', { connection_id: conn.id, name: `${e.name}_${uniq()}`.toLowerCase().slice(0, 500), language: e.language, category: e.category, header, body: e.body, examples: e.examples, footer: e.footer ?? null, buttons: e.buttons ?? [] });
       expect(r.status, `${e.key}: ${JSON.stringify(r.body)}`).toBe(201);
       const sent = calls.find((x) => x.method === 'POST' && x.url.includes('/message_templates'))!.body;
+      if (e.category === 'AUTHENTICATION') { expect(sent.components.find((c: any) => c.type === 'BUTTONS').buttons[0].type, e.key).toBe('OTP'); continue; }   // Meta writes the code text itself
       expect(sent.components.find((c: any) => c.type === 'BODY').example?.body_text?.[0] ?? [], e.key).toEqual(e.examples);
     }
   });
