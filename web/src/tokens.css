@@ -32,3 +32,13 @@ h1, h2, h3 { letter-spacing: -.02em; }
 .theme-chip { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px 7px 8px; border: 1.5px solid var(--line); border-radius: var(--r-pill); background: var(--surface); font-weight: 600; font-size: 13px; cursor: pointer; transition: transform var(--t-base) var(--spring), border-color var(--t-fast), box-shadow var(--t-base); }
 .theme-chip:hover { transform: translateY(-1px); box-shadow: var(--sh-2); } .theme-chip.on { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 18%, transparent); }
 .tc-dots { display: inline-flex; } .tc-dots i { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #fff; } .tc-dots i + i { margin-left: -6px; }
+
+/* Phase 48: Telugu and Hindi on the family pages. Hind Guntur and Hind (SIL Open Font License, see /fonts/INDIC-FONTS-LICENSE.txt)
+ * are used for those letters only (unicode-range), so they download only on a page shown in Telugu or Hindi, and phones without a good
+ * Telugu or Hindi font still join the letters correctly. Latin letters keep the page's own fonts. Letter-spacing breaks the joins, so it goes. */
+@font-face { font-family: 'RK Indic'; src: url('/fonts/HindGuntur-Regular.ttf') format('truetype'); font-weight: 100 549; font-display: swap; unicode-range: U+0C00-0C7F, U+0951-0952, U+0964-0965, U+200C-200D, U+25CC; }
+@font-face { font-family: 'RK Indic'; src: url('/fonts/HindGuntur-Bold.ttf') format('truetype'); font-weight: 550 900; font-display: swap; unicode-range: U+0C00-0C7F, U+0951-0952, U+0964-0965, U+200C-200D, U+25CC; }
+@font-face { font-family: 'RK Indic'; src: url('/fonts/Hind-Regular.ttf') format('truetype'); font-weight: 100 549; font-display: swap; unicode-range: U+0900-097F, U+1CD0-1CF9, U+A8E0-A8FF, U+200C-200D, U+25CC; }
+@font-face { font-family: 'RK Indic'; src: url('/fonts/Hind-Bold.ttf') format('truetype'); font-weight: 550 900; font-display: swap; unicode-range: U+0900-097F, U+1CD0-1CF9, U+A8E0-A8FF, U+200C-200D, U+25CC; }
+html:is([lang='te'], [lang='hi']) body :not(code, pre, kbd, samp) { font-family: 'RK Indic', 'Nunito', 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, sans-serif !important; letter-spacing: normal !important; }
+html:is([lang='te'], [lang='hi']) body :is(h1, h2, h3, .rk-display, .rkl-h1) { font-family: 'RK Indic', 'Fredoka', 'Nunito', system-ui, sans-serif !important; }

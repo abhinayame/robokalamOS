@@ -59,7 +59,7 @@ export default function ParentHome() {
           <section className="rkl-card"><h3>{t('✨ From the trainer')}</h3>
             {k.highlight ? <><p style={{ whiteSpace: 'pre-line' }}>{k.highlight.note}</p><a className="rkl-link" href={k.highlight.url}>{t('See the photo →')}</a></> : <p className="rkl-muted">{t('The weekly note will show here.')}</p>}
             <h3 style={{ marginTop: 16 }}>{t('📄 Report cards')}</h3>
-            <ul className="rkl-list">{k.reports.map((r: any) => <li key={r.month}><span>{r.label}</span><a href={`${r.url}${r.url.includes('?') ? '&' : '?'}lang=${lang}`} target="_blank" rel="noreferrer">{t('Open PDF')}</a></li>)}</ul>
+            <ul className="rkl-list">{k.reports.map((r: any) => <li key={r.month}><span>{/^\d{4}-\d{2}$/.test(r.month) ? new Date(`${r.month}-01T00:00:00Z`).toLocaleDateString(LOCALE[lang], { month: 'long', year: 'numeric', timeZone: 'UTC' }) : r.label}</span><a href={`${r.url}${r.url.includes('?') ? '&' : '?'}lang=${lang}`} target="_blank" rel="noreferrer">{t('Open PDF')}</a></li>)}</ul>
           </section>
           <Challenges k={k} base={base} t={t} lang={lang} whatsapp={!!d.org.whatsapp} reload={q.reload} />
           <Makeup k={k} base={base} when={when} act={act} t={t} />

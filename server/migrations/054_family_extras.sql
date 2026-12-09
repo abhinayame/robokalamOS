@@ -65,7 +65,7 @@ CREATE TABLE challenge_entries (
   org_id       VARCHAR(36) NOT NULL,
   challenge_id VARCHAR(36) NOT NULL,
   learner_id   VARCHAR(36) NOT NULL,
-  source       VARCHAR(10) NOT NULL,         -- whatsapp | family_page
+  source       VARCHAR(16) NOT NULL,         -- whatsapp | family_page
   media_id     VARCHAR(36) NOT NULL,         -- the photo / video (wa_media: as received on WhatsApp, or uploaded on the family page)
   kind         VARCHAR(8) NOT NULL,          -- image | video
   caption      VARCHAR(500) NULL,

@@ -115,7 +115,7 @@ function Birthdays() {
   const st = useFetch(() => api.get('/api/family/settings').then((r) => r.data as any), []);
   const [xp, setXp] = useState<string>(''); const [err, setErr] = useState('');
   useEffect(() => { if (st.data) setXp(String(st.data.birthday_xp ?? 25)); }, [st.data]);
-  const save = async (on: boolean) => { setErr(''); try { await api.put('/api/family/settings', { birthday_wishes: on, birthday_xp: Number(xp) || 0 }); toast(on ? 'Birthday wishes are on.' : 'Saved.'); st.reload(); q.reload(); } catch (e) { setErr(friendly(e)); } };
+  const save = async (on: boolean) => { setErr(''); try { const c = st.data; await api.put('/api/family/settings', { makeup_enabled: c.makeup_enabled, makeup_per_month: c.makeup_per_month, makeup_window_days: c.makeup_window_days, leave_auto_approve: c.leave_auto_approve, birthday_wishes: on, birthday_xp: Number(xp) || 0 }); toast(on ? 'Birthday wishes are on.' : 'Saved.'); st.reload(); q.reload(); } catch (e) { setErr(friendly(e)); } };
   return <div style={{ display: 'grid', gap: 14 }}>
     <Async q={q}>{(d) => !d.birthdays.length ? <div className="rk-card"><div className="rk-empty"><img src={KIKO} alt="" />No birthdays in the next 7 days.</div></div> : <div className="rk-card" style={{ padding: 0, overflowX: 'auto' }}>
       <table className="rk-table"><thead><tr><th>Child</th><th>Birthday</th><th>Batch</th><th>Wish</th></tr></thead><tbody>{d.birthdays.map((b: any) => <tr key={`${b.learner_id}-${b.date}`}>

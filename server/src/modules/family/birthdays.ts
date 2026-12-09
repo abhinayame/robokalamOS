@@ -26,7 +26,7 @@ export function birthdayOn(date: string, p: Params, l = 'l') {
 const ACTIVE = (l = 'l') => `${l}.deleted_at IS NULL AND ${l}.status = 'active' AND EXISTS (SELECT 1 FROM learner_batch_memberships bm JOIN batches bb ON bb.id = bm.batch_id AND bb.deleted_at IS NULL AND bb.status = 'active' WHERE bm.learner_id = ${l}.id AND bm.status = 'active')`;
 export const ageOn = (dob: unknown, date: string) => {
   const b = String(dob instanceof Date ? dob.toISOString() : dob).slice(0, 10); const [by, bm, bd] = b.split('-').map(Number) as [number, number, number]; const [y, m, d] = date.split('-').map(Number) as [number, number, number];
-  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0) + (bm === 2 && bd === 29 && m === 3 && d === 1 && !isLeap(y) ? 1 : 0);
+  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);   // a 29 February child is a year older on 1 March already
 };
 const localHour = (tz: string, at: Date) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).format(at));
 
