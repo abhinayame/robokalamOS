@@ -10,6 +10,7 @@ import { AdmitModal } from '../components/Admit';
 import { Journey } from '../components/Journey';
 import { CertificateList } from './MyCertificates';
 import { Async, Avatar, Badge, Empty, Field, Modal, PageHead, Pager, StatusBadge, Tabs, fieldErrors, useAction, useFetch, useToast } from '../components/ui';
+import { LearnerClassLog } from '../components/ClassLog';
 import { AwardBadgeModal, AwardXpModal, BadgeWall, XpCard, XpHistory } from '../components/Gamify';
 import LearnerCrm from '../components/LearnerCrm';
 import { TagEditor } from '../components/Crm';
@@ -19,7 +20,7 @@ import { ScoreList } from './Grades';
 import { AssignmentList } from './MyAssignments';
 import { GRADE_OPTIONS, cap, fmtDate, fmtDateTime, fmtMobile, fmtSchedule, gradeLabel } from '../format';
 
-type Tab = 'overview' | 'personal' | 'parents' | 'batches' | 'courses' | 'assignments' | 'performance' | 'achievements' | 'attendance' | 'analytics' | 'crm' | 'messages' | 'fees' | 'journey' | 'certificates' | 'report' | 'portfolio' | 'timeline';
+type Tab = 'classlog' | 'overview' | 'personal' | 'parents' | 'batches' | 'courses' | 'assignments' | 'performance' | 'achievements' | 'attendance' | 'analytics' | 'crm' | 'messages' | 'fees' | 'journey' | 'certificates' | 'report' | 'portfolio' | 'timeline';
 
 export default function Learner360() {
   const { id } = useParams();
@@ -63,7 +64,7 @@ export default function Learner360() {
           {l.tags && <div className="card card-pad"><TagEditor learnerId={l.id} tags={l.tags} onChange={q.reload} /></div>}
           <Tabs value={tab} onChange={setTab} tabs={[
             { id: 'overview', label: 'Overview' }, { id: 'personal', label: 'Personal information' }, { id: 'parents', label: 'Parents', badge: l.parents.length },
-            { id: 'batches', label: 'Batches', badge: l.stats.total_batches }, { id: 'courses', label: 'Courses', badge: courses.length }, ...(can('classroom:read') ? [{ id: 'assignments' as Tab, label: 'Assignments' }, { id: 'performance' as Tab, label: 'Performance' }] : []), ...(can('gamification:read') ? [{ id: 'achievements' as Tab, label: 'Achievements' }] : []), ...(can('fee:read') ? [{ id: 'fees' as Tab, label: 'Fees' }, { id: 'journey' as Tab, label: 'Journey' }] : []), ...(can('classroom:read') ? [{ id: 'report' as Tab, label: 'Progress report' }, { id: 'portfolio' as Tab, label: 'Portfolio' }] : []), ...(can('cert:read') ? [{ id: 'certificates' as Tab, label: 'Certificates' }] : []), ...(can('crm:read') ? [{ id: 'crm' as Tab, label: 'CRM' }] : []), ...(can('comms:read') ? [{ id: 'messages' as Tab, label: 'Messages' }] : []), ...(can('attendance:read') ? [{ id: 'attendance' as Tab, label: 'Attendance' }, { id: 'analytics' as Tab, label: 'Analytics' }] : []), { id: 'timeline', label: 'Activity timeline' },
+            { id: 'batches', label: 'Batches', badge: l.stats.total_batches }, { id: 'courses', label: 'Courses', badge: courses.length }, ...(can('classroom:read') ? [{ id: 'assignments' as Tab, label: 'Assignments' }, { id: 'performance' as Tab, label: 'Performance' }] : []), ...(can('gamification:read') ? [{ id: 'achievements' as Tab, label: 'Achievements' }] : []), ...(can('fee:read') ? [{ id: 'fees' as Tab, label: 'Fees' }, { id: 'journey' as Tab, label: 'Journey' }] : []), ...(can('classroom:read') ? [{ id: 'report' as Tab, label: 'Progress report' }, { id: 'portfolio' as Tab, label: 'Portfolio' }] : []), ...(can('cert:read') ? [{ id: 'certificates' as Tab, label: 'Certificates' }] : []), ...(can('crm:read') ? [{ id: 'crm' as Tab, label: 'CRM' }] : []), ...(can('comms:read') ? [{ id: 'messages' as Tab, label: 'Messages' }] : []), ...(staff ? [{ id: 'classlog' as Tab, label: 'Class log' }] : []), ...(can('attendance:read') ? [{ id: 'attendance' as Tab, label: 'Attendance' }, { id: 'analytics' as Tab, label: 'Analytics' }] : []), { id: 'timeline', label: 'Activity timeline' },
           ]} />
 
           {tab === 'overview' && (
@@ -109,6 +110,7 @@ export default function Learner360() {
           {tab === 'fees' && <FeeLedger learnerId={l.id} learnerName={l.full_name} staff={{ record: can('payment:record'), manage: can('fee:manage'), refund: can('payment:refund'), discount: can('fee:discount'), edit: can('payment:edit') }} />}
           {tab === 'report' && <div className="stack"><Field label="Month"><input className="input" type="month" value={reportMonth} onChange={(e) => e.target.value && setReportMonth(e.target.value)} /></Field><ReportView learnerId={l.id} month={reportMonth} /></div>}
           {tab === 'portfolio' && <PortfolioGrid learnerId={l.id} />}
+          {tab === 'classlog' && <LearnerClassLog learnerId={l.id} />}
           {tab === 'certificates' && <LearnerCertificates learnerId={l.id} />}
           {tab === 'attendance' && <AttendanceSummary learnerId={l.id} />}
           {tab === 'analytics' && <LearnerAnalytics learnerId={l.id} />}

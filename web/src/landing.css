@@ -93,3 +93,8 @@
 .rkl-project .rkl-video { margin-bottom: 10px; }
 .rkl-project h3 { margin: 4px 0; }
 .rkl-proj-grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+
+/* Phase 46: what was taught in each class */
+.rkl-classlog li { align-items: flex-start; gap: 10px; }
+.rkl-classlog li > div { display: grid; gap: 2px; min-width: 0; }
+.rkl-classlog img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; flex: none; }

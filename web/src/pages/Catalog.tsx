@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { Empty, ErrorState, Field, Modal, PageHead, SkeletonRows, StatusBadge, Tabs, fieldErrors, useAction, useFetch, useToast } from '../components/ui';
 import { GRADE_OPTIONS, gradeLabel } from '../format';
+import { SyllabusModal } from '../components/ClassLog';
 
 type Kind = 'programs' | 'courses' | 'branches';
 const LABEL: Record<Kind, string> = { programs: 'Program', courses: 'Course', branches: 'Branch' };
@@ -12,6 +13,7 @@ export default function Catalog() {
   const { can } = useAuth();
   const [tab, setTab] = useState<Kind>('programs');
   const [edit, setEdit] = useState<any | 'new' | null>(null);
+  const [syllabus, setSyllabus] = useState<any>(null);
   const [showAll, setShowAll] = useState(false);
   const q = useFetch(() => api.get(`/api/${tab}${showAll ? '?include_archived=true' : ''}`).then((r) => r.data as any[]), [tab, showAll]);
   const programs = useFetch(() => api.get('/api/programs').then((r) => r.data as any[]), []);
@@ -24,8 +26,9 @@ export default function Catalog() {
         <div className="row between" style={{ padding: 12 }}><span className="muted small">{q.data?.length ?? 0} {tab}</span><label className="row gap-s small"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show archived</label></div>
         {q.error && !q.data ? <ErrorState error={q.error} onRetry={q.reload} /> : !q.data ? <SkeletonRows n={4} /> : !q.data.length ? <Empty icon="📚" title={`No ${tab} yet`} action={manage ? <button className="btn primary" onClick={() => setEdit('new')}>Create one</button> : undefined}>{tab === 'courses' ? 'Create a program first, then add courses to it.' : 'Add your first one to get started.'}</Empty> : (
           <div className="table-wrap"><table className="t"><thead><tr><th>Name</th><th>Code</th>{tab === 'courses' && <th>Program</th>}{tab === 'courses' && <th>Level</th>}{tab === 'branches' && <th>City</th>}{tab !== 'branches' && <th>Description</th>}<th>Status</th>{manage && <th />}</tr></thead><tbody>
-            {q.data.map((r) => <tr key={r.id}><td><b>{r.name}</b></td><td className="mono">{r.code}</td>{tab === 'courses' && <td>{r.program_name}</td>}{tab === 'courses' && <td>{r.level_no ? `Level ${r.level_no}` : '—'}{(r.grade_min != null || r.grade_max != null) && <div className="muted small">{r.grade_min != null ? gradeLabel(r.grade_min) : 'Any'} – {r.grade_max != null ? gradeLabel(r.grade_max) : 'any'}</div>}</td>}{tab === 'branches' && <td>{r.city ?? '—'}</td>}{tab !== 'branches' && <td className="muted">{r.description ?? '—'}</td>}<td><StatusBadge s={r.status} /></td>{manage && <td className="right"><button className="btn sm" onClick={() => setEdit(r)}>Edit</button></td>}</tr>)}</tbody></table></div>)}
+            {q.data.map((r) => <tr key={r.id}><td><b>{r.name}</b></td><td className="mono">{r.code}</td>{tab === 'courses' && <td>{r.program_name}</td>}{tab === 'courses' && <td>{r.level_no ? `Level ${r.level_no}` : '—'}{(r.grade_min != null || r.grade_max != null) && <div className="muted small">{r.grade_min != null ? gradeLabel(r.grade_min) : 'Any'} – {r.grade_max != null ? gradeLabel(r.grade_max) : 'any'}</div>}</td>}{tab === 'branches' && <td>{r.city ?? '—'}</td>}{tab !== 'branches' && <td className="muted">{r.description ?? '—'}</td>}<td><StatusBadge s={r.status} /></td>{manage && <td className="right">{tab === 'courses' && <button className="btn sm ghost" onClick={() => setSyllabus(r)}>Syllabus</button>} <button className="btn sm" onClick={() => setEdit(r)}>Edit</button></td>}</tr>)}</tbody></table></div>)}
       </div>
+      {syllabus && <SyllabusModal course={syllabus} onClose={() => setSyllabus(null)} />}
       {edit && <Form kind={tab} row={edit === 'new' ? null : edit} programs={programs.data ?? []} onClose={() => setEdit(null)} onDone={() => { setEdit(null); q.reload(); programs.reload(); }} />}
     </>
   );

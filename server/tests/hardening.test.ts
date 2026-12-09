@@ -75,6 +75,7 @@ describe('every route says who may call it', () => {
     'modules/family/routes.ts: GET /report/:token': 'public by design: HMAC-signed link to one child\'s report card for one month',
     'modules/family/routes.ts: GET /showcase/:org': 'public by design: projects staff featured, only for children whose parent agreed; first names only',
     'modules/family/routes.ts: GET /showcase/:org/photo/:fileId': 'public by design: only images of featured projects of consenting families',
+    'modules/family/routes.ts: GET /home/:token/class-photo/:sessionId': 'signed family link: only class-log photos of a batch the family\'s child was in at the time',
     'modules/growth/kinds.ts: GET /review/:token': 'public by design: HMAC-signed review link for one child; counts the click and redirects to the school\'s Google review page',
     'modules/demo/grow.ts: GET /receipt/:token': 'public by design: HMAC-signed link to one payment receipt PDF, rate-limited',
     'modules/demo/grow.ts: GET /renew/:token': 'public by design: HMAC-signed renewal link for one child; first name, course and batch names only',

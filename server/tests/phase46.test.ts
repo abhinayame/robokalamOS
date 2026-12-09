@@ -9,7 +9,9 @@ import { readFileSync } from 'node:fs';
 import { schoolYear } from '../src/modules/learners/grades.js';
 import { amzDate, sign } from '../src/lib/objstore.js';
 import { moveToBucket, storageStatus, sweepBucket } from '../src/modules/system/storage-move.js';
-import { app, buildWorld, ensureMigrated, login, uniq, type World } from './helpers.js';
+import { app, buildWorld, client, ensureMigrated, login, mobile, newLearner, uniq, type World } from './helpers.js';
+import { setSessionSender, type SessionMessage } from '../src/modules/comms/aisensy.js';
+import { coverage, syllabusAlerts } from '../src/modules/attendance/classlog.js';
 
 /**
  * A stand-in S3 bucket. It keeps objects in memory and, like the real thing, rejects any request whose AWS Signature V4 does not match
@@ -245,5 +247,116 @@ describe('Phase 46: school grade on every learner, moved up once a year', () => 
     const bad = await w.admin.post(`/api/events/${ev.id}/teams`, { name: 'Mixed', learner_ids: [k.id, big.id] });
     expect(bad.status).toBe(400); expect(bad.body.error.message).toMatch(/Big/);
     expect((await w.admin.post(`/api/events/${ev.id}/teams`, { name: 'Juniors', learner_ids: [k.id] })).status).toBe(201);
+  });
+});
+
+describe('Phase 46: class log — what was taught in each class', () => {
+  const sent: { to: string; m: SessionMessage }[] = [];
+  let teacher: ReturnType<typeof client>; let other: ReturnType<typeof client>;
+  let topics: any[] = []; let kidIn: any; let kidOut: any; let kidOutPhone = ''; let s1 = ''; let s2 = ''; let s3 = ''; let s4 = '';
+  const B = () => w.batches.roboB;
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+  beforeAll(async () => {
+    setSessionSender(async (to, m) => { sent.push({ to, m }); return { ok: true, providerId: 'x' }; });
+    await w.admin.post(`/api/batches/${B()}/teachers`, { teacher_id: w.teachers.t1.id, role: 'lead' });
+    teacher = client(await login(w.teachers.t1.email)); other = client(await login(w.teachers.t2.email));
+    kidIn = await newLearner(w, { full_name: 'Present Priya', batch_ids: [B()] });
+    kidOutPhone = mobile();
+    kidOut = await newLearner(w, { full_name: 'Absent Arjun', parent: { full_name: 'Arjun Parent', mobile: kidOutPhone }, batch_ids: [B()] });
+    await exec(`UPDATE learner_batch_memberships SET joined_at = DATE_SUB(NOW(3), INTERVAL 30 DAY) WHERE batch_id = $1`, [B()]);
+    const mk = async (h: number) => (await w.admin.post(`/api/classrooms/${B()}/sessions`, { title: `Class ${h}`, starts_at: hoursAgo(h), ends_at: hoursAgo(h - 1) })).body.data.id;
+    s1 = await mk(24 * 21); s2 = await mk(24 * 14); s3 = await mk(24 * 7); s4 = await mk(3);
+  });
+  afterAll(() => { setSessionSender(null); });
+
+  it('keeps a syllabus per course; editing keeps topic ids and hides removed ones', async () => {
+    expect((await teacher.put(`/api/syllabus/${w.courseRobotics}`, { topics: [{ title: 'x' }] })).status).toBe(400);   // trainers may edit the syllabus (catalog:manage), with checks
+    const r = await w.admin.put(`/api/syllabus/${w.courseRobotics}`, { topics: [{ title: 'Motors and gears' }, { title: 'Sensors' }, { title: 'Line follower' }, { title: 'Obstacle robot' }, { title: 'Spare topic' }] });
+    expect(r.body.data).toMatchObject({ added: 5, removed: 0 });
+    let list = (await w.admin.get(`/api/syllabus/${w.courseRobotics}`)).body.data.topics;
+    const keep = list.slice(0, 4).map((t: any) => ({ id: t.id, title: t.title, objectives: t.title === 'Sensors' ? 'Read IR and ultrasonic sensors' : null }));
+    expect((await w.admin.put(`/api/syllabus/${w.courseRobotics}`, { topics: keep })).body.data).toMatchObject({ added: 0, removed: 1 });
+    list = (await w.admin.get(`/api/syllabus/${w.courseRobotics}`)).body.data.topics;
+    expect(list.map((t: any) => t.title)).toEqual(['Motors and gears', 'Sensors', 'Line follower', 'Obstacle robot']);
+    expect(list[1]).toMatchObject({ objectives: 'Read IR and ultrasonic sensors', planned_session: 2 });
+    const pyTopic = (await w.admin.put(`/api/syllabus/${w.coursePython}`, { topics: [{ title: 'Variables' }] }), (await w.admin.get(`/api/syllabus/${w.coursePython}`)).body.data.topics[0]);
+    expect((await w.admin.put(`/api/syllabus/${w.courseRobotics}`, { topics: [{ id: pyTopic.id, title: 'Stolen' }] })).status).toBe(400);
+    topics = list;
+  });
+
+  it('a trainer logs the topics, notes and a photo; only the batch\'s own trainers can', async () => {
+    expect((await other.put(`/api/classrooms/${B()}/sessions/${s1}/log`, { topic_ids: [topics[0].id] })).status).toBeGreaterThanOrEqual(403);
+    expect((await teacher.put(`/api/classrooms/${B()}/sessions/${s1}/log`, {})).status).toBe(400);
+    const photo = (await request(app).post('/api/files?name=class.png').set('Authorization', `Bearer ${await login(w.teachers.t1.email)}`).set('Content-Type', 'application/octet-stream').send(PNG)).body.data.id;
+    const r = await teacher.put(`/api/classrooms/${B()}/sessions/${s1}/log`, { topic_ids: [topics[0].id], summary: 'Built a gearbox and tested speeds.', staff_note: 'Two kits short of gears.', photo_file_id: photo });
+    expect(r.status).toBe(200); expect(r.body.data).toMatchObject({ created: true, topics: 1 });
+    expect((await queryOne(`SELECT owner_type, owner_id FROM files WHERE id = $1`, [photo]))).toMatchObject({ owner_type: 'class_log', owner_id: s1 });
+    expect((await queryOne(`SELECT status FROM class_sessions WHERE id = $1`, [s1]))!.status).toBe('completed');
+    const future = (await w.admin.post(`/api/classrooms/${B()}/sessions`, { title: 'Later', starts_at: new Date(Date.now() + 5 * 86400_000).toISOString() })).body.data.id;
+    expect((await teacher.put(`/api/classrooms/${B()}/sessions/${future}/log`, { summary: 'x' })).body.error.code).toBe('NOT_YET');
+    const view = (await teacher.get(`/api/classrooms/${B()}/sessions/${s1}/log`)).body.data;
+    expect(view.log).toMatchObject({ summary: 'Built a gearbox and tested speeds.', staff_note: 'Two kits short of gears.', topic_ids: [topics[0].id] });
+    expect(view.topics.find((t: any) => t.id === topics[0].id).here).toBe(true);
+  });
+
+  it('flags a batch that falls behind the syllabus and tells its trainers once a week', async () => {
+    // 4 classes held, only topic 1 covered: topics 2, 3 and 4 are overdue.
+    let c = await coverage(B());
+    expect(c).toMatchObject({ held: 4, logged: 1, unlogged: 3, total: 4, covered: 1, expected: 4, behind_by: 3, behind: true });
+    expect(c.next_topic!.title).toBe('Sensors');
+    const list = (await w.admin.get('/api/class-log/batches')).body.data;
+    expect(list.find((x: any) => x.batch.id === B())).toMatchObject({ behind: true, behind_by: 3, next_topic: 'Sensors' });
+    expect(await syllabusAlerts()).toBeGreaterThanOrEqual(1);
+    expect((await query(`SELECT 1 FROM notifications WHERE user_id = $1 AND kind = 'syllabus.behind'`, [w.teachers.t1.id])).length).toBe(1);
+    await syllabusAlerts();
+    expect((await query(`SELECT 1 FROM notifications WHERE user_id = $1 AND kind = 'syllabus.behind'`, [w.teachers.t1.id])).length).toBe(1);   // once a week
+    await teacher.put(`/api/classrooms/${B()}/sessions/${s2}/log`, { topic_ids: [topics[1].id, topics[2].id], summary: 'Sensors and a line follower.' });
+    c = await coverage(B());
+    expect(c).toMatchObject({ covered: 3, behind_by: 1, behind: false });
+    // A cover trainer's view: where the batch got to, with the team notes.
+    const cov = (await teacher.get(`/api/classrooms/${B()}/coverage`)).body.data;
+    expect(cov.next_topic.title).toBe('Obstacle robot');
+    expect(cov.recent[0]).toMatchObject({ topics: ['Sensors', 'Line follower'] });
+    expect(cov.recent[1]).toMatchObject({ staff_note: 'Two kits short of gears.', has_photo: true });
+  });
+
+  it('sends "what you missed" once to an absent child\'s family, with what was covered and a make-up link', async () => {
+    await teacher.put(`/api/classrooms/${B()}/sessions/${s3}/attendance`, { entries: [{ learner_id: kidIn.id, status: 'present' }, { learner_id: kidOut.id, status: 'absent' }] });
+    expect((await teacher.post(`/api/classrooms/${B()}/sessions/${s3}/log/missed`)).body.error.code).toBe('NO_LOG');
+    await teacher.put(`/api/classrooms/${B()}/sessions/${s3}/log`, { topic_ids: [topics[3].id], summary: 'Built an obstacle-avoiding robot.' });
+    // Outside the 24-hour window and no e-mail: not reached, and nothing recorded, so it can be tried again.
+    let r = (await teacher.post(`/api/classrooms/${B()}/sessions/${s3}/log/missed`)).body.data;
+    expect(r).toMatchObject({ whatsapp: 0, not_reached: 1 });
+    await w.admin.post(`/api/classrooms/${w.batches.roboA}/sessions`, { title: 'Make-up slot', starts_at: new Date(Date.now() + 2 * 86400_000).toISOString() });   // same course, another batch
+    await exec(`INSERT INTO wa_contacts (org_id, phone, last_in_at) VALUES ($1, $2, NOW(3)) ON DUPLICATE KEY UPDATE last_in_at = NOW(3)`, [w.orgId, `+91${kidOutPhone}`]);
+    r = (await teacher.post(`/api/classrooms/${B()}/sessions/${s3}/log/missed`)).body.data;
+    expect(r).toMatchObject({ whatsapp: 1, not_reached: 0 });
+    const m = sent.filter((x) => x.to === `+91${kidOutPhone}`).at(-1)!.m as any;
+    expect(m.text).toMatch(/Absent missed/); expect(m.text).toMatch(/Obstacle robot/); expect(m.text).toMatch(/obstacle-avoiding/);
+    expect(m.text).not.toMatch(/kits short/);                            // the team note never goes to families
+    expect(m.text).toMatch(/make-up class here: http/);
+    r = (await teacher.post(`/api/classrooms/${B()}/sessions/${s3}/log/missed`)).body.data;
+    expect(r).toMatchObject({ whatsapp: 0, already: 1 });
+    expect(sent.filter((x) => x.to === `+91${kidIn.mobile ?? 'none'}`).length).toBe(0);
+  });
+
+  it('shows the family what each class covered, with the photo, and staff see it on the learner', async () => {
+    const parent = await queryOne(`SELECT pa.id FROM parents pa JOIN learner_parents lp ON lp.parent_id = pa.id WHERE lp.learner_id = $1`, [kidOut.id]);
+    const url = (await w.admin.get(`/api/family/parents/${parent!.id}/home-link`)).body.data.url as string;
+    const token = url.split('/home/')[1];
+    const home = (await request(app).get(`/api/public/home/${token}`)).body.data;
+    const kid = home.children.find((k: any) => k.id === kidOut.id);
+    expect(kid.class_log[0]).toMatchObject({ topics: ['Obstacle robot'], was_there: false });
+    expect(JSON.stringify(kid.class_log)).not.toMatch(/kits short/);
+    const withPhoto = kid.class_log.find((x: any) => x.has_photo);
+    const img = await request(app).get(`/api/public/home/${token}/class-photo/${withPhoto.session_id}`);
+    expect(img.status).toBe(200); expect(img.headers['content-type']).toMatch(/image\/png/);
+    const stranger = await newLearner(w, { full_name: 'Other Batch Kid', parent: { full_name: 'Other Parent', mobile: mobile() }, batch_ids: [w.batches.pyB] });
+    const sp = await queryOne(`SELECT pa.id FROM parents pa JOIN learner_parents lp ON lp.parent_id = pa.id WHERE lp.learner_id = $1`, [stranger.id]);
+    const t2 = ((await w.admin.get(`/api/family/parents/${sp!.id}/home-link`)).body.data.url as string).split('/home/')[1];
+    expect((await request(app).get(`/api/public/home/${t2}/class-photo/${withPhoto.session_id}`)).status).toBe(404);
+    const staff = (await w.admin.get(`/api/class-log/learners/${kidIn.id}`)).body.data;
+    expect(staff.find((x: any) => x.session_id === s3)).toMatchObject({ my_status: 'present', topics: ['Obstacle robot'] });
+    expect(staff.some((x: any) => x.staff_note === 'Two kits short of gears.')).toBe(true);
   });
 });

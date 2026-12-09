@@ -4,6 +4,7 @@ import { api, qs } from '../api';
 import { cap, fmtDateTime } from '../format';
 import { Async, Badge, Empty, Field, Modal, Stat, useAction, useFetch } from '../components/ui';
 import { BarRow } from '../components/Charts';
+import { ClassLogModal, CoveragePanel } from '../components/ClassLog';
 
 const TONE: Record<string, string> = { present: 'ok', late: 'warn', absent: 'bad', excused: 'info', scheduled: '', started: 'info', completed: 'ok', cancelled: 'bad' };
 const STATUSES = ['present', 'late', 'absent', 'excused'] as const;
@@ -57,6 +58,7 @@ export default function RoomAttendance({ room }: { room: any }) {
   const q = useFetch(() => api.get(`/api/classrooms/${room.id}/sessions`), [room.id]);
   const zoom = useFetch(() => (room.can_manage ? api.get('/api/live/status').then((r) => r.data) : Promise.resolve(null)), [room.id]);
   const [liveFor, setLiveFor] = useState<any>(null); const [recFor, setRecFor] = useState<any>(null);
+  const [logFor, setLogFor] = useState<string | null>(null); const [logV, setLogV] = useState(0);
   const { run } = useAction();
   const canEdit = room.can_manage && room.writable;
   const setStatus = (id: string, status: string) => { const cancel_reason = status === 'cancelled' ? prompt('Reason for cancelling (shown to learners and parents):') : undefined; if (status === 'cancelled' && cancel_reason === null) return;
@@ -67,6 +69,7 @@ export default function RoomAttendance({ room }: { room: any }) {
         {canEdit && <><button className="btn primary" onClick={() => setForm('one')}><Icon name="plus" size={15} /> Schedule a class</button><button className="btn" onClick={() => setForm('gen')}>Generate from batch schedule</button></>}
         <button className="btn" onClick={() => setReport(true)}>Attendance report</button></div>}
       {!room.can_manage && <AttendanceSummary />}
+      {room.can_manage && <CoveragePanel batchId={room.id} version={logV} />}
       <Async q={q as any}>{(d: any) => d.data.length ? (
         <div className="card"><div className="card-head"><h2>Classes</h2></div>{d.data.map((s: any) => (
           <div key={s.id} className="m-card" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
@@ -81,6 +84,7 @@ export default function RoomAttendance({ room }: { room: any }) {
               {s.has_zoom && ['scheduled', 'started'].includes(s.status) && <button className="btn sm primary" onClick={() => run(async () => { const r = await api.post(`/api/live/sessions/${s.id}/start-link`); window.open(r.data.start_url, '_blank', 'noopener'); })}>Start on Zoom</button>}
               {s.has_zoom && <button className="btn sm" onClick={() => setLiveFor(s)}>Zoom attendance</button>}
               {canEdit && s.has_zoom && s.status === 'scheduled' && !s.live && <button className="btn ghost sm" onClick={() => { if (confirm('Remove the Zoom meeting from this class?')) run(async () => { await api.del(`/api/live/sessions/${s.id}/meeting`); q.reload(); }, 'Zoom meeting removed'); }}>Remove Zoom</button>}
+              {s.status !== 'cancelled' && new Date(s.starts_at).getTime() < Date.now() + 3600_000 && <button className={`btn sm${s.logged ? '' : ' primary'}`} onClick={() => setLogFor(s.id)}>{s.logged ? '📘 Class log' : '📘 Log this class'}</button>}
               {s.status !== 'cancelled' && <button className="btn sm" onClick={() => setSheet(s.id)}>{s.marked ? `Attendance (${s.marked})` : 'Mark attendance'}</button>}
               {canEdit && s.status === 'scheduled' && <button className="btn ghost sm" onClick={() => setStatus(s.id, 'started')}>Start</button>}
               {canEdit && ['scheduled', 'started'].includes(s.status) && <button className="btn ghost sm danger" onClick={() => setStatus(s.id, 'cancelled')}>Cancel</button>}
@@ -94,6 +98,7 @@ export default function RoomAttendance({ room }: { room: any }) {
       {report && <ReportModal room={room} onClose={() => setReport(false)} />}
       {liveFor && <LiveModal s={liveFor} onClose={() => setLiveFor(null)} onDone={q.reload} />}
       {recFor && <RecordingsModal s={recFor} onClose={() => setRecFor(null)} />}
+      {logFor && <ClassLogModal batchId={room.id} sessionId={logFor} onClose={() => setLogFor(null)} onDone={() => { q.reload(); setLogV((v) => v + 1); }} />}
     </div>
   );
 }

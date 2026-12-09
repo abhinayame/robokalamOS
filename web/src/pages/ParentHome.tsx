@@ -39,6 +39,11 @@ export default function ParentHome() {
             <p className="rkl-big">{k.attendance.total ? `${k.attendance.present} of ${k.attendance.total}` : '—'}<small> classes in the last 30 days</small></p>
             <ul className="rkl-list">{k.attendance.recent.map((a: any, i: number) => <li key={i}><span>{ST[a.status]?.[0]} {when(a.starts_at)}</span><span className="rkl-muted">{ST[a.status]?.[1]}</span></li>)}</ul>
           </section>
+          {k.class_log?.length > 0 && <section className="rkl-card"><h3>📘 What was taught</h3>
+            <ul className="rkl-list rkl-classlog">{k.class_log.map((c: any) => <li key={c.session_id}><div><b>{when(c.starts_at)}</b>{c.was_there === false && <span className="rkl-bad"> · missed</span>}
+              {c.topics.length > 0 && <div>{c.topics.join(' · ')}</div>}{c.summary && <div className="rkl-muted">{c.summary}</div>}</div>
+              {c.has_photo && <a href={`${base}/class-photo/${c.session_id}`} target="_blank" rel="noreferrer noopener"><img src={`${base}/class-photo/${c.session_id}`} alt="From the class" loading="lazy" /></a>}</li>)}</ul>
+          </section>}
           <section className="rkl-card"><h3>💰 Fees</h3>
             {!k.fees.total ? <p>✅ Nothing due right now.</p> : <>
               <p className="rkl-big">{rupee(k.fees.total)}<small> due{k.fees.overdue ? ` · ${rupee(k.fees.overdue)} overdue` : ''}</small></p>

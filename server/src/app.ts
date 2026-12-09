@@ -25,6 +25,7 @@ import { assessmentRouter, scoresRouter } from './modules/assessment/routes.js';
 import { quizzesRouter } from './modules/assessment/quizzes.js';
 import gamificationRoutes from './modules/gamification/routes.js';
 import { attendanceRouter, sessionsRouter } from './modules/attendance/routes.js';
+import { classLogAdmin, classLogRouter, syllabusRouter } from './modules/attendance/classlog.js';
 import notificationRoutes from './modules/notifications/routes.js';
 import portalRoutes from './modules/portal/routes.js';
 import analyticsRoutes from './modules/analytics/routes.js';
@@ -184,6 +185,9 @@ export function createApp() {
   app.use('/api/dashboard', dashboardRoutes);
   app.use('/api/classrooms', assessmentRouter);       // before classroomRoutes: its catch-all '/' mount must not shadow these
   app.use('/api/classrooms', sessionsRouter);
+  app.use('/api/classrooms', classLogRouter);         // Phase 46: what was taught in each class
+  app.use('/api/syllabus', syllabusRouter);
+  app.use('/api/class-log', classLogAdmin);
   app.use('/api/classrooms', classroomRoutes);
   app.use('/api/attendance', attendanceRouter);
   app.use('/api/notifications', notificationRoutes);
