@@ -10,6 +10,7 @@ import { AdmitModal } from '../components/Admit';
 import { Journey } from '../components/Journey';
 import { CertificateList } from './MyCertificates';
 import { Async, Avatar, Badge, Empty, Field, Modal, PageHead, Pager, StatusBadge, Tabs, fieldErrors, useAction, useFetch, useToast } from '../components/ui';
+import { LearnerClassLog } from '../components/ClassLog';
 import { AwardBadgeModal, AwardXpModal, BadgeWall, XpCard, XpHistory } from '../components/Gamify';
 import LearnerCrm from '../components/LearnerCrm';
 import { TagEditor } from '../components/Crm';
@@ -17,9 +18,9 @@ import { AttendanceSummary } from './Attendance';
 import { LearnerAnalytics } from '../components/Analytics';
 import { ScoreList } from './Grades';
 import { AssignmentList } from './MyAssignments';
-import { cap, fmtDate, fmtDateTime, fmtMobile, fmtSchedule } from '../format';
+import { GRADE_OPTIONS, cap, fmtDate, fmtDateTime, fmtMobile, fmtSchedule, gradeLabel } from '../format';
 
-type Tab = 'overview' | 'personal' | 'parents' | 'batches' | 'courses' | 'assignments' | 'performance' | 'achievements' | 'attendance' | 'analytics' | 'crm' | 'messages' | 'fees' | 'journey' | 'certificates' | 'report' | 'portfolio' | 'timeline';
+type Tab = 'classlog' | 'overview' | 'personal' | 'parents' | 'batches' | 'courses' | 'assignments' | 'performance' | 'achievements' | 'attendance' | 'analytics' | 'crm' | 'messages' | 'fees' | 'journey' | 'certificates' | 'report' | 'portfolio' | 'timeline';
 
 export default function Learner360() {
   const { id } = useParams();
@@ -52,7 +53,7 @@ export default function Learner360() {
           <div className="card card-pad row wrap profile-head" style={{ marginBottom: 16 }}>
             <Avatar name={l.full_name} url={l.photo_url} lg />
             <div className="grow info" style={{ minWidth: 220 }}><div className="row wrap"><h2>{l.full_name}</h2><StatusBadge s={l.status} />{l.has_login && <Badge tone="info">Has login</Badge>}</div>
-              <div className="muted">{fmtMobile(l.mobile)} · {l.email ?? 'No email'} · {l.school ?? 'School not set'}{l.location ? ` · ${l.location}` : ''}</div>
+              <div className="muted">{fmtMobile(l.mobile)} · {l.email ?? 'No email'} · {l.school ?? 'School not set'}{l.grade != null ? ` · ${gradeLabel(l.grade)}` : ''}{l.location ? ` · ${l.location}` : ''}</div>
               <div className="muted small">Member since {fmtDate(l.enrolled_on)}{l.branch ? ` · ${l.branch.name}` : ''}</div></div>
             <div className="row stats" style={{ gap: 20 }}>
               <div><div className="muted small">Active batches</div><b style={{ fontSize: 22 }}>{l.stats.active_batches}</b></div>
@@ -63,20 +64,22 @@ export default function Learner360() {
           {l.tags && <div className="card card-pad"><TagEditor learnerId={l.id} tags={l.tags} onChange={q.reload} /></div>}
           <Tabs value={tab} onChange={setTab} tabs={[
             { id: 'overview', label: 'Overview' }, { id: 'personal', label: 'Personal information' }, { id: 'parents', label: 'Parents', badge: l.parents.length },
-            { id: 'batches', label: 'Batches', badge: l.stats.total_batches }, { id: 'courses', label: 'Courses', badge: courses.length }, ...(can('classroom:read') ? [{ id: 'assignments' as Tab, label: 'Assignments' }, { id: 'performance' as Tab, label: 'Performance' }] : []), ...(can('gamification:read') ? [{ id: 'achievements' as Tab, label: 'Achievements' }] : []), ...(can('fee:read') ? [{ id: 'fees' as Tab, label: 'Fees' }, { id: 'journey' as Tab, label: 'Journey' }] : []), ...(can('classroom:read') ? [{ id: 'report' as Tab, label: 'Progress report' }, { id: 'portfolio' as Tab, label: 'Portfolio' }] : []), ...(can('cert:read') ? [{ id: 'certificates' as Tab, label: 'Certificates' }] : []), ...(can('crm:read') ? [{ id: 'crm' as Tab, label: 'CRM' }] : []), ...(can('comms:read') ? [{ id: 'messages' as Tab, label: 'Messages' }] : []), ...(can('attendance:read') ? [{ id: 'attendance' as Tab, label: 'Attendance' }, { id: 'analytics' as Tab, label: 'Analytics' }] : []), { id: 'timeline', label: 'Activity timeline' },
+            { id: 'batches', label: 'Batches', badge: l.stats.total_batches }, { id: 'courses', label: 'Courses', badge: courses.length }, ...(can('classroom:read') ? [{ id: 'assignments' as Tab, label: 'Assignments' }, { id: 'performance' as Tab, label: 'Performance' }] : []), ...(can('gamification:read') ? [{ id: 'achievements' as Tab, label: 'Achievements' }] : []), ...(can('fee:read') ? [{ id: 'fees' as Tab, label: 'Fees' }, { id: 'journey' as Tab, label: 'Journey' }] : []), ...(can('classroom:read') ? [{ id: 'report' as Tab, label: 'Progress report' }, { id: 'portfolio' as Tab, label: 'Portfolio' }] : []), ...(can('cert:read') ? [{ id: 'certificates' as Tab, label: 'Certificates' }] : []), ...(can('crm:read') ? [{ id: 'crm' as Tab, label: 'CRM' }] : []), ...(can('comms:read') ? [{ id: 'messages' as Tab, label: 'Messages' }] : []), ...(staff ? [{ id: 'classlog' as Tab, label: 'Class log' }] : []), ...(can('attendance:read') ? [{ id: 'attendance' as Tab, label: 'Attendance' }, { id: 'analytics' as Tab, label: 'Analytics' }] : []), { id: 'timeline', label: 'Activity timeline' },
           ]} />
 
           {tab === 'overview' && (
             <div className="grid cols-2">
               <div className="card"><div className="card-head"><h2>Currently learning</h2></div>
                 {!active.length ? <Empty icon="🗂️" title="Not in any batch" action={can('batch:enroll') && !archived ? <button className="btn primary" onClick={() => setModal('enroll')}>Add to a batch</button> : undefined}>{archived ? 'Archived learners are removed from all batches.' : 'Add this learner to a batch to start their journey.'}</Empty>
-                  : active.map((m: any) => <BatchRow key={m.membership_id} m={m} />)}</div>
+                  : active.map((m: any) => <BatchRow key={m.membership_id} m={m} />)}
+                {staff && l.suggested_courses?.length > 0 && <div className="card-pad" style={{ borderTop: '1px solid var(--line)' }}><b className="small">Courses for {gradeLabel(l.grade)}</b>
+                  <div className="chips" style={{ marginTop: 6 }}>{l.suggested_courses.map((c: any) => <Badge key={c.id} tone="info">{c.name}{c.open_batches ? ` · ${c.open_batches} batch${c.open_batches === 1 ? '' : 'es'} open` : ' · no batch open'}</Badge>)}</div></div>}</div>
               <div className="card"><div className="card-head"><h2>Recent activity</h2><button className="btn sm ghost" onClick={() => setTab('timeline')}>View all</button></div><div className="card-pad"><Timeline learnerId={l.id} pageSize={6} compact /></div></div>
             </div>)}
 
           {tab === 'personal' && <div className="card card-pad"><dl className="kv">
             <dt>Learner ID</dt><dd className="mono">{l.learner_code}</dd><dt>Full name</dt><dd>{l.full_name}</dd><dt>Mobile</dt><dd>{fmtMobile(l.mobile)}</dd><dt>Email</dt><dd>{l.email ?? '—'}</dd>
-            <dt>Date of birth</dt><dd>{fmtDate(l.date_of_birth)}</dd><dt>Gender</dt><dd>{l.gender ? cap(l.gender) : '—'}</dd><dt>School</dt><dd>{l.school ?? '—'}</dd><dt>Location</dt><dd>{l.location ?? '—'}</dd>
+            <dt>Date of birth</dt><dd>{fmtDate(l.date_of_birth)}</dd><dt>Gender</dt><dd>{l.gender ? cap(l.gender) : '—'}</dd><dt>School</dt><dd>{l.school ?? '—'}</dd><dt>Grade</dt><dd>{gradeLabel(l.grade)}{l.grade_as_of ? <span className="muted small"> · since {fmtDate(l.grade_as_of)}</span> : null}</dd><dt>Location</dt><dd>{l.location ?? '—'}</dd>
             <dt>Branch</dt><dd>{l.branch?.name ?? '—'}</dd><dt>Enrolment date</dt><dd>{fmtDate(l.enrolled_on)}</dd><dt>Status</dt><dd><StatusBadge s={l.status} /></dd>
             {l.login && <><dt>Portal login</dt><dd>{l.login.email} · last seen {fmtDateTime(l.login.last_login_at)}</dd></>}
           </dl></div>}
@@ -107,6 +110,7 @@ export default function Learner360() {
           {tab === 'fees' && <FeeLedger learnerId={l.id} learnerName={l.full_name} staff={{ record: can('payment:record'), manage: can('fee:manage'), refund: can('payment:refund'), discount: can('fee:discount'), edit: can('payment:edit') }} />}
           {tab === 'report' && <div className="stack"><Field label="Month"><input className="input" type="month" value={reportMonth} onChange={(e) => e.target.value && setReportMonth(e.target.value)} /></Field><ReportView learnerId={l.id} month={reportMonth} /></div>}
           {tab === 'portfolio' && <PortfolioGrid learnerId={l.id} />}
+          {tab === 'classlog' && <LearnerClassLog learnerId={l.id} />}
           {tab === 'certificates' && <LearnerCertificates learnerId={l.id} />}
           {tab === 'attendance' && <AttendanceSummary learnerId={l.id} />}
           {tab === 'analytics' && <LearnerAnalytics learnerId={l.id} />}
@@ -144,13 +148,13 @@ function Timeline({ learnerId, pageSize = 20, compact }: { learnerId: string; pa
 
 function EditLearner({ l, onClose, onDone }: { l: any; onClose: () => void; onDone: () => void }) {
   const { can } = useAuth();
-  const [v, setV] = useState({ full_name: l.full_name, mobile: l.mobile ?? '', email: l.email ?? '', school: l.school ?? '', location: l.location ?? '', date_of_birth: l.date_of_birth ?? '', gender: l.gender ?? '', status: l.status });
+  const [v, setV] = useState({ full_name: l.full_name, mobile: l.mobile ?? '', email: l.email ?? '', school: l.school ?? '', grade: l.grade == null ? '' : String(l.grade), location: l.location ?? '', date_of_birth: l.date_of_birth ?? '', gender: l.gender ?? '', status: l.status });
   const [errs, setErrs] = useState<Record<string, string>>({});
   const { busy, run } = useAction();
   const set = (k: string) => (e: any) => setV({ ...v, [k]: e.target.value });
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setErrs({});
-    try { await api.patch(`/api/learners/${l.id}`, { ...v, mobile: v.mobile || null, email: v.email || null, school: v.school || null, location: v.location || null, date_of_birth: v.date_of_birth || null, gender: v.gender || null }); onDone(); }
+    try { await api.patch(`/api/learners/${l.id}`, { ...v, mobile: v.mobile || null, email: v.email || null, school: v.school || null, location: v.location || null, date_of_birth: v.date_of_birth || null, gender: v.gender || null, grade: v.grade === '' ? null : Number(v.grade) }); onDone(); }
     catch (err: any) { const fe = fieldErrors(err); setErrs(fe); if (!Object.keys(fe).length) run(() => Promise.reject(err)); }
   }
   return <Modal title="Edit profile" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="edit-l" disabled={busy}>Save changes</button></>}>
@@ -160,6 +164,7 @@ function EditLearner({ l, onClose, onDone }: { l: any; onClose: () => void; onDo
       <Field label="Email" error={errs.email}><input className="input" type="email" value={v.email} onChange={set('email')} /></Field>
       <Field label="Date of birth"><input className="input" type="date" value={v.date_of_birth} onChange={set('date_of_birth')} /></Field>
       <Field label="School"><input className="input" value={v.school} onChange={set('school')} /></Field>
+      <Field label="Grade at school" error={errs.grade}><select className="select" value={v.grade} onChange={set('grade')}><option value="">Not known</option>{GRADE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
       <Field label="Location"><input className="input" value={v.location} onChange={set('location')} /></Field>
       <Field label="Gender"><select className="select" value={v.gender} onChange={set('gender')}><option value="">Not specified</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option><option value="undisclosed">Prefer not to say</option></select></Field>
       {can('learner:update') && <Field label="Status"><select className="select" value={v.status} onChange={set('status')}><option value="active">Active</option><option value="inactive">Inactive</option></select></Field>}

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { exec, newId, query, queryOne, tx } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
+import { forgetOrg } from '../../lib/auth-cache.js';
 import { conflict, notFound, badRequest } from '../../lib/errors.js';
 import { ok, paging, parse, uuid, wrap } from '../../lib/http.js';
 import { generatePassword, hashPassword, passwordProblem } from '../../lib/security.js';
@@ -122,6 +123,7 @@ router.patch('/:id/status', requireSuperAdmin, wrap(async (req, res) => {
   const id = parse(uuid, req.params.id);
   const { status } = parse(z.object({ status: z.enum(['active', 'suspended', 'archived']) }), req.body);
   const upd = await exec(`UPDATE organizations SET status = $2 WHERE id = $1 AND deleted_at IS NULL`, [id, status]);
+  forgetOrg(id);
   if (!upd.affectedRows && !(await queryOne(`SELECT 1 FROM organizations WHERE id = $1 AND deleted_at IS NULL`, [id]))) throw notFound('Organization');
   const row = { id, status };
   await audit({ orgId: id, actor: req.user, action: 'organization.status_changed', entityType: 'organization', entityId: id, next: { status }, req });

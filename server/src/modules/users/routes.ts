@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { Params, exec, newId, query, queryOne, tx } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
+import { forgetUser } from '../../lib/auth-cache.js';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors.js';
 import { ok, paging, parse, uuid, wrap } from '../../lib/http.js';
 import { normalizeMobile } from '../../lib/phone.js';
@@ -181,6 +182,7 @@ router.patch('/users/:id', requirePerm('user:manage'), wrap(async (req, res) => 
     await audit({ orgId: orgIdOf(req), actor: req.user, action: 'user.updated', entityType: 'user', entityId: id, previous: prev, next: r, req }, db);
     return r;
   });
+  forgetUser(id);
   ok(res, row);
 }));
 
@@ -205,6 +207,7 @@ router.put('/users/:id/roles', requirePerm('user:manage'), wrap(async (req, res)
     await audit({ orgId: orgIdOf(req), actor: req.user, action: 'permission.changed', entityType: 'user', entityId: id, previous: prev, next: roles, req }, db);
     return roles;
   });
+  forgetUser(id);
   ok(res, { id, roles: result });
 }));
 
@@ -218,6 +221,7 @@ router.post('/users/:id/reset-password', requirePerm('user:manage'), wrap(async 
     await exec(`UPDATE auth_sessions SET revoked_at = NOW(3) WHERE user_id = $1 AND revoked_at IS NULL`, [id], db);
     await audit({ orgId: orgIdOf(req), actor: req.user, action: 'user.password_reset', entityType: 'user', entityId: id, req }, db);
   });
+  forgetUser(id);
   ok(res, { id, temporary_password: pw });
 }));
 

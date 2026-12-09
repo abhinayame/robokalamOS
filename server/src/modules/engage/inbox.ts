@@ -140,7 +140,10 @@ inboxRouter.post('/inbox/:phone/media', manage, limit('inbox media', 60), expres
   const up = await uploadMedia(creds, data, k.mime, name); if (!up.ok) throw conflict(`WhatsApp did not accept the file: ${up.error}`, 'UPLOAD_FAILED');
   const r = await sendRaw(creds, phone, { type: k.kind, [k.kind]: { id: up.id, ...(caption && k.kind !== 'audio' ? { caption } : {}), ...(k.kind === 'document' ? { filename: name } : {}) } });
   const mediaId = newId();
-  await exec(`INSERT INTO wa_media (id, org_id, phone, kind, mime_type, size_bytes, file_name, data, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'stored')`, [mediaId, orgId, phone, k.kind, k.mime, data.length, name, data]);
+  const { placeBytes } = await import('../files/store.js');
+  let at: { data: Buffer | null; storage: string; storage_key: string | null } = { data, storage: 'db', storage_key: null };
+  try { at = await placeBytes(orgId, 'wa_media', mediaId, data, k.mime); } catch { /* bucket unreachable: keep the bytes in the database */ }
+  await exec(`INSERT INTO wa_media (id, org_id, phone, kind, mime_type, size_bytes, file_name, data, storage, storage_key, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'stored')`, [mediaId, orgId, phone, k.kind, k.mime, data.length, name, at.data, at.storage, at.storage_key]);
   await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, by_user_id, media_id, connection_id, provider_message_id, status, status_at, error) VALUES ($1,$2,'out',$3,$4,$5,$6,$7,$8,NOW(3),$9)`,
     [orgId, phone, caption || `📎 ${name}`, req.user!.id, mediaId, creds.id || null, r.ok ? r.providerId : null, r.ok ? 'sent' : 'failed', r.ok ? null : `${r.code}: ${r.message}`.slice(0, 300)]);
   publish(orgId, { type: 'message', phone, by: req.user!.id, detail: 'out' });

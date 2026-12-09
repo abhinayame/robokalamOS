@@ -56,8 +56,8 @@ router.post('/', requireAnyPerm('classroom:interact', 'portfolio:review'), limit
     if (b.batch_id && !(await queryOne(`SELECT 1 FROM learner_batch_memberships WHERE learner_id = $1 AND batch_id = $2`, [l.id, b.batch_id], db))) throw badRequest('That batch does not include this learner.');
     if (b.file_ids.length) {
       const fp = new Params();
-      const bad = await query(`SELECT id FROM files WHERE id IN ${fp.in(b.file_ids)} AND org_id = ${fp.add(orgId)} AND mime_type NOT LIKE 'image/%' AND mime_type <> 'application/pdf'`, fp.values, db);
-      if (bad.length) throw badRequest('Portfolio files must be pictures or a PDF.', [{ field: 'file_ids', message: 'Use JPG, PNG, GIF, WebP or PDF files.' }]);
+      const bad = await query(`SELECT id FROM files WHERE id IN ${fp.in(b.file_ids)} AND org_id = ${fp.add(orgId)} AND ((mime_type NOT LIKE 'image/%' AND mime_type <> 'application/pdf' AND mime_type NOT LIKE 'video/%') OR upload_status <> 'ready')`, fp.values, db);
+      if (bad.length) throw badRequest('Portfolio files must be pictures, a PDF or a finished video upload.', [{ field: 'file_ids', message: 'Use JPG, PNG, GIF, WebP, PDF, MP4, MOV or WebM files.' }]);
     }
     await exec(`INSERT INTO portfolio_items (id, org_id, learner_id, batch_id, title, description, video_url, status, submitted_by, reviewed_by, reviewed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [id, orgId, l.id, b.batch_id ?? null, b.title, b.description ?? null, b.video_url ?? null, status, req.user!.id, reviewer ? req.user!.id : null, reviewer ? new Date() : null], db);

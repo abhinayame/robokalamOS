@@ -87,6 +87,19 @@ const schema = z.object({
   SAAS_RAZORPAY_WEBHOOK_SECRET: z.preprocess(blank, z.string().min(8, 'must be at least 8 characters').optional()),
   METRICS_TOKEN: z.preprocess(blank, z.string().min(24, 'must be at least 24 characters').optional()),
   WA_MEDIA_MAX_MB: z.coerce.number().int().min(1).max(64).default(16),
+  // File storage (Phase 46). Without these, uploads stay in the database as before. With them, new uploads go to an S3-compatible bucket
+  // (Cloudflare R2, AWS S3, Backblaze B2, Wasabi…) and robot videos become possible. Backend only: the keys never reach the browser.
+  STORAGE_S3_ENDPOINT: z.preprocess(blank, z.string().url().optional()),           // e.g. https://<account>.r2.cloudflarestorage.com or https://s3.ap-south-1.amazonaws.com
+  STORAGE_S3_BUCKET: z.preprocess(blank, z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, 'must be a valid bucket name').optional()),
+  STORAGE_S3_REGION: z.preprocess(blank, z.string().max(40).default('auto')),
+  STORAGE_S3_ACCESS_KEY_ID: z.preprocess(blank, z.string().min(8).optional()),
+  STORAGE_S3_SECRET_ACCESS_KEY: z.preprocess(blank, z.string().min(16).optional()),
+  STORAGE_S3_PATH_STYLE: z.enum(['true', 'false']).default('true'),
+  // Cloudflare R2 shortcut: with the account ID set and STORAGE_S3_ENDPOINT empty, the endpoint is https://<id>.r2.cloudflarestorage.com
+  // (or <id>.eu.… / <id>.fedramp.… for a bucket created in that jurisdiction). Region stays 'auto'.
+  STORAGE_R2_ACCOUNT_ID: z.preprocess(blank, z.string().regex(/^[0-9a-f]{32}$/, 'must be the 32-character Cloudflare account ID').optional()),
+  STORAGE_R2_JURISDICTION: z.enum(['default', 'eu', 'fedramp']).default('default'),
+  VIDEO_MAX_MB: z.coerce.number().int().min(5).max(1024).default(200),
   // Zoom (Server-to-Server OAuth app): creates meetings and receives join/leave/recording webhooks. Backend only.
   ZOOM_ACCOUNT_ID: z.preprocess(blank, z.string().optional()),
   ZOOM_CLIENT_ID: z.preprocess(blank, z.string().optional()),
@@ -112,6 +125,8 @@ const schema = z.object({
   APP_URL: z.preprocess(blank, z.string().url().optional()),
   // Daily-ish clean-up of expired sessions, unattached uploads and old webhook payloads (see modules/system/maintenance.ts).
   MAINTENANCE: z.enum(['true', 'false']).default('true'),
+  // Phase 46: how long a signed-in caller is remembered between requests on one server (0 = check the database every time).
+  AUTH_CACHE_SECONDS: z.coerce.number().int().min(0).max(60).default(10),
   COMMS_WORKER: z.enum(['true', 'false']).default('true'),
   // Automatic reminders (fee due/overdue, class, absence) are queued by a pass every 5 minutes inside the comms worker.
   REMINDERS: z.enum(['true', 'false']).default('true'),

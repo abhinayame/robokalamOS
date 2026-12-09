@@ -13,7 +13,7 @@ const code = z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,19}$/,
 const status = z.enum(['active', 'inactive', 'archived']);
 
 function crud(table: 'branches' | 'programs' | 'courses', label: string, extra: {
-  cols: string[]; create: z.ZodObject<any>; update: z.ZodObject<any>; select: string; joins?: string;
+  cols: string[]; create: z.ZodType<any>; update: z.ZodObject<any>; select: string; joins?: string;
 }) {
   const base = router;
   const path = `/${table}`;
@@ -81,10 +81,12 @@ crud('programs', 'program', {
   select: 't.id, t.name, t.code, t.description, t.status',
 });
 crud('courses', 'course', {
-  cols: ['program_id', 'name', 'code', 'description', 'level_no'],
-  create: z.object({ program_id: uuid, name: z.string().trim().min(2).max(120), code, description: z.string().trim().max(1000).optional(), level_no: z.number().int().min(1).max(50).nullish() }),
-  update: z.object({ name: z.string().trim().min(2).max(120).optional(), description: z.string().trim().max(1000).optional(), status: status.optional(), level_no: z.number().int().min(1).max(50).nullish() }),
-  select: 't.id, t.name, t.code, t.description, t.status, t.program_id, t.level_no, p.name AS program_name',
+  cols: ['program_id', 'name', 'code', 'description', 'level_no', 'grade_min', 'grade_max'],
+  create: z.object({ program_id: uuid, name: z.string().trim().min(2).max(120), code, description: z.string().trim().max(1000).optional(), level_no: z.number().int().min(1).max(50).nullish(),
+    grade_min: z.number().int().min(0).max(12).nullish(), grade_max: z.number().int().min(0).max(12).nullish() }).refine((b) => b.grade_min == null || b.grade_max == null || b.grade_min <= b.grade_max, { message: 'The lowest grade must not be above the highest.', path: ['grade_max'] }),
+  update: z.object({ name: z.string().trim().min(2).max(120).optional(), description: z.string().trim().max(1000).optional(), status: status.optional(), level_no: z.number().int().min(1).max(50).nullish(),
+    grade_min: z.number().int().min(0).max(12).nullish(), grade_max: z.number().int().min(0).max(12).nullish() }),
+  select: 't.id, t.name, t.code, t.description, t.status, t.program_id, t.level_no, t.grade_min, t.grade_max, p.name AS program_name',
   joins: 'JOIN programs p ON p.id = t.program_id',
 });
 

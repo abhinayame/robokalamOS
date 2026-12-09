@@ -156,8 +156,12 @@ eventsRouter.post('/:id/teams', manage, wrap(async (req, res) => {
   const b = parse(z.object({ name: z.string().trim().min(2, 'Name the team.').max(120), learner_ids: z.array(uuid).min(1, 'Add at least one child.').max(10), pay_link: z.boolean().default(false),
     contact_name: z.string().trim().max(160).nullish(), contact_phone: z.string().trim().max(20).nullish(), contact_email: z.string().trim().email().max(190).nullish() }), req.body);
   const pp = new Params();
-  const found = await query(`SELECT id FROM learners WHERE org_id = ${pp.add(orgId)} AND deleted_at IS NULL AND id IN ${pp.in(b.learner_ids)}`, pp.values);
+  const found = await query(`SELECT id, full_name, grade FROM learners WHERE org_id = ${pp.add(orgId)} AND deleted_at IS NULL AND id IN ${pp.in(b.learner_ids)}`, pp.values);
   if (found.length !== new Set(b.learner_ids).size) throw badRequest('One of the children was not found.', [{ field: 'members', message: 'Check the list.' }]);
+  // Phase 46: the learner's school grade is checked against the event's grade range (children with no grade recorded are let through).
+  const ev = await queryOne(`SELECT grade_min, grade_max FROM comp_events WHERE id = $1 AND org_id = $2`, [id, orgId]);
+  const outside = ev ? found.filter((l: any) => l.grade != null && ((ev.grade_min != null && l.grade < ev.grade_min) || (ev.grade_max != null && l.grade > ev.grade_max))) : [];
+  if (outside.length) throw badRequest(`${outside.map((l: any) => l.full_name).join(', ')} ${outside.length > 1 ? 'are' : 'is'} outside this event's grades.`, [{ field: 'members', message: 'Grade outside the range.' }]);
   const phone = b.contact_phone ? normalizeMobile(b.contact_phone) : null;
   if (b.pay_link && !paymentsConfigured()) throw conflict('Online payments are not set up.', 'PAYMENTS_OFF');
   const t = await tx(async (db) => registerTeam(db, await eventOf(orgId, id, db, true), { name: b.name, learnerIds: b.learner_ids, contact: { name: b.contact_name ?? null, phone, email: b.contact_email ?? null }, via: 'staff', payNow: b.pay_link }));

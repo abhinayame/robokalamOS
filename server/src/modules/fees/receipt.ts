@@ -5,6 +5,7 @@ import PDFDocument from 'pdfkit';
 import { query, queryOne, type Db } from '../../db/pool.js';
 import { notFound } from '../../lib/errors.js';
 import { fromPaise, rupees, toPaise } from './money.js';
+import { withBytes } from '../files/store.js';
 
 /**
  * Receipt designs. Three looks: a formal bordered "classic" page, a "modern" page with a colour header and a big amount, and a narrow "slip"
@@ -51,7 +52,7 @@ export async function loadReceiptData(orgId: string, paymentId: string, db?: Db)
   const o = await queryOne(`SELECT name, brand_app_name, brand_color, brand_logo_file_id, receipt_template, receipt_address, receipt_tax_id, receipt_header, receipt_footer, receipt_signatory, receipt_signatory_title, receipt_accent, receipt_show_logo FROM organizations WHERE id = $1`, [orgId], db);
   let logo: Buffer | null = null;
   if (o?.receipt_show_logo && o.brand_logo_file_id) {
-    const f = await queryOne(`SELECT data, mime_type FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [o.brand_logo_file_id, orgId], db);
+    const f = await withBytes(await queryOne(`SELECT data, storage_key, mime_type FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [o.brand_logo_file_id, orgId], db));
     if (f && /^image\/(png|jpeg)$/.test(f.mime_type)) logo = f.data as Buffer;
   }
   const parent = await queryOne(`SELECT pa.full_name FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id AND pa.deleted_at IS NULL WHERE lp.learner_id = $1 ORDER BY lp.is_primary DESC, lp.created_at LIMIT 1`, [pay.learner_id], db);

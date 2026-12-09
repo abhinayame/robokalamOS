@@ -5,18 +5,19 @@ import { api, qs } from '../api';
 import { useAuth } from '../auth';
 import { BatchSelector, type AudienceSummary } from '../components/BatchSelector';
 import { Avatar, Badge, Empty, ErrorState, Field, Modal, PageHead, Pager, Popover, SkeletonRows, StatusBadge, fieldErrors, useAction, useDebounced, useFetch, usePersistentState, useToast } from '../components/ui';
-import { fmtDate, fmtMobile, fmtNum } from '../format';
+import { GRADE_OPTIONS, fmtDate, fmtMobile, fmtNum, gradeLabel } from '../format';
 import { ACTIVITY_TYPES, LEAD_STATUSES, TagChip, TagPicker } from '../components/Crm';
 
 type Sel = { kind: 'ids'; ids: string[] } | { kind: 'filters' } | { kind: 'batches'; batch_ids: string[] } | null;
-interface Filters { q: string; status: string[]; branch_id: string; course_id: string; program_id: string; teacher_id: string; batch_id: string[]; academic_year: string; enrolled_from: string; enrolled_to: string; no_batch: boolean; tag_id: string; lead_status: string; counsellor_id: string }
-const EMPTY: Filters = { q: '', status: [], branch_id: '', course_id: '', program_id: '', teacher_id: '', batch_id: [], academic_year: '', enrolled_from: '', enrolled_to: '', no_batch: false, tag_id: '', lead_status: '', counsellor_id: '' };
+interface Filters { q: string; status: string[]; branch_id: string; course_id: string; program_id: string; teacher_id: string; batch_id: string[]; academic_year: string; enrolled_from: string; enrolled_to: string; no_batch: boolean; grade: string; tag_id: string; lead_status: string; counsellor_id: string }
+const EMPTY: Filters = { q: '', status: [], branch_id: '', course_id: '', program_id: '', teacher_id: '', batch_id: [], academic_year: '', enrolled_from: '', enrolled_to: '', no_batch: false, grade: '', tag_id: '', lead_status: '', counsellor_id: '' };
 
 const COLUMNS: { id: string; label: string; sort?: string; render: (l: any) => any }[] = [
   { id: 'mobile', label: 'Mobile', render: (l) => fmtMobile(l.mobile) },
   { id: 'email', label: 'Email', render: (l) => l.email ?? '—' },
   { id: 'parent', label: 'Parent', render: (l) => l.parent ? <>{l.parent.full_name}<div className="muted small">{fmtMobile(l.parent.mobile)}</div></> : '—' },
   { id: 'school', label: 'School', render: (l) => l.school ?? '—' },
+  { id: 'grade', label: 'Grade', render: (l) => gradeLabel(l.grade) },
   { id: 'location', label: 'Location', render: (l) => l.location ?? '—' },
   { id: 'courses', label: 'Courses', render: (l) => <div className="chips">{l.courses.length ? l.courses.map((c: string) => <Badge key={c} tone="info">{c}</Badge>) : '—'}</div> },
   { id: 'batches', label: 'Batches', sort: 'batches', render: (l) => <div className="chips">{l.batches.length ? l.batches.map((b: any) => <Link key={b.id} to={`/batches/${b.id}`}><Badge>{b.name}</Badge></Link>) : <span className="muted">None</span>}</div> },
@@ -32,8 +33,8 @@ const DEFAULT_COLS = ['mobile', 'parent', 'courses', 'batches', 'status', 'last_
 export default function Learners() {
   const { can, activeOrg } = useAuth();
   const [sp, setSp] = useSearchParams();
-  const [f, setF] = useState<Filters>({ ...EMPTY, no_batch: sp.get('no_batch') === 'true' });
-  const [showFilters, setShowFilters] = useState(f.no_batch);
+  const [f, setF] = useState<Filters>({ ...EMPTY, no_batch: sp.get('no_batch') === 'true', grade: sp.get('no_grade') === 'true' ? 'none' : '' });
+  const [showFilters, setShowFilters] = useState(f.no_batch || !!f.grade);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePersistentState('rk_learners_ps', 25);
   const [sort, setSort] = useState('name');
@@ -44,7 +45,7 @@ export default function Learners() {
   const dq = useDebounced(f.q);
   const toast = useToast();
 
-  const apiFilters = { q: dq, status: f.status, branch_id: f.branch_id, course_id: f.course_id, program_id: f.program_id, teacher_id: f.teacher_id, batch_id: f.batch_id, academic_year: f.academic_year, enrolled_from: f.enrolled_from, enrolled_to: f.enrolled_to, tag_id: f.tag_id, lead_status: f.lead_status, counsellor_id: f.counsellor_id, no_batch: f.no_batch || undefined };
+  const apiFilters = { q: dq, status: f.status, branch_id: f.branch_id, course_id: f.course_id, program_id: f.program_id, teacher_id: f.teacher_id, batch_id: f.batch_id, academic_year: f.academic_year, enrolled_from: f.enrolled_from, enrolled_to: f.enrolled_to, tag_id: f.tag_id, lead_status: f.lead_status, counsellor_id: f.counsellor_id, no_batch: f.no_batch || undefined, ...(f.grade === 'none' ? { no_grade: true } : f.grade ? { grade_min: Number(f.grade), grade_max: Number(f.grade) } : {}) };
   const fkey = JSON.stringify(apiFilters);
   useEffect(() => { setPage(1); setSel(null); }, [fkey, pageSize]);
   const list = useFetch(() => api.get(`/api/learners${qs({ ...apiFilters, page, page_size: pageSize, sort, order })}`), [fkey, page, pageSize, sort, order, activeOrg]);
@@ -63,7 +64,7 @@ export default function Learners() {
   const filtersBody = () => ({
     q: dq || undefined, status: f.status.length ? f.status : ['active', 'inactive'], branch_id: f.branch_id ? [f.branch_id] : undefined, course_id: f.course_id ? [f.course_id] : undefined,
     program_id: f.program_id ? [f.program_id] : undefined, teacher_id: f.teacher_id ? [f.teacher_id] : undefined, batch_id: f.batch_id.length ? f.batch_id : undefined,
-    academic_year: f.academic_year ? [f.academic_year] : undefined, enrolled_from: f.enrolled_from || undefined, enrolled_to: f.enrolled_to || undefined, no_batch: f.no_batch || undefined,
+    academic_year: f.academic_year ? [f.academic_year] : undefined, enrolled_from: f.enrolled_from || undefined, enrolled_to: f.enrolled_to || undefined, no_batch: f.no_batch || undefined, ...(f.grade === 'none' ? { no_grade: true } : f.grade ? { grade_min: Number(f.grade), grade_max: Number(f.grade) } : {}),
     tag_id: f.tag_id ? [f.tag_id] : undefined, lead_status: f.lead_status ? [f.lead_status] : undefined, counsellor_id: f.counsellor_id ? [f.counsellor_id] : undefined,
   });
   const selector = useMemo(() => {
@@ -109,6 +110,7 @@ export default function Learners() {
             {can('tag:read') && <Field label="Tag"><TagPicker value={f.tag_id} onChange={(v) => setF({ ...f, tag_id: v })} /></Field>}
             {can('crm:read') && <Field label="CRM status"><select className="select" value={f.lead_status} onChange={(e) => setF({ ...f, lead_status: e.target.value })}><option value="">Any</option>{LEAD_STATUSES.map((x) => <option key={x} value={x}>{x.replace(/_/g, ' ')}</option>)}</select></Field>}
             <Field label="Batches"><BatchesFilter value={f.batch_id} onChange={(ids) => setF({ ...f, batch_id: ids })} /></Field>
+            <Field label="Grade at school"><select className="select" value={f.grade} onChange={(e) => setF({ ...f, grade: e.target.value })}><option value="">Any</option><option value="none">Not known</option>{GRADE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
             <Field label="Batch membership"><label className="row gap-s" style={{ minHeight: 38 }}><input type="checkbox" checked={f.no_batch} onChange={(e) => setF({ ...f, no_batch: e.target.checked })} /> Not in any batch</label></Field>
             <div className="row" style={{ alignItems: 'flex-end' }}><button className="btn" onClick={() => { setF(EMPTY); setSp({}); }} disabled={noFilters}>Clear all</button></div>
           </div>
@@ -287,7 +289,7 @@ function BulkDialog({ selector, sel, onClose, onDone }: { selector: any; sel: No
 function AddLearner({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { can } = useAuth();
   const { busy, run } = useAction();
-  const [v, setV] = useState<any>({ full_name: '', mobile: '', email: '', school: '', location: '', date_of_birth: '', gender: '', branch_id: '', parent_name: '', parent_mobile: '', parent_email: '', relationship: 'mother' });
+  const [v, setV] = useState<any>({ full_name: '', mobile: '', email: '', school: '', grade: '', location: '', date_of_birth: '', gender: '', branch_id: '', parent_name: '', parent_mobile: '', parent_email: '', relationship: 'mother' });
   const [batchIds, setBatchIds] = useState<string[]>([]);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [dup, setDup] = useState<any>(null);
@@ -297,7 +299,7 @@ function AddLearner({ onClose, onDone }: { onClose: () => void; onDone: () => vo
 
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setErrs({}); setDup(null);
-    const body: any = { full_name: v.full_name, mobile: v.mobile || null, email: v.email || null, school: v.school || null, location: v.location || null, date_of_birth: v.date_of_birth || null, gender: v.gender || null, branch_id: v.branch_id || null, batch_ids: batchIds };
+    const body: any = { full_name: v.full_name, mobile: v.mobile || null, email: v.email || null, school: v.school || null, location: v.location || null, date_of_birth: v.date_of_birth || null, gender: v.gender || null, branch_id: v.branch_id || null, batch_ids: batchIds, grade: v.grade === '' ? null : Number(v.grade) };
     if (v.parent_name) body.parent = { full_name: v.parent_name, mobile: v.parent_mobile || null, email: v.parent_email || null, relationship: v.relationship };
     try { await api.post('/api/learners', body); onDone(); }
     catch (err: any) { const fe = fieldErrors(err); setErrs(fe); if (err.code === 'DUPLICATE_LEARNER') setDup(err.details); else if (!Object.keys(fe).length) run(() => Promise.reject(err)); }
@@ -312,6 +314,7 @@ function AddLearner({ onClose, onDone }: { onClose: () => void; onDone: () => vo
           <Field label="Email" error={errs.email}><input className="input" type="email" value={v.email} onChange={set('email')} /></Field>
           <Field label="Date of birth" error={errs.date_of_birth}><input className="input" type="date" value={v.date_of_birth} onChange={set('date_of_birth')} /></Field>
           <Field label="School"><input className="input" value={v.school} onChange={set('school')} /></Field>
+          <Field label="Grade at school" error={errs.grade}><select className="select" value={v.grade} onChange={set('grade')}><option value="">Not known</option>{GRADE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
           <Field label="Location"><input className="input" value={v.location} onChange={set('location')} /></Field>
           <Field label="Gender"><select className="select" value={v.gender} onChange={set('gender')}><option value="">Not specified</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option><option value="undisclosed">Prefer not to say</option></select></Field>
           {can('branch:manage') || (branches.data ?? []).length ? <Field label="Branch"><select className="select" value={v.branch_id} onChange={set('branch_id')}><option value="">—</option>{(branches.data ?? []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field> : null}

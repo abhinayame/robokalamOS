@@ -19,7 +19,7 @@ attendanceRouter.use(requireOrg, requirePerm('attendance:read'));
 const httpUrl = z.string().trim().max(1000).url().refine((u) => /^https?:\/\//i.test(u), 'Use a link that starts with http:// or https://');
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const STATUSES = ['present', 'absent', 'late', 'excused'] as const;
-const CLASS_SQL = `s.id, s.batch_id, s.title, s.starts_at, s.ends_at, s.meeting_provider, s.meeting_url, s.status, s.cancel_reason, s.zoom_meeting_id, s.live_started_at, s.live_ended_at, (SELECT COUNT(*) FROM class_recordings r WHERE r.session_id = s.id) AS recordings`;
+const CLASS_SQL = `s.id, s.batch_id, s.title, s.starts_at, s.ends_at, s.meeting_provider, s.meeting_url, s.status, s.cancel_reason, s.zoom_meeting_id, s.live_started_at, s.live_ended_at, (SELECT COUNT(*) FROM class_recordings r WHERE r.session_id = s.id) AS recordings, (SELECT COUNT(*) FROM class_logs cl WHERE cl.session_id = s.id) AS logged`;
 
 // A learner may open the meeting link from shortly before the start until the class is over.
 const joinable = (s: { status: string; starts_at: any; ends_at: any }, now = Date.now()) => {
@@ -32,7 +32,7 @@ const shape = (s: any, canManage: boolean, mine?: any) => ({
   meeting_provider: s.meeting_provider, has_meeting: !!s.meeting_url, has_zoom: !!s.zoom_meeting_id, live: s.live_ended_at ? 'ended' : s.live_started_at ? 'live' : null, recordings: Number(s.recordings ?? 0),
   ...(canManage || joinable(s) ? { meeting_url: s.meeting_url } : {}),
   can_join: !!s.meeting_url && joinable(s),
-  ...(canManage ? { marked: s.marked == null ? undefined : Number(s.marked) } : { my_status: mine?.status ?? null }),
+  ...(canManage ? { marked: s.marked == null ? undefined : Number(s.marked), logged: Number(s.logged ?? 0) > 0 } : { my_status: mine?.status ?? null }),
 });
 
 // ------------------------------------------------------------------ sessions of a classroom

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Icon } from '../components/Icon';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
 import { fmtDateTime } from '../format';
@@ -18,7 +18,8 @@ const STATE_TONE: Record<string, string> = { upcoming: '', due: 'warn', complete
 export default function Classroom() {
   const { can } = useAuth();
   const { batchId } = useParams();
-  const [tab, setTab] = useState<Tab>('stream');
+  const [sp] = useSearchParams();
+  const [tab, setTab] = useState<Tab>((sp.get('tab') as Tab) || 'stream');
   const q = useFetch(() => api.get(`/api/classrooms/${batchId}`).then((r) => r.data), [batchId]);
   return (
     <Async q={q}>{(r: any) => (

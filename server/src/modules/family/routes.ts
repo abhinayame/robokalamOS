@@ -2,7 +2,7 @@ import { whatsappNumber } from '../../lib/waNumber.js';
 import { Router } from 'express';
 import PDFDocument from 'pdfkit';
 import { z } from 'zod';
-import { exec, newId, query, queryOne, tx, type Db } from '../../db/pool.js';
+import { Params, exec, newId, query, queryOne, tx, type Db } from '../../db/pool.js';
 import { appUrl } from '../../lib/appurl.js';
 import { audit } from '../../lib/audit.js';
 import { AppError, badRequest, conflict, notFound } from '../../lib/errors.js';
@@ -14,6 +14,7 @@ import { addDays, zonedToUtc } from '../attendance/time.js';
 import { homeLink, progressUrl, reportLink } from '../demo/growtokens.js';
 import { todayIn } from '../fees/money.js';
 import { buildReport, prevMonth } from '../progress/report.js';
+import { bytesOf, withBytes } from '../files/store.js';
 
 /**
  * Phase 35: the parent home. One signed link per parent (no password) shows each child's classes, attendance, fees,
@@ -95,6 +96,9 @@ async function kidView(f: Family, k: any) {
   const missed = f.makeup_enabled ? await missedFor(o, k.id, Number(f.makeup_window_days)) : [];
   const used = await makeupsThisMonth(o, k.id, f.tz);
   const featured = Number((await queryOne(`SELECT COUNT(*) AS n FROM portfolio_items WHERE learner_id = $1 AND status = 'published' AND featured_at IS NOT NULL AND deleted_at IS NULL`, [k.id]))?.n ?? 0);
+  // Phase 46: what each recent class covered (the family-facing note and topics; the team's note is never sent here).
+  const { learnerLogs } = await import('../attendance/classlog.js');
+  const classLog = await learnerLogs(k.id, 5, false);
   const m0 = todayIn(f.tz).slice(0, 7); const months = [prevMonth(m0), prevMonth(prevMonth(m0)), prevMonth(prevMonth(prevMonth(m0)))];
   return {
     id: k.id, first_name: first(k.full_name), full_name: k.full_name, batches,
@@ -105,6 +109,7 @@ async function kidView(f: Family, k: any) {
     reports: months.map((m) => ({ month: m, label: monthName(m), url: reportUrl(k.id, m) })),
     leaves, makeup: { enabled: !!f.makeup_enabled, left_this_month: Math.max(0, Number(f.makeup_per_month) - used), missed: missed.map((s) => ({ session_id: s.id, starts_at: s.starts_at, title: s.title || s.batch, batch: s.batch, status: s.status })) },
     showcase: { consent: !!k.showcase_consent, featured },
+    class_log: classLog.map((c: any) => ({ session_id: c.session_id, starts_at: c.starts_at, batch: c.batch, topics: c.topics, summary: c.summary, has_photo: c.has_photo, was_there: c.my_status == null ? null : c.my_status !== 'absent' })),
   };
 }
 
@@ -191,7 +196,7 @@ publicFamily.get('/report/:token', limit('report card', 30), wrap(async (req, re
   const r = await buildReport(l.org_id, l.id, month, l.timezone || 'Asia/Kolkata'); if (!r) throw notFound('Report');
   const brand = await queryOne(`SELECT COALESCE(brand_app_name, name) AS name, brand_color, brand_logo_file_id FROM organizations WHERE id = $1`, [l.org_id]);
   const color = /^#[0-9a-f]{6}$/i.test(brand?.brand_color ?? '') ? brand!.brand_color : '#12263f';
-  const logo = brand?.brand_logo_file_id ? (await queryOne(`SELECT data FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [brand.brand_logo_file_id, l.org_id]))?.data : null;
+  const logo = brand?.brand_logo_file_id ? (await bytesOf(await queryOne(`SELECT data, storage_key FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [brand.brand_logo_file_id, l.org_id]))) : null;
   const { pdfReport } = await import('../progress/routes.js');
   const doc = new PDFDocument({ size: 'A4', margin: 48, info: { Title: `Report card ${month} - ${l.full_name}`, Author: brand?.name ?? '' } });
   res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="report-${month}-${l.learner_code}.pdf"`); res.setHeader('Cache-Control', 'private, no-store');
@@ -211,9 +216,21 @@ publicFamily.get('/showcase/:org', limit('showcase', 120), wrap(async (req, res)
   ok(res, { org: { name: o.name, slug: o.slug, logo_url: o.brand_logo_file_id ? `/api/public/orgs/${o.slug}/logo` : null, book_url: `/book-demo/${o.slug}?utm_source=showcase` },
     items: items.map((i) => ({ id: i.id, title: i.title, description: i.description, child: first(i.full_name), batch: i.batch, youtube_id: yt(i.video_url), photo_url: i.photo_id ? `/api/public/showcase/${o.slug}/photo/${i.photo_id}` : null })) });
 }));
+/** A class photo from a class log, for the family of a child in that batch. */
+publicFamily.get('/home/:token/class-photo/:sessionId', limit('class photo', 120), wrap(async (req, res) => {
+  const f = await family(String(req.params.token)); const sid = parse(uuid, req.params.sessionId);
+  const p = new Params();
+  const row = await withBytes(await queryOne(`SELECT fl.mime_type, fl.data, fl.storage_key FROM class_logs c JOIN files fl ON fl.id = c.photo_file_id AND fl.deleted_at IS NULL AND fl.mime_type LIKE 'image/%'
+      JOIN class_sessions s ON s.id = c.session_id
+     WHERE c.session_id = ${p.add(sid)} AND c.org_id = ${p.add(f.org_id)}
+       AND EXISTS (SELECT 1 FROM learner_batch_memberships m WHERE m.batch_id = c.batch_id AND s.starts_at >= m.joined_at AND m.learner_id IN ${p.in(f.kids.map((k: any) => k.id).concat(['-']))})`, p.values));
+  if (!row) throw notFound('Photo');
+  res.set({ 'Content-Type': row.mime_type, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' }).send(row.data);
+}));
+
 publicFamily.get('/showcase/:org/photo/:fileId', limit('showcase photo', 300), wrap(async (req, res) => {
-  const f = await queryOne(`SELECT f.mime_type, f.data FROM files f JOIN portfolio_items p ON p.id = f.owner_id AND f.owner_type = 'portfolio' AND p.status = 'published' AND p.featured_at IS NOT NULL AND p.deleted_at IS NULL
-      JOIN learners l ON l.id = p.learner_id AND l.showcase_consent = TRUE JOIN organizations o ON o.id = p.org_id AND o.slug = $2 WHERE f.id = $1 AND f.deleted_at IS NULL AND f.mime_type LIKE 'image/%'`, [parse(uuid, req.params.fileId), String(req.params.org)]);
+  const f = await withBytes(await queryOne(`SELECT f.mime_type, f.data, f.storage_key FROM files f JOIN portfolio_items p ON p.id = f.owner_id AND f.owner_type = 'portfolio' AND p.status = 'published' AND p.featured_at IS NOT NULL AND p.deleted_at IS NULL
+      JOIN learners l ON l.id = p.learner_id AND l.showcase_consent = TRUE JOIN organizations o ON o.id = p.org_id AND o.slug = $2 WHERE f.id = $1 AND f.deleted_at IS NULL AND f.mime_type LIKE 'image/%'`, [parse(uuid, req.params.fileId), String(req.params.org)]));
   if (!f) throw notFound('Photo');
   res.set({ 'Content-Type': f.mime_type, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' }).send(f.data);
 }));

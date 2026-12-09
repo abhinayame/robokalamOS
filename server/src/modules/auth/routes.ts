@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { env, isProd } from '../../config/env.js';
 import { exec, newId, query, queryOne } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
+import { forgetSession, forgetUser } from '../../lib/auth-cache.js';
 import { logger } from '../../lib/logger.js';
 import { AppError, badRequest, unauthorized } from '../../lib/errors.js';
 import { ok, parse, wrap } from '../../lib/http.js';
@@ -141,10 +142,13 @@ router.post('/refresh', limit('refresh', 60), wrap(async (req, res) => {
 
 router.post('/logout', wrap(async (req, res) => {
   const token = req.cookies?.[REFRESH_COOKIE] ?? (typeof req.body?.refresh_token === 'string' ? req.body.refresh_token : null);
-  if (token) await exec(`UPDATE auth_sessions SET revoked_at = NOW(3) WHERE refresh_token_hash = $1`, [sha256(token)]);
+  if (token) {
+    await exec(`UPDATE auth_sessions SET revoked_at = NOW(3) WHERE refresh_token_hash = $1`, [sha256(token)]);
+    const s = await queryOne(`SELECT id FROM auth_sessions WHERE refresh_token_hash = $1`, [sha256(token)]); if (s) forgetSession(s.id);
+  }
   // A token-only client (no cookies) ends its session through the access token it is holding.
   const bearer = req.get('authorization')?.startsWith('Bearer ') ? verifyAccess(req.get('authorization')!.slice(7)) : null;
-  if (bearer) await exec(`UPDATE auth_sessions SET revoked_at = NOW(3) WHERE id = $1 AND user_id = $2`, [bearer.sid, bearer.sub]);
+  if (bearer) { await exec(`UPDATE auth_sessions SET revoked_at = NOW(3) WHERE id = $1 AND user_id = $2`, [bearer.sid, bearer.sub]); forgetSession(bearer.sid); }
   clearAuthCookies(res);
   ok(res, { signed_out: true });
 }));
@@ -163,6 +167,7 @@ router.post('/change-password', authenticate, limit('password change', 10), wrap
   await exec(`UPDATE users SET password_hash = $2, must_change_password = FALSE WHERE id = $1`, [req.user!.id, await hashPassword(body.new_password)]);
   // Sign out every other device.
   await exec(`UPDATE auth_sessions SET revoked_at = NOW(3) WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`, [req.user!.id, req.user!.sessionId]);
+  forgetUser(req.user!.id);
   await audit({ orgId: req.user!.userOrgId, actor: req.user, action: 'auth.password_changed', entityType: 'user', entityId: req.user!.id, req });
   ok(res, { changed: true });
 }));
@@ -273,6 +278,7 @@ router.post('/reset-password', limit('password reset', 10), wrap(async (req, res
   if (!claim.affectedRows) throw new AppError(400, 'RESET_INVALID', 'This link has expired or was already used. Ask for a new one.');
   await exec(`UPDATE users SET password_hash = $2, must_change_password = FALSE, failed_login_count = 0, locked_until = NULL WHERE id = $1`, [r.user_id, await hashPassword(body.new_password)]);
   await exec(`UPDATE auth_sessions SET revoked_at = NOW(3) WHERE user_id = $1 AND revoked_at IS NULL`, [r.user_id]);
+  forgetUser(r.user_id);
   await exec(`UPDATE password_resets SET used_at = COALESCE(used_at, NOW(3)) WHERE user_id = $1`, [r.user_id]);
   const u = await queryOne(`SELECT u.org_id, u.email, u.full_name, o.name AS org_name, o.brand_app_name, o.brand_color FROM users u LEFT JOIN organizations o ON o.id = u.org_id WHERE u.id = $1`, [r.user_id]);
   await audit({ orgId: u?.org_id ?? null, action: 'auth.password_reset_done', entityType: 'user', entityId: r.user_id, req });

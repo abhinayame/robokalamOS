@@ -7,6 +7,12 @@ import { Async, Badge, Empty, Field, Modal, useAction, useFetch, useToast } from
 import { fmtDate } from './../format';
 
 const TONE: Record<string, string> = { pending: 'warn', published: 'ok', rejected: 'bad' };
+/** The first picture, or the first uploaded video (Phase 46), at the top of a project card. */
+function Cover({ it }: { it: any }) {
+  const v = it.files.find((f: any) => /^video\//.test(f.mime)); const img = it.files.find((f: any) => /^image\//.test(f.mime));
+  if (v && !img) return <video className="portfolio-video" src={`/api/files/${v.id}?inline=1`} controls preload="metadata" playsInline aria-label={it.title} />;
+  return img ? <img src={`/api/files/${img.id}?inline=1`} alt={it.title} loading="lazy" /> : <div className="portfolio-ph">🤖</div>;
+}
 const LABEL: Record<string, string> = { pending: 'Waiting for a teacher', published: 'Published', rejected: 'Needs a change' };
 
 /** A learner's projects. Parents see only what a teacher has published; the learner also sees their own pending and rejected ones. */
@@ -20,12 +26,13 @@ export function PortfolioGrid({ learnerId, canAdd, learners }: { learnerId: stri
       <Async q={q}>{(list: any[]) => !list.length ? <div className="card"><Empty icon="🤖" title="No projects yet">{mine ? 'Add a photo or video of something you built. A teacher checks it before your family can see it.' : 'Projects appear here once a teacher has published them.'}</Empty></div> : (
         <div className="portfolio-grid">{list.map((it) => (
           <div className="card portfolio-card" key={it.id}>
-            {it.files[0] && /^image\//.test(it.files[0].mime) ? <img src={`/api/files/${it.files[0].id}?inline=1`} alt={it.title} loading="lazy" /> : <div className="portfolio-ph">🤖</div>}
+            <Cover it={it} />
             <div className="card-pad stack-s">
               <div className="row between"><b>{it.title}</b><Badge tone={TONE[it.status]}>{LABEL[it.status]}</Badge></div>
               {it.description && <div className="small">{it.description}</div>}
               <div className="muted small">{fmtDate(it.created_at)}{it.batch_name ? ` · ${it.batch_name}` : ''}</div>
-              {it.files.slice(1).length > 0 && <div className="row gap-s wrap">{it.files.slice(1).map((f: any) => /^image\//.test(f.mime) ? <a key={f.id} href={`/api/files/${f.id}?inline=1`} target="_blank" rel="noreferrer noopener"><img className="portfolio-thumb" src={`/api/files/${f.id}?inline=1`} alt="" loading="lazy" /></a> : <button key={f.id} className="btn sm" onClick={() => api.openFile(f.id, f.name, true)}>{f.name}</button>)}</div>}
+              {it.files.some((f: any) => /^video\//.test(f.mime)) && it.files.some((f: any) => /^image\//.test(f.mime)) && it.files.filter((f: any) => /^video\//.test(f.mime)).map((f: any) => <video key={f.id} className="portfolio-video" src={`/api/files/${f.id}?inline=1`} controls preload="metadata" playsInline aria-label={f.name} />)}
+              {it.files.slice(1).filter((f: any) => !/^video\//.test(f.mime)).length > 0 && <div className="row gap-s wrap">{it.files.slice(1).filter((f: any) => !/^video\//.test(f.mime)).map((f: any) => /^image\//.test(f.mime) ? <a key={f.id} href={`/api/files/${f.id}?inline=1`} target="_blank" rel="noreferrer noopener"><img className="portfolio-thumb" src={`/api/files/${f.id}?inline=1`} alt="" loading="lazy" /></a> : <button key={f.id} className="btn sm" onClick={() => api.openFile(f.id, f.name, true)}>{f.name}</button>)}</div>}
               {it.video_url && <a href={it.video_url} target="_blank" rel="noreferrer noopener">▶ Watch the video</a>}
               {it.status === 'rejected' && it.reject_reason && <p className="err small" style={{ margin: 0 }}>{it.reject_reason}</p>}
               {it.feedback && <p className="small" style={{ margin: 0, padding: 8, background: 'var(--bg-soft, #f3f6fa)', borderRadius: 8 }}><b>{it.feedback_by_name ?? 'Teacher'}:</b> {it.feedback}</p>}
@@ -45,7 +52,9 @@ export function PortfolioGrid({ learnerId, canAdd, learners }: { learnerId: stri
 function AddModal({ learnerId, onClose, onDone }: { learnerId: string; onClose: () => void; onDone: () => void }) {
   const [f, setF] = useState({ title: '', description: '', video_url: '' }); const [files, setFiles] = useState<{ id: string; name: string }[]>([]); const [err, setErr] = useState('');
   const { busy, run } = useAction(); const pick = useRef<HTMLInputElement>(null);
-  const valid = f.title.trim().length >= 2 && (files.length > 0 || f.video_url.trim());
+  const allowed = useFetch(() => api.get('/api/files/allowed').then((r) => r.data).catch(() => null), []); const video = allowed.data?.video;
+  const [pct, setPct] = useState<number | null>(null);
+  const valid = f.title.trim().length >= 2 && (files.length > 0 || f.video_url.trim()) && pct == null;
   return (
     <Modal wide title="Add a project" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !valid} onClick={() => run(async () => {
       setErr(''); try { await api.post('/api/portfolio', { learner_id: learnerId, title: f.title, description: f.description || null, video_url: f.video_url || null, file_ids: files.map((x) => x.id) }); onDone(); onClose(); } catch (e: any) { setErr(e?.message ?? 'Could not save.'); throw e; } })}>{busy ? 'Saving…' : 'Add project'}</button></>}>
@@ -56,6 +65,12 @@ function AddModal({ learnerId, onClose, onDone }: { learnerId: string; onClose: 
           {files.map((x) => <div key={x.id} className="row between"><span className="small">{x.name}</span><button className="btn sm ghost" onClick={() => setFiles(files.filter((y) => y.id !== x.id))} aria-label={`Remove ${x.name}`}>✕</button></div>)}
           {files.length < 6 && <><input ref={pick} type="file" accept="image/*,application/pdf" aria-label="Add a photo" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) run(async () => { const up = await api.upload(file); setFiles((p) => [...p, { id: up.id, name: up.name }]); }); }} /></>}
         </div></Field>
+        {video?.enabled && <Field label="Video of the robot working (optional)" hint={`MP4, MOV or WebM, up to ${video.max_mb} MB. A short clip of 30–60 seconds works best.`}><div className="stack-s">
+          {pct != null ? <div className="row" style={{ gap: 8 }}><div className="upload-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${pct}%` }} /></div><span className="small">{pct}%</span></div>
+            : files.length < 6 && <input type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v" aria-label="Add a video" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
+              if (file.size > video.max_mb * 1048576) { setErr(`That video is ${(file.size / 1048576).toFixed(0)} MB. Videos can be up to ${video.max_mb} MB.`); return; }
+              setErr(''); setPct(0); run(async () => { try { const up = await api.uploadVideo(file, setPct); setFiles((p) => [...p, { id: up.id, name: `🎬 ${up.name}` }]); } finally { setPct(null); } }); }} />}
+        </div></Field>}
         <Field label="Or a video link (optional)" hint="A link starting with https://, such as YouTube or Google Drive."><input className="input" value={f.video_url} onChange={(e) => setF({ ...f, video_url: e.target.value })} placeholder="https://…" /></Field>
         {err && <p className="err" role="alert">{err}</p>}
       </div>
@@ -69,7 +84,7 @@ export function ReviewQueue() {
     <Async q={q}>{(list: any[]) => !list.length ? <div className="card"><Empty icon="✅" title="Nothing waiting">New projects from learners show up here for a quick check.</Empty></div> : (
       <div className="portfolio-grid">{list.map((it) => (
         <div className="card portfolio-card" key={it.id}>
-          {it.files[0] && /^image\//.test(it.files[0].mime) ? <img src={`/api/files/${it.files[0].id}?inline=1`} alt={it.title} loading="lazy" /> : <div className="portfolio-ph">🤖</div>}
+          <Cover it={it} />
           <div className="card-pad stack-s"><b>{it.title}</b><div className="muted small">{it.learner_name}{it.batch_name ? ` · ${it.batch_name}` : ''} · {fmtDate(it.created_at)}</div>
             {it.description && <div className="small">{it.description}</div>}{it.video_url && <a href={it.video_url} target="_blank" rel="noreferrer noopener">▶ Video link</a>}
             <div className="row gap-s"><button className="btn sm primary" disabled={busy} onClick={() => run(async () => { await api.post(`/api/portfolio/${it.id}/review`, { decision: 'approve' }); q.reload(); }, 'Published.')}>Approve</button>

@@ -10,7 +10,7 @@ import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { queueMessage } from '../email/outbox.js';
 import { isConfigured as emailConfigured } from '../email/provider.js';
-import { inspectFile, sha256 } from '../files/store.js';
+import { inspectFile, placeBytes, sha256, withBytes } from '../files/store.js';
 import { createFollowUp, logCrmActivity } from '../crm/service.js';
 import { actingAdmin, alertTeam, asActor, parseManageToken } from './funnel.js';
 import { setBookingStatus } from './routes.js';
@@ -174,8 +174,9 @@ staffGrow.post('/highlights/:id/photo', classroomManage, limit('highlight photo'
   if (!Buffer.isBuffer(buf) || !buf.length) throw badRequest('Send the photo bytes as the request body.');
   const ext = name.split('.').pop()!.toLowerCase(); if (!['png', 'jpg', 'jpeg', 'webp'].includes(ext)) throw badRequest('Use a JPG, PNG or WebP photo.');
   const info = inspectFile(name, buf); const fileId = newId();
+  const at = await placeBytes(orgId, 'files', fileId, buf, info.mime);
   await tx(async (db) => {
-    await exec(`INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, data, owner_type, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'highlight',$9)`, [fileId, orgId, req.user!.id, `highlight.${ext}`, info.mime, buf.length, sha256(buf), buf, id], db);
+    await exec(`INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, data, storage, storage_key, owner_type, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'highlight',$11)`, [fileId, orgId, req.user!.id, `highlight.${ext}`, info.mime, buf.length, sha256(buf), at.data, at.storage, at.storage_key, id], db);
     if (h.photo_file_id) await exec(`UPDATE files SET deleted_at = NOW(3) WHERE id = $1`, [h.photo_file_id], db);
     await exec(`UPDATE learner_highlights SET photo_file_id = $2 WHERE id = $1`, [id, fileId], db);
   });
@@ -194,7 +195,7 @@ Keep every fact from the note and add none: no new skills, scores or claims. Ref
   ok(res, { note: out.note.trim() });
 }));
 staffGrow.get('/highlights/:id/photo', classroomManage, wrap(async (req, res) => {
-  const f = await queryOne(`SELECT f.mime_type, f.data FROM learner_highlights h JOIN files f ON f.id = h.photo_file_id AND f.deleted_at IS NULL WHERE h.id = $1 AND h.org_id = $2`, [parse(uuid, req.params.id), orgIdOf(req)]);
+  const f = await withBytes(await queryOne(`SELECT f.mime_type, f.data, f.storage_key FROM learner_highlights h JOIN files f ON f.id = h.photo_file_id AND f.deleted_at IS NULL WHERE h.id = $1 AND h.org_id = $2`, [parse(uuid, req.params.id), orgIdOf(req)]));
   if (!f) throw notFound('Photo');
   res.set({ 'Content-Type': f.mime_type, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' }).send(f.data);
 }));
@@ -210,7 +211,7 @@ publicGrow.get('/progress/:token', wrap(async (req, res) => {
 }));
 publicGrow.get('/progress/:token/photo', wrap(async (req, res) => {
   const id = progressLink.parse(String(req.params.token)); if (!id) throw notFound('Photo');
-  const f = await queryOne(`SELECT f.mime_type, f.data FROM learner_highlights h JOIN files f ON f.id = h.photo_file_id AND f.deleted_at IS NULL WHERE h.id = $1 AND h.status = 'ready'`, [id]);
+  const f = await withBytes(await queryOne(`SELECT f.mime_type, f.data, f.storage_key FROM learner_highlights h JOIN files f ON f.id = h.photo_file_id AND f.deleted_at IS NULL WHERE h.id = $1 AND h.status = 'ready'`, [id]));
   if (!f) throw notFound('Photo');
   res.set({ 'Content-Type': f.mime_type, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' }).send(f.data);
 }));

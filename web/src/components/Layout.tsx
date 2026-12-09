@@ -24,8 +24,10 @@ const GROUPS: Group[] = [
   { label: 'Overview', items: [{ to: '/', label: 'Dashboard', icon: '▦', end: true }] },
   { label: 'Learners', items: [
     { to: '/learners', label: 'All Learners', icon: '👥', perm: 'learner:read' },
+    { to: '/school-grades', label: 'School grades', icon: '🎒', perm: 'learner:read' },
     { to: '/parents', label: 'Parents', icon: '🧑‍🧒', perm: 'parent:read' },
     { to: '/family', label: 'Family desk', icon: '👨‍👩‍👧', perm: 'attendance:read' },
+    { to: '/syllabus-progress', label: 'Syllabus progress', icon: '📘', perm: 'attendance:read' },
     { to: '/learners/import', label: 'Import learners', icon: '📥', perm: 'learner:create' },
   ] },
   { label: 'Batches', items: [

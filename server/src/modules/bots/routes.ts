@@ -328,7 +328,7 @@ async function segment(orgId: string, s: z.infer<typeof segmentBody>): Promise<s
     w.push(s.lead_status.length ? `cl.lead_status IN ${inList(s.lead_status)}` : `cl.lead_status NOT IN ('converted','not_interested','lost')`);
     if (s.branch_ids.length) w.push(`l.branch_id IN ${inList(s.branch_ids)}`);
   } else w.push(segmentSql(s.group)!);
-  if (s.grade_min || s.grade_max) w.push(`(SELECT z.grade FROM demo_bookings z WHERE z.learner_id = l.id AND z.grade IS NOT NULL ORDER BY z.created_at DESC LIMIT 1) BETWEEN ${add(s.grade_min ?? 1)} AND ${add(s.grade_max ?? 12)}`);
+  if (s.grade_min || s.grade_max) w.push(`COALESCE(l.grade, (SELECT z.grade FROM demo_bookings z WHERE z.learner_id = l.id AND z.grade IS NOT NULL ORDER BY z.created_at DESC LIMIT 1)) BETWEEN ${add(s.grade_min ?? 1)} AND ${add(s.grade_max ?? 12)}`);
   if (s.label) w.push(`EXISTS (SELECT 1 FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id JOIN wa_contacts c ON c.org_id = l.org_id AND c.phone = pa.mobile WHERE lp.learner_id = l.id AND c.labels LIKE ${add(`%${JSON.stringify(s.label).slice(1, -1)}%`)})`);
   const rows = await query(`SELECT l.id FROM learners l LEFT JOIN crm_leads cl ON cl.learner_id = l.id WHERE l.org_id = $1 AND l.deleted_at IS NULL AND ${w.join(' AND ')} LIMIT 10000`, p);
   return rows.map((r: any) => r.id);

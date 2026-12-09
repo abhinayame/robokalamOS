@@ -11,6 +11,7 @@ import { logger } from '../../lib/logger.js';
 import { orgIdOf, requireOrg, requirePerm, requireSuperAdmin } from '../../middleware/auth.js';
 import { limit } from '../../middleware/limits.js';
 import { razorpaySigned } from '../engage/shop/gateways.js';
+import { onSubscriptionStatus, runDunningOnce } from './dunning.js';
 import { METRICS, METRIC_LABEL, MONTHLY, planColumn, planOf, plans, snapshotUsageOnce, subscriptionOf, usageAll, usageOf } from './plans.js';
 
 /**
@@ -58,10 +59,12 @@ export async function applySubscription(e: any, source: string) {
     await exec(`UPDATE org_subscriptions SET plan_code = $2, billing_cycle = $3, status = 'active', current_start = COALESCE($4, current_start), current_end = COALESCE($5, current_end), trial_ends_at = NULL, manual = FALSE,
         pending_plan = IF(pending_plan = $2, NULL, pending_plan), pending_cycle = IF(pending_plan IS NULL OR pending_plan = $2, NULL, pending_cycle), checkout_url = NULL WHERE org_id = $1`, [s.org_id, mapped.code, mapped.cycle, unix(e.current_start), unix(e.current_end)]);
     if (s.plan_code !== mapped.code || s.status !== 'active') await event(s.org_id, 'plan_active', `${mapped.code} (${mapped.cycle}) confirmed by Razorpay (${source})`);
+    await onSubscriptionStatus(s.org_id, s.status, 'active').catch((err) => logger.warn({ err }, 'dunning end failed'));
     return 'active';
   }
   await exec(`UPDATE org_subscriptions SET status = $2, current_end = COALESCE($3, current_end), checkout_url = IF($2 IN ('cancelled','expired'), NULL, checkout_url) WHERE org_id = $1`, [s.org_id, status, unix(e.current_end) ?? unix(e.end_at)]);
   if (s.status !== status) await event(s.org_id, `status_${status}`, `Razorpay reports the subscription as ${e.status} (${source})`);
+  await onSubscriptionStatus(s.org_id, s.status, status).catch((err) => logger.warn({ err }, 'dunning start failed'));
   return status;
 }
 
@@ -272,7 +275,7 @@ platformRouter.put('/subscriptions/:orgId', wrap(async (req, res) => {
 let timer: NodeJS.Timeout | null = null;
 export function startBillingWorker() {
   if (timer) return;
-  const run = () => { void snapshotUsageOnce().then(async () => (await import('../system/ops.js')).beat('billing', 'usage snapshot')).catch((e) => logger.warn({ err: e }, 'billing worker')); };
+  const run = () => { void snapshotUsageOnce().then(() => runDunningOnce()).then(async () => (await import('../system/ops.js')).beat('billing', 'usage snapshot, payment reminders')).catch((e) => logger.warn({ err: e }, 'billing worker')); };
   timer = setInterval(run, 3600_000); timer.unref?.(); setTimeout(run, 30_000).unref?.();
 }
 export function stopBillingWorker() { if (timer) clearInterval(timer); timer = null; }

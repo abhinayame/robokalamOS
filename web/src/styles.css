@@ -165,3 +165,29 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .holiday-main { display: grid; gap: 6px; min-width: 0; }
 .holiday-notice { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .holiday-row { grid-template-columns: minmax(0, 1fr); } .holiday-row > .btn { justify-self: start; } }
+
+/* Phase 46: robot videos in projects, upload progress */
+.portfolio-video { width: 100%; max-height: 260px; display: block; background: #0f0b1d; border-radius: 0; }
+.card-pad .portfolio-video { border-radius: 10px; }
+.upload-bar { flex: 1; height: 8px; border-radius: 99px; background: var(--line, #e6e1f0); overflow: hidden; }
+.upload-bar > span { display: block; height: 100%; background: var(--brand, #5b2bc4); transition: width .2s ease; }
+
+/* Phase 46: school grades */
+.grade-bars { display: grid; gap: 8px; }
+.grade-bar { display: grid; grid-template-columns: 130px minmax(0, 1fr) 48px; gap: 10px; align-items: center; }
+.grade-bar-label { font-size: 13px; color: var(--muted); }
+.grade-bar-track { height: 12px; background: var(--accent-soft); border-radius: 999px; overflow: hidden; }
+.grade-bar-track > span { display: block; height: 100%; background: var(--brand); border-radius: 999px; min-width: 4px; }
+.grade-bar > b { text-align: right; }
+@media (max-width: 640px) { .grade-bar { grid-template-columns: 96px minmax(0, 1fr) 36px; } }
+
+/* Phase 46: class log and syllabus */
+.syllabus-track { height: 10px; background: var(--accent-soft); border-radius: 999px; overflow: hidden; }
+.syllabus-track > span { display: block; height: 100%; background: var(--ok); border-radius: 999px; }
+.classlog-line { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.topic-ticks { display: grid; gap: 6px; max-height: 320px; overflow: auto; }
+.topic-tick { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.topic-tick.done { opacity: .7; }
+.topic-tick.overdue { border-color: var(--warn); background: var(--warn-soft); }
+.syllabus-row { display: grid; grid-template-columns: 28px minmax(0, 1.2fr) minmax(0, 1.6fr) 64px auto; gap: 8px; align-items: center; }
+@media (max-width: 720px) { .syllabus-row { grid-template-columns: 24px minmax(0, 1fr) 56px; } .syllabus-row > :nth-child(3) { grid-column: 2 / -1; } .syllabus-row > :last-child { grid-column: 2 / -1; } }

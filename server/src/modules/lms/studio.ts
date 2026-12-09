@@ -159,7 +159,7 @@ router.post('/courses/:id/duplicate', manage, limit('lms copy', 10), wrap(async 
       const id = newId();
       await exec(`INSERT INTO lms_lessons (id, org_id, course_id, position, title, kind, body, url, minutes, questions, pass_percent, required, module_id, max_attempts, shuffle, show_answers, auto_accept) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
         [id, orgId, nid, l.position, l.title, l.kind, l.body, l.url, l.minutes, l.questions == null ? null : (typeof l.questions === 'string' ? l.questions : JSON.stringify(l.questions)), l.pass_percent, l.required, l.module_id ? map.get(l.module_id) ?? null : null, l.max_attempts, l.shuffle, l.show_answers, l.auto_accept], db);
-      await exec(`INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, data, owner_type, owner_id) SELECT UUID(), org_id, $3, original_name, mime_type, size_bytes, sha256, data, 'lms_lesson', $2 FROM files WHERE owner_type = 'lms_lesson' AND owner_id = $1 AND deleted_at IS NULL`, [l.id, id, req.user!.id], db);
+      await exec(`INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, data, storage, storage_key, owner_type, owner_id) SELECT UUID(), org_id, $3, original_name, mime_type, size_bytes, sha256, data, storage, storage_key, 'lms_lesson', $2 FROM files WHERE owner_type = 'lms_lesson' AND owner_id = $1 AND deleted_at IS NULL`, [l.id, id, req.user!.id], db);
     }
     await audit({ orgId, actor: req.user, action: 'lms.course_duplicated', entityType: 'lms_course', entityId: nid, next: { from: src.id }, req }, db);
   });

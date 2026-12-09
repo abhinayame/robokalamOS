@@ -10,7 +10,7 @@ import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireOrg, requirePerm } from '../../middleware/auth.js';
-import { inspectFile, sha256 } from '../files/store.js';
+import { inspectFile, placeBytes, sha256, withBytes } from '../files/store.js';
 import { issueCertificate } from '../certificates/service.js';
 import { brandFor, sendPdf } from '../certificates/routes.js';
 import { CLOSED_STATUSES, createFollowUp, logCrmActivity, syncNextFollowUp } from '../crm/service.js';
@@ -140,7 +140,7 @@ publicAfter.get('/demo/share/:token', wrap(async (req, res) => {
 }));
 publicAfter.get('/demo/share/:token/photo', wrap(async (req, res) => {
   const b = await sharedBooking(String(req.params.token)); if (!b?.robot_photo_id) throw notFound('Photo');
-  const f = await queryOne(`SELECT mime_type, data FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'demo_photo' AND deleted_at IS NULL`, [b.robot_photo_id, b.org_id]);
+  const f = await withBytes(await queryOne(`SELECT mime_type, data, storage_key FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'demo_photo' AND deleted_at IS NULL`, [b.robot_photo_id, b.org_id]));
   if (!f) throw notFound('Photo');
   res.set({ 'Content-Type': f.mime_type, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' }).send(f.data);
 }));
@@ -202,19 +202,20 @@ export async function savePhoto(req: any, id: string) {
   if (!IMAGE_EXTS.includes(ext)) throw badRequest('Use a JPG, PNG or WebP photo.');
   const info = inspectFile(name, buf);
   const fileId = newId();
+  const at = await placeBytes(orgId, 'files', fileId, buf, info.mime);
   await tx(async (db) => {
     const bk = await queryOne(`SELECT id, status, robot_photo_id FROM demo_bookings WHERE id = $1 AND org_id = $2 FOR UPDATE`, [id, orgId], db);
     if (!bk) throw notFound('Booking');
     if (bk.status !== 'attended') throw conflict('Mark the child as attended first.', 'NOT_ATTENDED');
-    await exec(`INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, data, owner_type, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'demo_photo',$9)`,
-      [fileId, orgId, req.user!.id, `robot.${ext}`, info.mime, buf.length, sha256(buf), buf, id], db);
+    await exec(`INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, data, storage, storage_key, owner_type, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'demo_photo',$11)`,
+      [fileId, orgId, req.user!.id, `robot.${ext}`, info.mime, buf.length, sha256(buf), at.data, at.storage, at.storage_key, id], db);
     if (bk.robot_photo_id) await exec(`UPDATE files SET deleted_at = NOW(3) WHERE id = $1`, [bk.robot_photo_id], db);
     await exec(`UPDATE demo_bookings SET robot_photo_id = $2 WHERE id = $1`, [id, fileId], db);
     await audit({ orgId, actor: req.user, action: 'demo.robot_photo_uploaded', entityType: 'demo_booking', entityId: id, next: { size: buf.length }, req }, db);
   });
 }
 staffAfter.get('/bookings/:id/photo', wrap(async (req, res) => {
-  const f = await queryOne(`SELECT f.mime_type, f.data FROM demo_bookings b JOIN files f ON f.id = b.robot_photo_id AND f.deleted_at IS NULL WHERE b.id = $1 AND b.org_id = $2`, [parse(uuid, req.params.id), orgIdOf(req)]);
+  const f = await withBytes(await queryOne(`SELECT f.mime_type, f.data, f.storage_key FROM demo_bookings b JOIN files f ON f.id = b.robot_photo_id AND f.deleted_at IS NULL WHERE b.id = $1 AND b.org_id = $2`, [parse(uuid, req.params.id), orgIdOf(req)]));
   if (!f) throw notFound('Photo');
   res.set({ 'Content-Type': f.mime_type, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' }).send(f.data);
 }));

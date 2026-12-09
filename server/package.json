@@ -19,7 +19,11 @@
     "backup": "tsx src/scripts/backup.ts",
     "backup:prod": "node dist/scripts/backup.js",
     "restore": "tsx src/scripts/restore.ts",
-    "restore:prod": "node dist/scripts/restore.js"
+    "restore:prod": "node dist/scripts/restore.js",
+    "storage:move": "tsx src/scripts/storage-move.ts",
+    "storage:move:prod": "node dist/scripts/storage-move.js",
+    "storage:check": "tsx src/scripts/storage-check.ts",
+    "storage:check:prod": "node dist/scripts/storage-check.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

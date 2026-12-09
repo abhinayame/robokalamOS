@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { Params, exec, newId, query, queryOne, tx, type Db } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
+import { forgetAllAuth } from '../../lib/auth-cache.js';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors.js';
 import { ok, paging, parse, uuid, wrap } from '../../lib/http.js';
 import { nextLearnerCode } from '../../lib/codes.js';
@@ -42,6 +43,8 @@ const learnerFields = z.object({
   photo_url: z.string().url().max(500).refine((u) => u.startsWith('https://'), 'Photo URL must use https.').optional().nullable(),
   branch_id: uuid.optional().nullable(),
   enrolled_on: dateStr.optional(),
+  // School grade: 0 = KG, 1-12, 13 = finished school. Moved up each year by the school-year promotion.
+  grade: z.number().int().min(0).max(13).optional().nullable(),
 });
 
 // ---------------------------------------------------------------- helpers
@@ -91,7 +94,7 @@ async function enrich(rows: any[], orgId: string) {
     bs.forEach((b) => (b.teachers ?? []).forEach((t: any) => teachers.set(t.id, { id: t.id, full_name: t.full_name })));
     return {
       id: r.id, learner_code: r.learner_code, full_name: r.full_name, photo_url: r.photo_url, mobile: r.mobile, email: r.email,
-      school: r.school, location: r.location, status: r.status, enrolled_on: r.enrolled_on,
+      school: r.school, location: r.location, status: r.status, enrolled_on: r.enrolled_on, grade: r.grade ?? null,
       branch: branches.find((b) => b.id === r.branch_id) ?? null,
       parent: parents.find((p) => p.learner_id === r.id) ?? null,
       batches: bs.map(({ learner_id, teachers: _t, ...b }) => b),
@@ -156,11 +159,21 @@ async function getLearner360(req: Request, id: string) {
     queryOne(`SELECT count(*) AS n FROM learner_activity WHERE learner_id = $1`, [id]),
   ]);
   const active = memberships.filter((m) => m.membership_status === 'active');
+  // Phase 46: courses meant for this child's school grade that they are not already in.
+  const suggested = l.grade == null ? [] : await query(
+    `SELECT c.id, c.name, c.grade_min, c.grade_max, p.name AS program_name,
+            (SELECT count(*) FROM batches b WHERE b.course_id = c.id AND b.status IN ('upcoming','active') AND b.deleted_at IS NULL) AS open_batches
+       FROM courses c JOIN programs p ON p.id = c.program_id
+      WHERE c.org_id = $1 AND c.deleted_at IS NULL AND c.status = 'active' AND (c.grade_min IS NOT NULL OR c.grade_max IS NOT NULL)
+        AND $2 BETWEEN COALESCE(c.grade_min, 0) AND COALESCE(c.grade_max, 12)
+        AND NOT EXISTS (SELECT 1 FROM learner_batch_memberships m JOIN batches b ON b.id = m.batch_id WHERE m.learner_id = $3 AND b.course_id = c.id AND m.status IN ('active','completed'))
+      ORDER BY c.level_no IS NULL, c.level_no, c.name LIMIT 5`, [orgId, l.grade, id]);
   const { created_by, user_id, mobile_key, email_key, ...profile } = l;
   void created_by; void mobile_key; void email_key;
   return {
     ...profile,
     branch, memberships,
+    suggested_courses: suggested.map((c: any) => ({ ...c, open_batches: Number(c.open_batches) })),
     parents: parents.map((p: any) => ({ ...p, has_login: !!p.has_login })),
     login: login ? { email: login.email, status: login.status, last_login_at: login.last_login_at } : null,
     stats: {
@@ -218,6 +231,10 @@ router.patch('/:id', requirePerm('learner:update'), wrap(async (req, res) => {
     const fields: Record<string, unknown> = { ...body };
     delete fields.mobile;
     if (mobile !== undefined) fields.mobile = mobile;
+    if (body.grade !== undefined && (body.grade ?? null) !== (prev.grade ?? null)) {
+      fields.grade_as_of = new Date().toISOString().slice(0, 10);
+      fields.grade_source = body.grade == null ? null : 'staff';
+    }
     const keys = Object.keys(fields).filter((k) => fields[k] !== undefined);
     if (!keys.length) return;
     await exec(
@@ -342,6 +359,7 @@ router.delete('/:id/parents/:parentId', requirePerm('parent:manage'), wrap(async
     await recordActivity(db, { orgId, learnerId: id, type: 'parent.unlinked', title: 'Parent unlinked', actorUserId: req.user!.id });
     await audit({ orgId, actor: req.user, action: 'learner.parent_unlinked', entityType: 'learner', entityId: id, previous: { parent_id: parentId }, req }, db);
   });
+  forgetAllAuth();                                       // that parent's login must stop seeing this child at once
   ok(res, await getLearner360(req, id));
 }));
 

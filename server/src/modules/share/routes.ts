@@ -12,6 +12,7 @@ import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireAnyPerm, requireOrg } from '../../middleware/auth.js';
 import { getLevels, levelFor } from '../gamification/xp.js';
 import { cardSvg, type Card } from './svg.js';
+import { withBytes } from '../files/store.js';
 
 const router = Router(); // mounted at /api/share
 router.use(requireOrg, requireAnyPerm('classroom:read', 'portal:learner', 'portal:parent'));
@@ -34,7 +35,7 @@ router.get('/cards/:kind/:id.png', limit('share card', 60), wrap(async (req, res
   const kind = parse(z.enum(['badge', 'xp', 'certificate', 'project']), req.params.kind); const id = parse(uuid, req.params.id); const orgId = orgIdOf(req);
   const org = await queryOne(`SELECT name, slug, brand_app_name, brand_color, brand_accent, brand_logo_file_id, demo_booking_enabled FROM organizations WHERE id = $1`, [orgId]);
   const orgName = org?.brand_app_name || org?.name || 'Robokalam';
-  const logo = org?.brand_logo_file_id ? (await queryOne(`SELECT data, mime_type FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [org.brand_logo_file_id, orgId])) : null;
+  const logo = org?.brand_logo_file_id ? (await withBytes(await queryOne(`SELECT data, storage_key, mime_type FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [org.brand_logo_file_id, orgId]))) : null;
   const joinUrl = org?.demo_booking_enabled ? `${appUrl()}/book-demo/${org.slug}` : appUrl();
   const base = { format: q.format, orgName, logoDataUri: logo ? uri(logo.mime_type, logo.data) : null, color: /^#[0-9a-f]{6}$/i.test(org?.brand_color ?? '') ? org!.brand_color : '#12263f', accent: /^#[0-9a-f]{6}$/i.test(org?.brand_accent ?? '') ? org!.brand_accent : '#f5a524',
     qrDataUri: await QRCode.toDataURL(joinUrl, { margin: 1, width: 280 }), cta: org?.demo_booking_enabled ? 'Book a free demo class' : `Learn at ${orgName}`, ctaSmall: 'Scan to find out more', footnote: joinUrl.replace(/^https?:\/\//, '') };
@@ -63,7 +64,7 @@ router.get('/cards/:kind/:id.png', limit('share card', 60), wrap(async (req, res
     const it = await queryOne(`SELECT i.learner_id, i.title, i.description, i.status FROM portfolio_items i WHERE i.id = $1 AND i.org_id = $2 AND i.deleted_at IS NULL`, [id, orgId]);
     if (!it) throw notFound('Card'); const l = await visible(req, it.learner_id);
     if (it.status !== 'published') throw conflict('A teacher has to approve a project before it can be shared.', 'NOT_PUBLISHED');
-    const f = await queryOne(`SELECT data, mime_type FROM files WHERE owner_type = 'portfolio' AND owner_id = $1 AND deleted_at IS NULL AND mime_type LIKE 'image/%' ORDER BY created_at LIMIT 1`, [id]);
+    const f = await withBytes(await queryOne(`SELECT data, storage_key, mime_type FROM files WHERE owner_type = 'portfolio' AND owner_id = $1 AND deleted_at IS NULL AND mime_type LIKE 'image/%' ORDER BY created_at LIMIT 1`, [id]));
     card = { ...base, kind, who: display(l.full_name, q.name), headline: 'Look what I built!', title: it.title, sub: it.description ?? undefined, glyph: 'star', badgeKey: it.title, pictureDataUri: f ? uri(f.mime_type, f.data) : null };
   }
   const png = new Resvg(cardSvg(card), { font: { loadSystemFonts: false, fontFiles: fonts, defaultFontFamily: 'DejaVu Sans' }, fitTo: { mode: 'original' } }).render().asPng();

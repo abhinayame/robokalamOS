@@ -7,7 +7,7 @@ import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, wrap } from '../../lib/http.js';
 import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireOrg, requirePerm } from '../../middleware/auth.js';
-import { sha256 } from '../files/store.js';
+import { placeBytes, sha256, withBytes } from '../files/store.js';
 
 export const DEFAULT_BRAND = { name: 'Robokalam Learner OS', app_name: 'Robokalam', tagline: 'One Operating System for Every Learner.', color: '#12263f', accent: '#f5a524' };
 
@@ -57,7 +57,7 @@ publicRouter.get('/branding', wrap(async (req, res) => {
 publicRouter.get('/orgs/:slug/logo', wrap(async (req, res) => {
   const o = await findOrg(String(req.params.slug), undefined);
   if (!o?.brand_logo_file_id) throw notFound('Logo');
-  const f = await queryOne(`SELECT mime_type, data FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [o.brand_logo_file_id, o.id]);
+  const f = await withBytes(await queryOne(`SELECT mime_type, data, storage_key FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [o.brand_logo_file_id, o.id]));
   if (!f || f.mime_type !== 'image/png') throw notFound('Logo');
   res.setHeader('Content-Type', 'image/png'); res.setHeader('Content-Length', String(f.data.length));
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
@@ -119,9 +119,10 @@ adminRouter.post('/logo', limit('upload', 40), express.raw({ type: () => true, l
   if (sz.w !== sz.h) throw badRequest(`The logo must be square (yours is ${sz.w}×${sz.h}).`);
   if (sz.w < 512 || sz.w > 2048) throw badRequest(`The logo must be between 512 and 2048 pixels wide (yours is ${sz.w}). It is also used as the app icon.`);
   const orgId = orgIdOf(req); const id = newId();
+  const at = await placeBytes(orgId, 'files', id, buf, 'image/png');
   await tx(async (db) => {
     const prev = await queryOne(`SELECT brand_logo_file_id FROM organizations WHERE id = $1 FOR UPDATE`, [orgId], db);
-    await exec(`INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, owner_type, owner_id, data) VALUES ($1,$2,$3,'logo.png','image/png',$4,$5,'branding',$6,$7)`, [id, orgId, req.user!.id, buf.length, sha256(buf), orgId, buf], db);
+    await exec(`INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, owner_type, owner_id, data, storage, storage_key) VALUES ($1,$2,$3,'logo.png','image/png',$4,$5,'branding',$6,$7,$8,$9)`, [id, orgId, req.user!.id, buf.length, sha256(buf), orgId, at.data, at.storage, at.storage_key], db);
     await exec(`UPDATE organizations SET brand_logo_file_id = $2 WHERE id = $1`, [orgId, id], db);
     if (prev?.brand_logo_file_id) await exec(`UPDATE files SET deleted_at = NOW(3), data = '' WHERE id = $1 AND owner_type = 'branding'`, [prev.brand_logo_file_id], db);
   });

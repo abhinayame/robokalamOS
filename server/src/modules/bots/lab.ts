@@ -11,6 +11,7 @@ import { definitionSchema } from './engine.js';
 import { inlineSafe, transcribe, transcribeConfigured } from './media.js';
 import { messengerConfigured } from './messenger.js';
 import { startFlowFor } from './runtime.js';
+import { withBytes } from '../files/store.js';
 
 /**
  * Phase 37 (mounted inside /api/bots): bot versions and undo, A/B tests, bots started by staff from the inbox, photos and voice notes
@@ -149,7 +150,7 @@ labRouter.put('/inbox/:phone/lang', manageInbox, wrap(async (req, res) => {
   ok(res, { lang });
 }));
 labRouter.get('/inbox/media/:id', read, wrap(async (req, res) => {
-  const m = await queryOne(`SELECT kind, mime_type, file_name, data FROM wa_media WHERE id = $1 AND org_id = $2`, [parse(uuid, req.params.id), orgIdOf(req)]);
+  const m = await withBytes(await queryOne(`SELECT kind, mime_type, file_name, data, storage_key FROM wa_media WHERE id = $1 AND org_id = $2`, [parse(uuid, req.params.id), orgIdOf(req)]));
   if (!m?.data) throw notFound('File');
   const inline = inlineSafe(m.mime_type, m.kind);
   res.setHeader('Content-Type', inline ? m.mime_type : 'application/octet-stream');
@@ -159,7 +160,7 @@ labRouter.get('/inbox/media/:id', read, wrap(async (req, res) => {
 }));
 labRouter.post('/inbox/media/:id/transcribe', manageInbox, limit('transcribe', 30), wrap(async (req, res) => {
   const orgId = orgIdOf(req);
-  const m = await queryOne(`SELECT md.id, md.kind, md.mime_type, md.data, md.phone, c.lang FROM wa_media md LEFT JOIN wa_contacts c ON c.org_id = md.org_id AND c.phone = md.phone WHERE md.id = $1 AND md.org_id = $2`, [parse(uuid, req.params.id), orgId]);
+  const m = await withBytes(await queryOne(`SELECT md.id, md.kind, md.mime_type, md.data, md.storage_key, md.phone, c.lang FROM wa_media md LEFT JOIN wa_contacts c ON c.org_id = md.org_id AND c.phone = md.phone WHERE md.id = $1 AND md.org_id = $2`, [parse(uuid, req.params.id), orgId]));
   if (!m) throw notFound('File');
   if (m.kind !== 'audio' || !m.data) throw badRequest('Only voice notes and audio can be written out.');
   if (!transcribeConfigured()) throw conflict('Voice notes cannot be written out yet: set TRANSCRIBE_PROVIDER (sarvam or openai) and its key on the server.', 'NOT_CONFIGURED');

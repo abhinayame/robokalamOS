@@ -11,6 +11,8 @@ import Fees from './pages/Fees';
 import Branding from './pages/Branding';
 import SignInSettings from './pages/SignInSettings';
 import Holidays from './pages/Holidays';
+import SchoolGrades from './pages/SchoolGrades';
+import SyllabusProgress from './pages/SyllabusProgress';
 import Competitions from './pages/Competitions';
 import EventPublic from './pages/EventPublic';
 import MyFees from './pages/MyFees';
@@ -183,6 +185,8 @@ export default function App() {
         <Route path="settings/branding" element={<Guard perm="org:manage"><Branding /></Guard>} />
         <Route path="settings/whatsapp-sign-in" element={<Guard perm="org:manage"><SignInSettings /></Guard>} />
         <Route path="holidays" element={<Guard perm="calendar:manage"><Holidays /></Guard>} />
+        <Route path="syllabus-progress" element={<Guard perm="attendance:read"><SyllabusProgress /></Guard>} />
+        <Route path="school-grades" element={<Guard perm="learner:read"><SchoolGrades /></Guard>} />
         <Route path="competitions" element={<Guard perm="events:manage"><Competitions /></Guard>} />
         <Route path="competitions/:id" element={<Guard perm="events:manage"><Competitions /></Guard>} />
         <Route path="settings/reminders" element={<Guard perm="comms:read"><Reminders /></Guard>} />
