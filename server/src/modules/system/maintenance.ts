@@ -2,6 +2,7 @@ import { sweepLiveSessions } from '../live/service.js';
 import { env } from '../../config/env.js';
 import { exec } from '../../db/pool.js';
 import { logger } from '../../lib/logger.js';
+import { sweepBucket } from './storage-move.js';
 
 /**
  * Housekeeping. Only removes things that have no business value: expired sign-in sessions, uploads nobody attached,
@@ -19,6 +20,9 @@ export async function runMaintenance() {
     old_webhooks: (await exec(`DELETE FROM webhook_events WHERE received_at < DATE_SUB(NOW(3), INTERVAL 90 DAY)`)).affectedRows,
     read_notifications: (await exec(`DELETE FROM notifications WHERE read_at IS NOT NULL AND read_at < DATE_SUB(NOW(3), INTERVAL 180 DAY)`)).affectedRows,
     deleted_file_bytes: (await exec(`UPDATE files SET data = '' WHERE deleted_at IS NOT NULL AND deleted_at < DATE_SUB(NOW(3), INTERVAL 30 DAY) AND size_bytes > 0 AND LENGTH(data) > 0`)).affectedRows,
+    // Phase 46: video uploads that were started but never finished, then bucket copies of long-deleted files
+    unfinished_uploads: (await exec(`UPDATE files SET deleted_at = NOW(3) WHERE upload_status = 'pending' AND deleted_at IS NULL AND created_at < DATE_SUB(NOW(3), INTERVAL 1 DAY)`)).affectedRows,
+    bucket_objects_removed: await sweepBucket().catch((e) => { logger.warn({ err: e }, 'bucket clean-up failed'); return 0; }),
   };
   logger.info(r, 'maintenance finished');
   return r;

@@ -87,6 +87,15 @@ const schema = z.object({
   SAAS_RAZORPAY_WEBHOOK_SECRET: z.preprocess(blank, z.string().min(8, 'must be at least 8 characters').optional()),
   METRICS_TOKEN: z.preprocess(blank, z.string().min(24, 'must be at least 24 characters').optional()),
   WA_MEDIA_MAX_MB: z.coerce.number().int().min(1).max(64).default(16),
+  // File storage (Phase 46). Without these, uploads stay in the database as before. With them, new uploads go to an S3-compatible bucket
+  // (Cloudflare R2, AWS S3, Backblaze B2, Wasabi…) and robot videos become possible. Backend only: the keys never reach the browser.
+  STORAGE_S3_ENDPOINT: z.preprocess(blank, z.string().url().optional()),           // e.g. https://<account>.r2.cloudflarestorage.com or https://s3.ap-south-1.amazonaws.com
+  STORAGE_S3_BUCKET: z.preprocess(blank, z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, 'must be a valid bucket name').optional()),
+  STORAGE_S3_REGION: z.preprocess(blank, z.string().max(40).default('auto')),
+  STORAGE_S3_ACCESS_KEY_ID: z.preprocess(blank, z.string().min(8).optional()),
+  STORAGE_S3_SECRET_ACCESS_KEY: z.preprocess(blank, z.string().min(16).optional()),
+  STORAGE_S3_PATH_STYLE: z.enum(['true', 'false']).default('true'),
+  VIDEO_MAX_MB: z.coerce.number().int().min(5).max(1024).default(200),
   // Zoom (Server-to-Server OAuth app): creates meetings and receives join/leave/recording webhooks. Backend only.
   ZOOM_ACCOUNT_ID: z.preprocess(blank, z.string().optional()),
   ZOOM_CLIENT_ID: z.preprocess(blank, z.string().optional()),

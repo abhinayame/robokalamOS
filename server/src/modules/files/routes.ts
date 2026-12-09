@@ -3,12 +3,13 @@ import { env } from '../../config/env.js';
 import { Params, exec, newId, queryOne } from '../../db/pool.js';
 import { learnerScope } from '../../lib/scope.js';
 import { audit } from '../../lib/audit.js';
-import { badRequest, notFound } from '../../lib/errors.js';
+import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireAnyPerm, requireOrg } from '../../middleware/auth.js';
 import { openRoom } from '../classroom/access.js';
-import { ALLOWED, inspectFile, sanitizeName, sha256 } from './store.js';
+import { ALLOWED, VIDEO, bytesOf, inspectFile, placeBytes, sanitizeName, sha256 } from './store.js';
+import { deleteObject, headObject, getObject, objectKey, presign, storeOn } from '../../lib/objstore.js';
 
 const router = Router();
 router.use(requireOrg);
@@ -27,14 +28,54 @@ router.post('/',
     if (!Buffer.isBuffer(buf) || !buf.length) throw badRequest('Send the file bytes as the request body.');
     const info = inspectFile(name, buf);
     const id = newId();
+    const at = await placeBytes(orgIdOf(req), 'files', id, buf, info.mime);
     await exec(
-      `INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, data) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [id, orgIdOf(req), req.user!.id, name, info.mime, buf.length, sha256(buf), buf]);
+      `INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, data, storage, storage_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [id, orgIdOf(req), req.user!.id, name, info.mime, buf.length, sha256(buf), at.data, at.storage, at.storage_key]);
     await audit({ orgId: orgIdOf(req), actor: req.user, action: 'file.uploaded', entityType: 'file', entityId: id, next: { name, size: buf.length, mime: info.mime }, req });
     ok(res, { id, name, size: buf.length, mime: info.mime, kind: info.kind }, undefined, 201);
   }));
 
-router.get('/allowed', requireAnyPerm('classroom:read', 'classroom:manage', 'classroom:interact', 'lms:learn'), (_req, res) => ok(res, { extensions: Object.keys(ALLOWED), max_mb: env.UPLOAD_MAX_MB }));
+router.get('/allowed', requireAnyPerm('classroom:read', 'classroom:manage', 'classroom:interact', 'lms:learn'), (_req, res) => ok(res, { extensions: Object.keys(ALLOWED), max_mb: env.UPLOAD_MAX_MB,
+  video: { enabled: storeOn(), extensions: Object.keys(VIDEO), max_mb: env.VIDEO_MAX_MB } }));
+
+/**
+ * Phase 46: start a video upload. The browser then PUTs the file to `upload_url` (valid 30 minutes, this one object only) and calls
+ * `/complete`. Until then the file is `pending` and nobody can open it; unfinished uploads are removed by the daily clean-up.
+ */
+router.post('/video', limit('upload', 40), requireAnyPerm('classroom:manage', 'classroom:interact', 'lms:learn'), wrap(async (req, res) => {
+  if (!storeOn()) throw conflict('Videos need file storage (a bucket) to be set up by the administrator. You can add a YouTube or Drive link instead.', 'STORAGE_OFF');
+  const name = sanitizeName(String(req.body?.name ?? '')); const size = Number(req.body?.size);
+  const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+  const spec = VIDEO[ext]; if (!spec) throw badRequest(`Use a video file: ${Object.keys(VIDEO).join(', ')}.`);
+  if (!Number.isInteger(size) || size <= 0) throw badRequest('Send the file size in bytes.');
+  if (size > env.VIDEO_MAX_MB * 1024 * 1024) throw badRequest(`Videos can be up to ${env.VIDEO_MAX_MB} MB. Trim it or lower the quality and try again.`);
+  const orgId = orgIdOf(req); const id = newId(); const key = objectKey(orgId, 'files', id);
+  await exec(`INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, data, storage, storage_key, upload_status) VALUES ($1,$2,$3,$4,$5,$6,'',NULL,'s3',$7,'pending')`,
+    [id, orgId, req.user!.id, name, spec.mime, size, key]);
+  ok(res, { id, upload_url: presign('PUT', key, 1800, { contentType: spec.mime }), content_type: spec.mime, expires_in: 1800 }, undefined, 201);
+}));
+
+/** Finish a video upload: the object must be there, within the size limit, and really be a video (checked from its first bytes). */
+router.post('/:id/complete', requireAnyPerm('classroom:manage', 'classroom:interact', 'lms:learn'), wrap(async (req, res) => {
+  const id = parse(uuid, req.params.id); const orgId = orgIdOf(req);
+  const f = await queryOne(`SELECT id, original_name, mime_type, storage_key, upload_status FROM files WHERE id = $1 AND org_id = $2 AND uploader_user_id = $3 AND deleted_at IS NULL`, [id, orgId, req.user!.id]);
+  if (!f) throw notFound('File');
+  if (f.upload_status === 'ready') return ok(res, { id, ready: true });
+  const head = await headObject(f.storage_key);
+  if (!head) throw conflict('The video has not arrived yet. Upload it again.', 'NOT_UPLOADED');
+  const ext = f.original_name.split('.').pop()!.toLowerCase();
+  const first = await getObject(f.storage_key, 'bytes=0-63');
+  const bad = head.size > env.VIDEO_MAX_MB * 1024 * 1024 ? `Videos can be up to ${env.VIDEO_MAX_MB} MB.` : !VIDEO[ext]?.magic(first) ? 'The file content is not a video of that type (is it renamed or damaged?).' : null;
+  if (bad) {
+    await deleteObject(f.storage_key).catch(() => {});
+    await exec(`UPDATE files SET deleted_at = NOW(3), storage_key = NULL WHERE id = $1`, [id]);
+    throw badRequest(bad);
+  }
+  await exec(`UPDATE files SET upload_status = 'ready', size_bytes = $2 WHERE id = $1`, [id, head.size]);
+  await audit({ orgId, actor: req.user, action: 'file.uploaded', entityType: 'file', entityId: id, next: { name: f.original_name, size: head.size, mime: f.mime_type, storage: 's3' }, req });
+  ok(res, { id, ready: true, name: f.original_name, size: head.size, mime: f.mime_type, kind: 'video' });
+}));
 
 /** Can this caller read the file? Derived from the thing it is attached to, never from the file id alone. */
 async function canRead(req: Request, f: { uploader_user_id: string; owner_type: string | null; owner_id: string | null }): Promise<boolean> {
@@ -73,17 +114,26 @@ async function canRead(req: Request, f: { uploader_user_id: string; owner_type: 
 router.get('/:id', requireAnyPerm('classroom:read', 'classroom:manage', 'classroom:interact', 'lms:learn'), wrap(async (req, res) => {
   const id = parse(uuid, req.params.id);
   const f = await queryOne(
-    `SELECT id, uploader_user_id, owner_type, owner_id, original_name, mime_type, size_bytes, data FROM files WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`,
+    `SELECT id, uploader_user_id, owner_type, owner_id, original_name, mime_type, size_bytes, storage, storage_key, upload_status, data FROM files WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`,
     [id, orgIdOf(req)]);
-  if (!f || !(await canRead(req, f))) throw notFound('File');
+  if (!f || f.upload_status !== 'ready' || !(await canRead(req, f))) throw notFound('File');
   const ext = f.original_name.includes('.') ? f.original_name.split('.').pop()!.toLowerCase() : '';
-  const inline = req.query.inline === '1' && ALLOWED[ext]?.inline;
+  const inline = req.query.inline === '1' && (ALLOWED[ext]?.inline || VIDEO[ext]);
+  const disposition = `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.original_name)}`;
+  // Phase 46: a video in the bucket streams straight from there through a link that works for 10 minutes (so seeking works and
+  // the server does not hold the whole file); everything else is still sent by the server with the safe headers below.
+  if (f.storage === 's3' && String(f.mime_type).startsWith('video/')) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.redirect(302, presign('GET', f.storage_key, 600, { contentType: f.mime_type, disposition }));
+  }
+  f.data = await bytesOf(f);
+  if (!f.data) throw notFound('File');
   res.setHeader('Content-Type', f.mime_type);
   res.setHeader('Content-Length', String(f.data.length));
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");   // an uploaded file can never run script
   res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
-  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.original_name)}`);
+  res.setHeader('Content-Disposition', disposition);
   res.send(f.data);
 }));
 

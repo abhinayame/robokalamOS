@@ -123,6 +123,10 @@ export function PlatformHealth() {
         <div className="card card-pad"><b>Slowest routes</b><table className="t" style={{ marginTop: 6 }}><tbody>{h.traffic.slowest_routes.map((r: any) => <tr key={r.route}><td className="small"><code>{r.route}</code></td><td className="right small">max {r.max_ms} ms · avg {r.avg_ms} ms</td></tr>)}</tbody></table></div>
         <div className="card card-pad"><b>Recent alerts</b>{!h.alerts.recent.length ? <p className="small muted">None yet.</p> : h.alerts.recent.map((a: any) => <div key={a.id} className="small" style={{ padding: '3px 0' }}><b>{RULE[a.rule] ?? a.rule}</b> {fmtDateTime(a.fired_at)} → resolved {fmtDateTime(a.resolved_at)}</div>)}
           <p className="small muted" style={{ marginTop: 8 }}>Prometheus: {h.prometheus.enabled ? <>scrape <code>{h.prometheus.path}</code> with the METRICS_TOKEN bearer token.</> : 'off (set METRICS_TOKEN to turn on /metrics).'} Process up {Math.round(h.process.uptime_s / 60)} min, {h.process.rss_mb} MB, Node {h.process.node}.</p></div>
+          {h.storage && <div className="card card-pad"><h3 style={{ marginTop: 0 }}>File storage</h3>
+            <p className="small" style={{ margin: 0 }}>{h.storage.bucket_configured ? <>Bucket connected. New uploads go to the bucket.</> : <>No bucket set up: files are kept in the database (set the STORAGE_S3_* settings to move them).</>}</p>
+            <p className="small muted" style={{ margin: '6px 0 0' }}>In the database: {h.storage.files_in_database} files and {h.storage.media_in_database} WhatsApp media ({(h.storage.bytes_in_database / 1048576).toFixed(1)} MB). In the bucket: {h.storage.files_in_bucket} files, {h.storage.media_in_bucket} media.
+              {h.storage.bucket_configured && (h.storage.files_in_database + h.storage.media_in_database) > 0 && <> Run <code>npm run storage:move:prod</code> on the server to copy the rest (each copy is checked before the database copy is cleared).</>}</p></div>}
       </div>
     </>}</Async>
   </>;

@@ -114,6 +114,7 @@ opsRouter.get('/health', wrap(async (_req, res) => {
     organizations: { total: Number(orgs?.n ?? 0), active: Number(orgs?.active ?? 0), by_subscription: subs.map((s: any) => ({ status: s.status, count: Number(s.n) })) },
     prometheus: { enabled: !!env.METRICS_TOKEN, path: '/metrics' },
     process: { uptime_s: Math.round(process.uptime()), rss_mb: Math.round(process.memoryUsage().rss / 1048576), node: process.version },
+    storage: await (await import('./storage-move.js')).storageStatus(),                     // Phase 46: files in the database vs the bucket
   });
 }));
 opsRouter.post('/health/check', wrap(async (_req, res) => ok(res, await runAlertsOnce())));

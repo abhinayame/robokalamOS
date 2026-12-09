@@ -29,6 +29,18 @@ export const ALLOWED: Record<string, Kind> = {
   csv:  { mime: 'text/csv; charset=utf-8', kind: 'other', magic: isText, inline: false },
 };
 
+/**
+ * Phase 46: robot videos. They are accepted only when a bucket is configured, go from the browser straight to the bucket through a
+ * short-lived upload link, and are checked from their first bytes before they become visible.
+ */
+const ftyp = (brands: string[]) => (b: Buffer) => b.subarray(4, 8).toString('latin1') === 'ftyp' && brands.some((x) => b.subarray(8, 12).toString('latin1').startsWith(x));
+export const VIDEO: Record<string, { mime: string; magic: (b: Buffer) => boolean }> = {
+  mp4:  { mime: 'video/mp4', magic: ftyp(['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V', 'dash', 'MSNV', '3gp']) },
+  m4v:  { mime: 'video/mp4', magic: ftyp(['M4V', 'isom', 'mp42', 'mp41']) },
+  mov:  { mime: 'video/quicktime', magic: ftyp(['qt']) },
+  webm: { mime: 'video/webm', magic: startsWith(0x1a, 0x45, 0xdf, 0xa3) },
+};
+
 export function sanitizeName(raw: string): string {
   const base = raw.replace(/[\\/]/g, '_').replace(/[\u0000-\u001f\u007f"<>|:*?]/g, '').trim().replace(/^\.+/, '');
   return base.slice(-150) || 'file';
@@ -87,3 +99,34 @@ export async function attachFiles(db: Db, a: { orgId: string; userId: string; ow
 
 export const removeOwnerFiles = (db: Db, ownerType: string, ownerId: string) =>
   exec(`UPDATE files SET deleted_at = NOW(3) WHERE owner_type = $1 AND owner_id = $2 AND deleted_at IS NULL`, [ownerType, ownerId], db);
+
+/**
+ * Phase 46: where a new file's bytes go. With a bucket configured they are uploaded there first and the row keeps only the key;
+ * otherwise they stay in the database as before. Use the result's `data`, `storage` and `storage_key` in the INSERT.
+ */
+export async function placeBytes(orgId: string, table: 'files' | 'wa_media', id: string, buf: Buffer | null, mime: string): Promise<{ data: Buffer | null; storage: 'db' | 's3'; storage_key: string | null }> {
+  const { storeOn, putObject, objectKey } = await import('../../lib/objstore.js');
+  if (!buf || !buf.length || !storeOn()) return { data: buf, storage: 'db', storage_key: null };
+  const key = objectKey(orgId, table, id);
+  try { await putObject(key, buf, mime); }
+  catch (e) {
+    const { logger } = await import('../../lib/logger.js'); logger.error({ err: e }, 'file storage upload failed');
+    const { AppError } = await import('../../lib/errors.js');
+    throw new AppError(503, 'STORAGE_UNAVAILABLE', 'File storage is not reachable right now, so the file was not saved. Please try again in a few minutes.');
+  }
+  return { data: null, storage: 's3', storage_key: key };
+}
+
+/** The bytes of a stored file or media row, wherever they live. Select `data, storage_key` (both) to use it. */
+export async function bytesOf(row: { data?: Buffer | null; storage_key?: string | null } | null | undefined): Promise<Buffer | null> {
+  if (!row) return null;
+  if (row.data && row.data.length) return row.data;
+  if (row.storage_key) { const { getObject } = await import('../../lib/objstore.js'); return getObject(row.storage_key); }
+  return row.data ?? null;
+}
+/** Same row, with `data` filled in from the bucket when needed (for code that reads `.data`). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows come from queryOne (any)
+export async function withBytes(row: any): Promise<any> {
+  if (!row) return null;
+  return { ...row, data: await bytesOf(row) };
+}

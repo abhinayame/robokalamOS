@@ -14,6 +14,7 @@ import { addDays, zonedToUtc } from '../attendance/time.js';
 import { homeLink, progressUrl, reportLink } from '../demo/growtokens.js';
 import { todayIn } from '../fees/money.js';
 import { buildReport, prevMonth } from '../progress/report.js';
+import { bytesOf, withBytes } from '../files/store.js';
 
 /**
  * Phase 35: the parent home. One signed link per parent (no password) shows each child's classes, attendance, fees,
@@ -191,7 +192,7 @@ publicFamily.get('/report/:token', limit('report card', 30), wrap(async (req, re
   const r = await buildReport(l.org_id, l.id, month, l.timezone || 'Asia/Kolkata'); if (!r) throw notFound('Report');
   const brand = await queryOne(`SELECT COALESCE(brand_app_name, name) AS name, brand_color, brand_logo_file_id FROM organizations WHERE id = $1`, [l.org_id]);
   const color = /^#[0-9a-f]{6}$/i.test(brand?.brand_color ?? '') ? brand!.brand_color : '#12263f';
-  const logo = brand?.brand_logo_file_id ? (await queryOne(`SELECT data FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [brand.brand_logo_file_id, l.org_id]))?.data : null;
+  const logo = brand?.brand_logo_file_id ? (await bytesOf(await queryOne(`SELECT data, storage_key FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [brand.brand_logo_file_id, l.org_id]))) : null;
   const { pdfReport } = await import('../progress/routes.js');
   const doc = new PDFDocument({ size: 'A4', margin: 48, info: { Title: `Report card ${month} - ${l.full_name}`, Author: brand?.name ?? '' } });
   res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="report-${month}-${l.learner_code}.pdf"`); res.setHeader('Cache-Control', 'private, no-store');
@@ -212,8 +213,8 @@ publicFamily.get('/showcase/:org', limit('showcase', 120), wrap(async (req, res)
     items: items.map((i) => ({ id: i.id, title: i.title, description: i.description, child: first(i.full_name), batch: i.batch, youtube_id: yt(i.video_url), photo_url: i.photo_id ? `/api/public/showcase/${o.slug}/photo/${i.photo_id}` : null })) });
 }));
 publicFamily.get('/showcase/:org/photo/:fileId', limit('showcase photo', 300), wrap(async (req, res) => {
-  const f = await queryOne(`SELECT f.mime_type, f.data FROM files f JOIN portfolio_items p ON p.id = f.owner_id AND f.owner_type = 'portfolio' AND p.status = 'published' AND p.featured_at IS NOT NULL AND p.deleted_at IS NULL
-      JOIN learners l ON l.id = p.learner_id AND l.showcase_consent = TRUE JOIN organizations o ON o.id = p.org_id AND o.slug = $2 WHERE f.id = $1 AND f.deleted_at IS NULL AND f.mime_type LIKE 'image/%'`, [parse(uuid, req.params.fileId), String(req.params.org)]);
+  const f = await withBytes(await queryOne(`SELECT f.mime_type, f.data, f.storage_key FROM files f JOIN portfolio_items p ON p.id = f.owner_id AND f.owner_type = 'portfolio' AND p.status = 'published' AND p.featured_at IS NOT NULL AND p.deleted_at IS NULL
+      JOIN learners l ON l.id = p.learner_id AND l.showcase_consent = TRUE JOIN organizations o ON o.id = p.org_id AND o.slug = $2 WHERE f.id = $1 AND f.deleted_at IS NULL AND f.mime_type LIKE 'image/%'`, [parse(uuid, req.params.fileId), String(req.params.org)]));
   if (!f) throw notFound('Photo');
   res.set({ 'Content-Type': f.mime_type, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' }).send(f.data);
 }));

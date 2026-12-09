@@ -98,8 +98,11 @@ export async function prepareMedia(m: InboundMedia): Promise<PreparedMedia> {
 }
 export async function saveMedia(orgId: string, phone: string, p: PreparedMedia) {
   const id = newId();
-  await exec(`INSERT INTO wa_media (id, org_id, phone, kind, mime_type, size_bytes, file_name, data, transcript, transcript_lang, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [id, orgId, phone, p.kind, p.mime.slice(0, 100), p.size, p.fileName, p.data, p.transcript, p.transcriptLang, p.status]);
+  const { placeBytes } = await import('../files/store.js');
+  let at: { data: Buffer | null; storage: string; storage_key: string | null } = { data: p.data, storage: 'db', storage_key: null };
+  try { at = await placeBytes(orgId, 'wa_media', id, p.data, p.mime); } catch { /* bucket unreachable: keep the bytes in the database so nothing is lost */ }
+  await exec(`INSERT INTO wa_media (id, org_id, phone, kind, mime_type, size_bytes, file_name, data, storage, storage_key, transcript, transcript_lang, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [id, orgId, phone, p.kind, p.mime.slice(0, 100), p.size, p.fileName, at.data, at.storage, at.storage_key, p.transcript, p.transcriptLang, p.status]);
   return id;
 }
 /** What the conversation shows (and the bots read) for a media message: the transcript, the caption, or what kind of file it is. */

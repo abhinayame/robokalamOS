@@ -16,6 +16,7 @@ import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middlewa
 import { resolveLearnerIds, selectorSchema } from '../selection/resolver.js';
 import { TEMPLATES, TOKENS, fillBody, fmtDate, issueCertificate, issueForBatch } from './service.js';
 import { drawCertificate } from './render.js';
+import { bytesOf } from '../files/store.js';
 
 const router = Router(); // mounted at /api/certificates
 router.use(requireOrg);
@@ -113,7 +114,7 @@ router.post('/:id/revoke', manage, wrap(async (req, res) => {
 export async function brandFor(orgId: string, showLogo: boolean) {
   const org = await queryOne(`SELECT name, brand_color, brand_logo_file_id FROM organizations WHERE id = $1`, [orgId]);
   const color = /^#[0-9a-f]{6}$/i.test(org?.brand_color ?? '') ? org!.brand_color : '#12263f';
-  const logo = showLogo && org?.brand_logo_file_id ? ((await queryOne(`SELECT data FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [org.brand_logo_file_id, orgId]))?.data as Buffer | undefined) ?? null : null;
+  const logo = showLogo && org?.brand_logo_file_id ? ((await bytesOf(await queryOne(`SELECT data, storage_key FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [org.brand_logo_file_id, orgId]))) as Buffer | undefined) ?? null : null;
   return { name: org?.name ?? '', color, logo };
 }
 export async function sendPdf(res: any, c: any, brand: { name: string; color: string; logo: Buffer | null }, filename: string) {

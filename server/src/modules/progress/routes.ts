@@ -16,6 +16,7 @@ import { orgInfo } from '../fees/service.js';
 import { todayIn } from '../fees/money.js';
 import { resolveLearnerIds, selectorSchema } from '../selection/resolver.js';
 import { buildReport, monthOk, prevMonth, type Report } from './report.js';
+import { bytesOf } from '../files/store.js';
 
 const router = Router(); // mounted at /api/progress
 router.use(requireOrg);
@@ -48,7 +49,7 @@ router.get('/learners/:id/report.pdf', view, limit('report pdf', 30), wrap(async
   const month = parse(monthQ, req.query.month); const r = (await buildReport(orgId, l.id, month, org.tz))!;
   const brand = await queryOne(`SELECT COALESCE(brand_app_name, name) AS name, brand_color, brand_logo_file_id FROM organizations WHERE id = $1`, [orgId]);
   const color = /^#[0-9a-f]{6}$/i.test(brand?.brand_color ?? '') ? brand!.brand_color : '#12263f';
-  const logo = brand?.brand_logo_file_id ? (await queryOne(`SELECT data FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [brand.brand_logo_file_id, orgId]))?.data : null;
+  const logo = brand?.brand_logo_file_id ? (await bytesOf(await queryOne(`SELECT data, storage_key FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [brand.brand_logo_file_id, orgId]))) : null;
   const doc = new PDFDocument({ size: 'A4', margin: 48, info: { Title: `Progress report ${month} - ${l.full_name}`, Author: brand?.name ?? '' } });
   res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="progress-${month}-${l.learner_code}.pdf"`); res.setHeader('Cache-Control', 'private, no-store');
   doc.pipe(res); pdfReport(doc, r, brand?.name ?? '', color, logo, new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }));

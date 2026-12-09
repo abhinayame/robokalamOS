@@ -65,6 +65,21 @@ export const api = {
     catch { throw new ApiError(0, 'NETWORK', 'Upload failed. Check your connection and try again.'); }
     return (await json<{ data: any }>(res)).data;
   },
+  /**
+   * Phase 46: a video goes from the browser straight to the bucket through a 30-minute upload link, then the server checks it.
+   * `onProgress` gets 0–100.
+   */
+  async uploadVideo(file: File, onProgress?: (pct: number) => void): Promise<{ id: string; name: string; size: number; mime: string }> {
+    const start = (await this.post('/api/files/video', { name: file.name, size: file.size })).data as { id: string; upload_url: string; content_type: string };
+    await new Promise<void>((resolve, reject) => {
+      const x = new XMLHttpRequest(); x.open('PUT', start.upload_url); x.setRequestHeader('Content-Type', start.content_type);
+      x.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100)); };
+      x.onload = () => (x.status >= 200 && x.status < 300 ? resolve() : reject(new ApiError(x.status, 'UPLOAD_FAILED', 'The video could not be uploaded. Try again.')));
+      x.onerror = () => reject(new ApiError(0, 'NETWORK', 'Upload failed. Check your connection and try again.'));
+      x.send(file);
+    });
+    return (await this.post(`/api/files/${start.id}/complete`, {})).data;
+  },
   /** Upload a file's raw bytes to any endpoint that takes them (the organization logo). */
   async upload2(url: string, file: File) {
     const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': csrf() };

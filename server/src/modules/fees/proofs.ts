@@ -12,6 +12,7 @@ import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requirePerm } from '../../middleware/auth.js';
 import { fromPaise, rupees, toPaise } from './money.js';
 import { applyPayment } from './service.js';
+import { withBytes } from '../files/store.js';
 
 /**
  * Payment screenshots sent on WhatsApp. The picture is kept for the accounts team with what the AI could read from it (amount,
@@ -107,7 +108,7 @@ async function proofOf(orgId: string, id: string) { const p = await queryOne(`${
 
 proofsRouter.get('/proofs/:id/image', read, wrap(async (req, res) => {
   const p = await proofOf(orgIdOf(req), parse(uuid, req.params.id));
-  const m = p.media_id ? await queryOne(`SELECT mime_type, data FROM wa_media WHERE id = $1 AND org_id = $2`, [p.media_id, p.org_id]) : null;
+  const m = p.media_id ? await withBytes(await queryOne(`SELECT mime_type, data, storage_key FROM wa_media WHERE id = $1 AND org_id = $2`, [p.media_id, p.org_id])) : null;
   if (!m?.data || !/^image\//.test(m.mime_type)) throw notFound('Image');
   res.setHeader('Content-Type', m.mime_type); res.setHeader('Cache-Control', 'private, max-age=3600'); res.setHeader('X-Content-Type-Options', 'nosniff');
   res.send(m.data);
