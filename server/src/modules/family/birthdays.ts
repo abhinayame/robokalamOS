@@ -104,3 +104,15 @@ export async function upcomingBirthdays(orgId: string, tz: string, scope: (p: Pa
   }
   return out;
 }
+
+let timer: NodeJS.Timeout | null = null; let busy = false;
+/** Every 15 minutes on the comms worker. Schools that have not turned wishes on are not touched. */
+export function startBirthdayWorker() {
+  if (process.env.NODE_ENV === 'test' || process.env.COMMS_WORKER === 'false' || timer) return;
+  timer = setInterval(async () => {
+    if (busy) return; busy = true;
+    try { const r = await runBirthdays(); if (r.children) logger.info(r, 'birthday wishes'); } catch (e) { logger.warn({ err: e }, 'birthday pass failed'); } finally { busy = false; }
+  }, 15 * 60_000);
+  timer.unref();
+}
+export function stopBirthdayWorker() { if (timer) clearInterval(timer); timer = null; }

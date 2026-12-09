@@ -73,6 +73,8 @@ import { publicGrow, staffGrow } from './modules/demo/grow.js';
 import { landingHtml, publicPages, staffPages } from './modules/growth/pages.js';
 import { publicReview, staffGrowthKinds } from './modules/growth/kinds.js';
 import { publicFamily, staffFamily } from './modules/family/routes.js';
+import { challengesRouter } from './modules/family/challenges.js';
+import { admissionFormsRouter, publicAdmission } from './modules/admissions/form.js';
 import { inventory } from './modules/ops/inventory.js';
 import { payrollRuns } from './modules/ops/payroll.js';
 import { partnerOps } from './modules/ops/partners.js';
@@ -161,6 +163,7 @@ export function createApp() {
   app.use('/api/public', publicAfter);                 // Phase 25: robot share page (parent opt-in), certificate, share switch
   app.use('/api/public', publicPages);                 // Phase 34: published landing pages
   app.use('/api/public', publicFamily);                // Phase 35: parent home, report cards, showcase
+  app.use('/api/public', publicAdmission);             // Phase 48: the online admission form and the parent's signed copy
   app.use('/api/public', publicEvents);                // Phase 45: competitions and events: public registration
   app.use('/api/public', publicReview);                // Phase 34: the counted Google review link for current families
   app.use('/api/public', publicGrow);                  // Phase 30: renewal, progress, check-in and owner-report pages; kit and review links (signed, no login)
@@ -232,6 +235,8 @@ export function createApp() {
   app.get('/w/:code/widget.js', limit('link', 600), (req, res, next) => { widgetJs(req, res).catch(next); });       // Phase 43: website chat button
   app.get('/w/:code', limit('link', 240), (req, res, next) => { linkOpen(req, res).catch(next); });                 // Phase 43: click-to-chat links and QR codes
   app.use('/api/family', staffFamily);                 // Phase 35: leave, make-up classes, showcase, family links
+  app.use('/api/challenges', challengesRouter);        // Phase 48: build-at-home challenges
+  app.use('/api/admission-forms', admissionFormsRouter); // Phase 48: admission forms and their terms
   app.use('/api/growth', staffGrowthKinds);            // Phase 34: referral settings and numbers
   app.use('/api/demo', staffAds);                      // Phase 26: cost per enrolment, ad spend
   app.use('/api/demo', staffMore);

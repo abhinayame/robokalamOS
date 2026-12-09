@@ -99,10 +99,12 @@ staffGrow.put('/course-path', crmManage, wrap(async (req, res) => {
 publicGrow.get('/receipt/:token', limit('receipt pdf', 60), wrap(async (req, res) => {
   const { receiptLink } = await import('./growtokens.js'); const { loadReceiptData, newReceiptDoc, drawReceipt, receiptFileName } = await import('../fees/receipt.js');
   const id = receiptLink.parse(String(req.params.token)); if (!id) throw notFound('Receipt');
-  const p = await queryOne(`SELECT org_id FROM payments WHERE id = $1`, [id]); if (!p) throw notFound('Receipt');
+  const p = await queryOne(`SELECT org_id, learner_id FROM payments WHERE id = $1`, [id]); if (!p) throw notFound('Receipt');
+  const { asLang, familyLang } = await import('../../lib/familyLang.js');   // Phase 48: in the family's language (or ?lang=)
+  const lang = req.query.lang ? asLang(req.query.lang) : await familyLang({ orgId: p.org_id, learnerId: p.learner_id });
   const d = await loadReceiptData(p.org_id, id); const doc = newReceiptDoc(d, `Receipt ${d.pay.receiptNo}`);
   res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="${receiptFileName(d.pay.receiptNo)}"`); res.setHeader('Cache-Control', 'private, no-store');
-  doc.pipe(res); drawReceipt(doc, d); doc.end();
+  doc.pipe(res); drawReceipt(doc, d, lang); doc.end();
 }));
 
 publicGrow.get('/renew/:token', wrap(async (req, res) => {
