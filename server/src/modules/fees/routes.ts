@@ -283,12 +283,16 @@ router.post('/payments/:id/refund', requirePerm('payment:refund'), wrap(async (r
 /** Printable receipt in the school's chosen design. Learners and parents can download their own; staff can try another design with ?template=. */
 router.get('/payments/:id/receipt.pdf', selfOrStaff, wrap(async (req, res) => {
   const id = parse(uuid, req.params.id); await visiblePayment(req, id);
-  const q = parse(z.object({ template: z.enum(RECEIPT_TEMPLATES).optional() }), req.query);
+  const q = parse(z.object({ template: z.enum(RECEIPT_TEMPLATES).optional(), lang: z.enum(['en', 'te', 'hi']).optional() }), req.query);
   const d = await loadReceiptData(orgIdOf(req), id);
   if (q.template && req.user!.permissions.has('fee:read')) d.org.template = q.template;
+  // Phase 48: a parent or learner gets their family's language; staff get English unless they ask (?lang=)
+  const { familyLang } = await import('../../lib/familyLang.js');
+  const own = req.user!.roles.some((r) => r === 'parent' || r === 'learner') && !req.user!.permissions.has('fee:read');
+  const lang = q.lang ?? (own ? await familyLang({ orgId: orgIdOf(req), learnerId: (await queryOne(`SELECT learner_id FROM payments WHERE id = $1`, [id]))?.learner_id }) : 'en');
   const doc = newReceiptDoc(d, `Receipt ${d.pay.receiptNo}`);
   res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="${receiptFileName(d.pay.receiptNo)}"`); res.setHeader('Cache-Control', 'private, no-store');
-  doc.pipe(res); drawReceipt(doc, d); doc.end();
+  doc.pipe(res); drawReceipt(doc, d, lang); doc.end();
 }));
 
 // ------------------------------------------------------------------ receipt design (settings)

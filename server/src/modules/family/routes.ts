@@ -15,6 +15,8 @@ import { homeLink, progressUrl, reportLink } from '../demo/growtokens.js';
 import { todayIn } from '../fees/money.js';
 import { buildReport, prevMonth } from '../progress/report.js';
 import { bytesOf, withBytes } from '../files/store.js';
+import express from 'express';
+import { asLang, familyLang } from '../../lib/familyLang.js';
 
 /**
  * Phase 35: the parent home. One signed link per parent (no password) shows each child's classes, attendance, fees,
@@ -43,7 +45,7 @@ async function family(token: string) {
   const id = homeLink.parse(token); if (!id) throw notFound('Page');
   const [parentId, exp] = id.split(':'); if (!parentId || !exp) throw notFound('Page');
   if (Number(exp) < today()) throw new AppError(410, 'LINK_EXPIRED', 'This link has expired. Message us "home" on WhatsApp for a new one.');
-  const p = await queryOne(`SELECT pa.id, pa.full_name, pa.org_id, o.name AS org_name, o.brand_app_name, o.brand_logo_file_id, o.slug AS org_slug, o.support_phone, o.timezone, o.makeup_enabled, o.makeup_per_month, o.makeup_window_days, o.leave_auto_approve
+  const p = await queryOne(`SELECT pa.id, pa.full_name, pa.org_id, pa.lang, pa.mobile, o.name AS org_name, o.brand_app_name, o.brand_logo_file_id, o.slug AS org_slug, o.support_phone, o.timezone, o.makeup_enabled, o.makeup_per_month, o.makeup_window_days, o.leave_auto_approve
       FROM parents pa JOIN organizations o ON o.id = pa.org_id AND o.status = 'active' AND o.deleted_at IS NULL WHERE pa.id = $1 AND pa.deleted_at IS NULL`, [parentId]);
   if (!p) throw notFound('Page');
   const kids = await query(`SELECT l.id, l.full_name, l.showcase_consent FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id AND lp.parent_id = $1 WHERE l.deleted_at IS NULL AND l.org_id = $2 ORDER BY l.full_name LIMIT 8`, [p.id, p.org_id]);
@@ -99,6 +101,7 @@ async function kidView(f: Family, k: any) {
   // Phase 46: what each recent class covered (the family-facing note and topics; the team's note is never sent here).
   const { learnerLogs } = await import('../attendance/classlog.js');
   const classLog = await learnerLogs(k.id, 5, false);
+  const { openFor } = await import('./challenges.js'); const challenges = await openFor(f.org_id, k.id);   // Phase 48
   const m0 = todayIn(f.tz).slice(0, 7); const months = [prevMonth(m0), prevMonth(prevMonth(m0)), prevMonth(prevMonth(prevMonth(m0)))];
   return {
     id: k.id, first_name: first(k.full_name), full_name: k.full_name, batches,
@@ -109,6 +112,7 @@ async function kidView(f: Family, k: any) {
     reports: months.map((m) => ({ month: m, label: monthName(m), url: reportUrl(k.id, m) })),
     leaves, makeup: { enabled: !!f.makeup_enabled, left_this_month: Math.max(0, Number(f.makeup_per_month) - used), missed: missed.map((s) => ({ session_id: s.id, starts_at: s.starts_at, title: s.title || s.batch, batch: s.batch, status: s.status })) },
     showcase: { consent: !!k.showcase_consent, featured },
+    challenges: challenges.map((c: any) => ({ id: c.id, title: c.title, brief: c.brief, xp: Number(c.xp), due_date: String(c.due_date).slice(0, 10), entry: c.entry_status ? { status: c.entry_status, note: c.entry_note, at: c.entry_at } : null })),
     class_log: classLog.map((c: any) => ({ session_id: c.session_id, starts_at: c.starts_at, batch: c.batch, topics: c.topics, summary: c.summary, has_photo: c.has_photo, was_there: c.my_status == null ? null : c.my_status !== 'absent' })),
   };
 }
@@ -122,7 +126,7 @@ publicFamily.get('/home/:token', limit('parent home', 60), wrap(async (req, res)
   res.set('Cache-Control', 'no-store');
   ok(res, {
     org: { name: f.brand_app_name || f.org_name, slug: f.org_slug, logo_url: f.brand_logo_file_id ? `/api/public/orgs/${f.org_slug}/logo` : null, whatsapp: phone.length >= 10 ? `https://wa.me/${phone.length === 10 ? `91${phone}` : phone}` : null, timezone: f.tz, showcase_url: `${appUrl()}/showcase/${f.org_slug}` },
-    parent: { first_name: first(f.full_name) }, online_payments: isConfigured(), leave_auto_approve: !!f.leave_auto_approve,
+    parent: { first_name: first(f.full_name) }, lang: await familyLang({ orgId: f.org_id, parentId: f.id }), lang_chosen: !!f.lang, online_payments: isConfigured(), leave_auto_approve: !!f.leave_auto_approve,
     children: await Promise.all(f.kids.map((k: any) => kidView(f, k))),
   });
 }));
@@ -187,6 +191,20 @@ publicFamily.put('/home/:token/showcase', limit('showcase consent', 20), wrap(as
   ok(res, { consent: b.consent });
 }));
 
+/** Phase 48: the language the family reads their page, report cards, receipts and messages in. */
+publicFamily.put('/home/:token/lang', limit('family lang', 20), wrap(async (req, res) => {
+  const f = await family(String(req.params.token)); const b = parse(z.object({ lang: z.enum(['en', 'te', 'hi']) }), req.body);
+  await exec(`UPDATE parents SET lang = $2 WHERE id = $1`, [f.id, b.lang]);
+  ok(res, { lang: b.lang });
+}));
+/** Phase 48: the child's build-at-home challenge photo or video, uploaded on the family page (raw body, up to 16 MB). */
+publicFamily.post('/home/:token/challenge/:challengeId', limit('challenge upload', 10), express.raw({ type: () => true, limit: '17mb' }), wrap(async (req, res) => {
+  const f = await family(String(req.params.token)); const k = kidOf(f, parse(uuid, req.query.learner_id));
+  const { uploadEntry } = await import('./challenges.js');
+  const caption = typeof req.query.caption === 'string' ? req.query.caption.trim().slice(0, 300) || null : null;
+  ok(res, { ...(await uploadEntry(f.org_id, k.id, parse(uuid, req.params.challengeId), f.mobile ?? null, req.body as Buffer, caption)), status: 'pending' }, undefined, 201);
+}));
+
 /** The monthly report card PDF (signed link, for WhatsApp and the parent home). */
 publicFamily.get('/report/:token', limit('report card', 30), wrap(async (req, res) => {
   const id = reportLink.parse(String(req.params.token)); if (!id) throw notFound('Report');
@@ -194,13 +212,14 @@ publicFamily.get('/report/:token', limit('report card', 30), wrap(async (req, re
   const l = await queryOne(`SELECT l.id, l.org_id, l.full_name, l.learner_code, o.timezone FROM learners l JOIN organizations o ON o.id = l.org_id WHERE l.id = $1 AND l.deleted_at IS NULL`, [learnerId]);
   if (!l) throw notFound('Report');
   const r = await buildReport(l.org_id, l.id, month, l.timezone || 'Asia/Kolkata'); if (!r) throw notFound('Report');
+  const lang = req.query.lang ? asLang(req.query.lang) : await familyLang({ orgId: l.org_id, learnerId: l.id });   // Phase 48
   const brand = await queryOne(`SELECT COALESCE(brand_app_name, name) AS name, brand_color, brand_logo_file_id FROM organizations WHERE id = $1`, [l.org_id]);
   const color = /^#[0-9a-f]{6}$/i.test(brand?.brand_color ?? '') ? brand!.brand_color : '#12263f';
   const logo = brand?.brand_logo_file_id ? (await bytesOf(await queryOne(`SELECT data, storage_key FROM files WHERE id = $1 AND org_id = $2 AND owner_type = 'branding' AND deleted_at IS NULL`, [brand.brand_logo_file_id, l.org_id]))) : null;
   const { pdfReport } = await import('../progress/routes.js');
   const doc = new PDFDocument({ size: 'A4', margin: 48, info: { Title: `Report card ${month} - ${l.full_name}`, Author: brand?.name ?? '' } });
   res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="report-${month}-${l.learner_code}.pdf"`); res.setHeader('Cache-Control', 'private, no-store');
-  doc.pipe(res); pdfReport(doc, r, brand?.name ?? '', color, logo, monthName(month)); doc.end();
+  doc.pipe(res); pdfReport(doc, r, brand?.name ?? '', color, logo, monthName(month), lang); doc.end();
 }));
 
 /** The school's showcase: featured projects of children whose parents agreed. First names only. */
@@ -273,14 +292,24 @@ const manage = requirePerm('attendance:manage');
 const tzOf = async (orgId: string) => (await queryOne(`SELECT timezone FROM organizations WHERE id = $1`, [orgId]))?.timezone || 'Asia/Kolkata';
 
 staffFamily.get('/settings', read, wrap(async (req, res) => {
-  const o = await queryOne(`SELECT makeup_enabled, makeup_per_month, makeup_window_days, leave_auto_approve, slug FROM organizations WHERE id = $1`, [orgIdOf(req)]);
-  ok(res, { makeup_enabled: !!o?.makeup_enabled, makeup_per_month: Number(o?.makeup_per_month), makeup_window_days: Number(o?.makeup_window_days), leave_auto_approve: !!o?.leave_auto_approve, showcase_url: `${appUrl()}/showcase/${o?.slug}` });
+  const o = await queryOne(`SELECT makeup_enabled, makeup_per_month, makeup_window_days, leave_auto_approve, slug, birthday_wishes, birthday_xp FROM organizations WHERE id = $1`, [orgIdOf(req)]);
+  ok(res, { makeup_enabled: !!o?.makeup_enabled, makeup_per_month: Number(o?.makeup_per_month), makeup_window_days: Number(o?.makeup_window_days), leave_auto_approve: !!o?.leave_auto_approve, showcase_url: `${appUrl()}/showcase/${o?.slug}`,
+    birthday_wishes: !!o?.birthday_wishes, birthday_xp: Number(o?.birthday_xp ?? 25) });
 }));
 staffFamily.put('/settings', requirePerm('org:manage'), wrap(async (req, res) => {
-  const b = parse(z.object({ makeup_enabled: z.boolean(), makeup_per_month: z.number().int().min(0).max(10), makeup_window_days: z.number().int().min(7).max(90), leave_auto_approve: z.boolean() }), req.body); const orgId = orgIdOf(req);
-  await exec(`UPDATE organizations SET makeup_enabled = $2, makeup_per_month = $3, makeup_window_days = $4, leave_auto_approve = $5 WHERE id = $1`, [orgId, b.makeup_enabled, b.makeup_per_month, b.makeup_window_days, b.leave_auto_approve]);
+  const b = parse(z.object({ makeup_enabled: z.boolean(), makeup_per_month: z.number().int().min(0).max(10), makeup_window_days: z.number().int().min(7).max(90), leave_auto_approve: z.boolean(),
+    birthday_wishes: z.boolean().optional(), birthday_xp: z.number().int().min(0).max(500).optional() }), req.body); const orgId = orgIdOf(req);
+  await exec(`UPDATE organizations SET makeup_enabled = $2, makeup_per_month = $3, makeup_window_days = $4, leave_auto_approve = $5, birthday_wishes = COALESCE($6, birthday_wishes), birthday_xp = COALESCE($7, birthday_xp) WHERE id = $1`,
+    [orgId, b.makeup_enabled, b.makeup_per_month, b.makeup_window_days, b.leave_auto_approve, b.birthday_wishes ?? null, b.birthday_xp ?? null]);
   await audit({ orgId, actor: req.user, action: 'family.settings', entityType: 'organization', entityId: orgId, next: b, req });
   ok(res, { saved: true });
+}));
+
+/** Phase 48: today's and this week's birthdays of the children this person teaches or manages (the trainer's desk). */
+staffFamily.get('/birthdays', read, wrap(async (req, res) => {
+  const orgId = orgIdOf(req); const { upcomingBirthdays } = await import('./birthdays.js'); const { learnerScope } = await import('../../lib/scope.js');
+  const o = await queryOne(`SELECT timezone, birthday_wishes FROM organizations WHERE id = $1`, [orgId]);
+  ok(res, { wishes_on: !!o?.birthday_wishes, birthdays: await upcomingBirthdays(orgId, o?.timezone || 'Asia/Kolkata', (p) => learnerScope(req.user!, p, 'l'), 7) });
 }));
 
 staffFamily.get('/leaves', read, wrap(async (req, res) => {

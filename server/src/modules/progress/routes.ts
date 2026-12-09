@@ -1,3 +1,5 @@
+import { translator, type Lang } from '../../lib/familyLang.js';
+import { withLang } from '../../lib/pdflang.js';
 import { Router, type Request } from 'express';
 import PDFDocument from 'pdfkit';
 import { z } from 'zod';
@@ -56,28 +58,29 @@ router.get('/learners/:id/report.pdf', view, limit('report pdf', 30), wrap(async
   doc.end();
 }));
 
-export function pdfReport(doc: PDFKit.PDFDocument, r: Report, orgName: string, color: string, logo: Buffer | null | undefined, label: string) {
+export function pdfReport(doc: PDFKit.PDFDocument, r: Report, orgName: string, color: string, logo: Buffer | null | undefined, label: string, lang: Lang = 'en') {
+  withLang(doc, lang); const t = translator(lang);   // Phase 48: Telugu / Hindi report cards for families who read them
   const W = doc.page.width - 96;
   if (logo) { try { doc.image(logo, 48, 40, { fit: [44, 44] }); } catch { /* skip unreadable logo */ } }
   doc.fillColor(color).font('Helvetica-Bold').fontSize(18).text(orgName, logo ? 100 : 48, 46, { width: W - 60 });
-  doc.fillColor('#555').font('Helvetica').fontSize(11).text('Monthly progress report', logo ? 100 : 48, 70);
+  doc.fillColor('#555').font('Helvetica').fontSize(11).text(t('Monthly progress report'), logo ? 100 : 48, 70);
   doc.moveTo(48, 98).lineTo(48 + W, 98).lineWidth(2).strokeColor(color).stroke();
   doc.fillColor('#000').font('Helvetica-Bold').fontSize(20).text(r.learner.full_name, 48, 112); doc.font('Helvetica').fontSize(11).fillColor('#555').text(`${label}  ·  ${r.learner.learner_code}`, 48, 138);
   let y = 168;
   const h = (t: string) => { doc.fillColor(color).font('Helvetica-Bold').fontSize(13).text(t, 48, y); y += 22; doc.fillColor('#222').font('Helvetica').fontSize(11); };
   const line = (t: string, bold = false) => { doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').text(t, 58, y, { width: W - 20 }); y = doc.y + 4; };
   const tile = (x: number, big: string, small: string) => { doc.roundedRect(x, y, 118, 54, 6).fillColor('#f3f6fa').fill(); doc.fillColor(color).font('Helvetica-Bold').fontSize(18).text(big, x + 8, y + 8, { width: 102 }); doc.fillColor('#555').font('Helvetica').fontSize(9).text(small, x + 8, y + 33, { width: 102 }); };
-  tile(48, r.attendance.overall_pct == null ? '—' : `${r.attendance.overall_pct}%`, 'Attendance'); tile(176, r.scores.average_pct == null ? '—' : `${r.scores.average_pct}%`, 'Average score');
-  tile(304, r.assignments.due ? `${r.assignments.done}/${r.assignments.due}` : '—', 'Assignments done'); tile(432, `${r.xp_earned >= 0 ? '+' : ''}${r.xp_earned}`, 'XP earned'); y += 74;
-  h('Attendance');
-  if (!r.attendance.batches.length) line('No classes were marked this month.'); for (const b of r.attendance.batches) line(`${b.batch_name}: present ${b.present}, late ${b.late}, absent ${b.absent}${b.excused ? `, excused ${b.excused}` : ''}${b.pct == null ? '' : `  (${b.pct}%)`}`);
-  y += 6; h('Scores');
-  if (!r.scores.items.length) line('No scores were recorded this month.'); for (const s of r.scores.items.slice(0, 12)) line(`${s.name} (${s.batch_name}): ${s.score}/${s.max_score}`);
-  if (r.scores.change !== null) line(`Compared with last month: ${r.scores.change >= 0 ? '+' : ''}${r.scores.change} points.`, true);
-  y += 6; h('Badges earned'); line(r.badges.length ? r.badges.join(', ') : 'No badges this month.');
-  y += 6; h('Teacher notes');
-  if (!r.notes.length) line('No notes from teachers this month.'); for (const n of r.notes) { line(`${n.teacher} (${n.batch_name}):`, true); line(n.body); }
-  doc.fillColor('#888').fontSize(8).text('Generated from the attendance, score and activity records of the learning platform.', 48, doc.page.height - 56, { width: W, align: 'center' });
+  tile(48, r.attendance.overall_pct == null ? '—' : `${r.attendance.overall_pct}%`, t('Attendance')); tile(176, r.scores.average_pct == null ? '—' : `${r.scores.average_pct}%`, t('Average score'));
+  tile(304, r.assignments.due ? `${r.assignments.done}/${r.assignments.due}` : '—', t('Assignments done')); tile(432, `${r.xp_earned >= 0 ? '+' : ''}${r.xp_earned}`, t('XP earned')); y += 74;
+  h(t('Attendance'));
+  if (!r.attendance.batches.length) line(t('No classes were marked this month.')); for (const b of r.attendance.batches) line(`${b.batch_name}: ${t('present')} ${b.present}, ${t('late')} ${b.late}, ${t('absent')} ${b.absent}${b.excused ? `, ${t('excused')} ${b.excused}` : ''}${b.pct == null ? '' : `  (${b.pct}%)`}`);
+  y += 6; h(t('Scores'));
+  if (!r.scores.items.length) line(t('No scores were recorded this month.')); for (const s of r.scores.items.slice(0, 12)) line(`${s.name} (${s.batch_name}): ${s.score}/${s.max_score}`);
+  if (r.scores.change !== null) line(t('Compared with last month: {n} points.', { n: `${r.scores.change >= 0 ? '+' : ''}${r.scores.change}` }), true);
+  y += 6; h(t('Badges earned')); line(r.badges.length ? r.badges.join(', ') : t('No badges this month.'));
+  y += 6; h(t('Teacher notes'));
+  if (!r.notes.length) line(t('No notes from teachers this month.')); for (const n of r.notes) { line(`${n.teacher} (${n.batch_name}):`, true); line(n.body); }
+  doc.fillColor('#888').fontSize(8).text(t('Generated from the attendance, score and activity records of the learning platform.'), 48, doc.page.height - 56, { width: W, align: 'center' });
 }
 
 // ---- teacher notes

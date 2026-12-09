@@ -1,3 +1,5 @@
+import { translator, type Lang } from '../../lib/familyLang.js';
+import { withLang } from '../../lib/pdflang.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,15 +90,18 @@ export function sampleReceipt(base: Pick<ReceiptData, 'org'>): ReceiptData {
 const dateFmt = (d: Date) => d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** The words of the receipt in the family's language (set for each drawing; English unless asked). */
+let L = translator('en');
 function stamp(doc: PDFKit.PDFDocument, text: string, color: string) {
   doc.save(); doc.rotate(-28, { origin: [doc.page.width / 2, doc.page.height / 2] }).font('B').fontSize(Math.min(70, doc.page.width / 5)).fillColor(color).opacity(0.16)
     .text(text, 0, doc.page.height / 2 - 40, { width: doc.page.width, align: 'center', lineBreak: false }); doc.restore(); doc.opacity(1);
 }
-function statusLine(d: ReceiptData) { return d.pay.status === 'voided' ? 'CANCELLED' : d.pay.revision > 0 ? `CORRECTED (revision ${d.pay.revision})` : null; }
+function statusLine(d: ReceiptData) { return d.pay.status === 'voided' ? L('CANCELLED') : d.pay.revision > 0 ? L('CORRECTED (revision {n})', { n: d.pay.revision }) : null; }
 
 /** Draw one receipt into `doc` (a fresh PDFDocument sized for the template). */
-export function drawReceipt(doc: PDFKit.PDFDocument, d: ReceiptData) {
+export function drawReceipt(doc: PDFKit.PDFDocument, d: ReceiptData, lang: Lang = 'en') {
   doc.registerFont('R', FONT.r); doc.registerFont('B', FONT.b);
+  L = translator(lang); withLang(doc, lang);   // Phase 48: Telugu / Hindi receipts for families (the amount in words stays in English)
   if (d.org.template === 'modern') return modern(doc, d);
   if (d.org.template === 'slip') return slip(doc, d);
   return classic(doc, d);
@@ -116,36 +121,36 @@ function classic(doc: PDFKit.PDFDocument, d: ReceiptData) {
   doc.font('R').fontSize(8).fillColor('#555');
   if (d.org.header) doc.text(d.org.header, m + 52, doc.y, { width: W - 2 * m - 104, align: 'center' });
   if (d.org.address) doc.text(d.org.address, m + 52, doc.y, { width: W - 2 * m - 104, align: 'center' });
-  if (d.org.taxId) doc.text(`GSTIN / Reg. no: ${d.org.taxId}`, m + 52, doc.y, { width: W - 2 * m - 104, align: 'center' });
+  if (d.org.taxId) doc.text(`${L('GSTIN / Reg. no')}: ${d.org.taxId}`, m + 52, doc.y, { width: W - 2 * m - 104, align: 'center' });
   y = Math.max(doc.y, y + 50) + 8; doc.moveTo(m, y).lineTo(W - m, y).lineWidth(0.8).strokeColor(a).stroke(); y += 8;
-  doc.font('B').fontSize(12).fillColor('#111').text('FEE RECEIPT', m, y, { width: W - 2 * m, align: 'center', characterSpacing: 2 }); y = doc.y + 2;
+  doc.font('B').fontSize(12).fillColor('#111').text(L('FEE RECEIPT'), m, y, { width: W - 2 * m, align: 'center', characterSpacing: 2 }); y = doc.y + 2;
   const sl = statusLine(d); if (sl) { doc.font('B').fontSize(8).fillColor(d.pay.status === 'voided' ? '#b3261e' : '#b26a00').text(sl, m, y, { width: W - 2 * m, align: 'center' }); y = doc.y; }
   y += 6; doc.font('R').fontSize(9).fillColor('#222');
   const kv = (k: string, v: string, x: number, yy: number, w: number) => { doc.font('R').fontSize(7.5).fillColor('#777').text(k.toUpperCase(), x, yy, { width: w }); doc.font('B').fontSize(9.5).fillColor('#111').text(v, x, doc.y, { width: w }); };
   const half = (W - 2 * m) / 2; const y0 = y;
-  kv('Receipt no', d.pay.receiptNo, m, y0, half - 6); kv('Date', dateFmt(d.pay.paidAt), m + half, y0, half - 6); y = Math.max(doc.y, y0 + 28) + 6; const y1 = y;
-  kv('Received from', `${d.learner.name} (${d.learner.code})`, m, y1, half - 6); kv('Paid by', `${cap(d.pay.method)}${d.pay.reference ? ` · ${d.pay.reference}` : ''}`, m + half, y1, half - 6); y = Math.max(doc.y, y1 + 28) + 4;
-  if (d.learner.parent) { doc.font('R').fontSize(8).fillColor('#555').text(`Parent / guardian: ${d.learner.parent}`, m, y, { width: W - 2 * m }); y = doc.y + 4; }
-  doc.rect(m, y, W - 2 * m, 18).fillColor(a).fill(); doc.font('B').fontSize(8.5).fillColor('#fff').text('PAID TOWARDS', m + 6, y + 5).text('AMOUNT', m, y + 5, { width: W - 2 * m - 6, align: 'right' }); y += 22;
+  kv(L('Receipt no'), d.pay.receiptNo, m, y0, half - 6); kv(L('Date'), dateFmt(d.pay.paidAt), m + half, y0, half - 6); y = Math.max(doc.y, y0 + 28) + 6; const y1 = y;
+  kv(L('Received from'), `${d.learner.name} (${d.learner.code})`, m, y1, half - 6); kv(L('Paid by'), `${cap(d.pay.method)}${d.pay.reference ? ` · ${d.pay.reference}` : ''}`, m + half, y1, half - 6); y = Math.max(doc.y, y1 + 28) + 4;
+  if (d.learner.parent) { doc.font('R').fontSize(8).fillColor('#555').text(`${L('Parent / guardian')}: ${d.learner.parent}`, m, y, { width: W - 2 * m }); y = doc.y + 4; }
+  doc.rect(m, y, W - 2 * m, 18).fillColor(a).fill(); doc.font('B').fontSize(8.5).fillColor('#fff').text(L('PAID TOWARDS'), m + 6, y + 5).text(L('AMOUNT'), m, y + 5, { width: W - 2 * m - 6, align: 'right' }); y += 22;
   doc.font('R').fontSize(9).fillColor('#111');
   for (const l of d.lines) { doc.text(`${l.title} · ${l.label}`, m + 6, y, { width: W - 2 * m - 90 }); doc.text(rupees(l.amount), m, y, { width: W - 2 * m - 6, align: 'right' }); y = Math.max(doc.y, y + 12) + 3; }
-  if (d.pay.credit > 0) { doc.text('Advance / credit', m + 6, y); doc.text(rupees(d.pay.credit), m, y, { width: W - 2 * m - 6, align: 'right' }); y = doc.y + 3; }
+  if (d.pay.credit > 0) { doc.text(L('Advance / credit'), m + 6, y); doc.text(rupees(d.pay.credit), m, y, { width: W - 2 * m - 6, align: 'right' }); y = doc.y + 3; }
   doc.moveTo(m, y).lineTo(W - m, y).lineWidth(0.5).strokeColor('#bbb').stroke(); y += 6;
-  doc.font('B').fontSize(12).fillColor('#111').text('Amount received', m + 6, y).text(rupees(d.pay.amount), m, y, { width: W - 2 * m - 6, align: 'right' }); y = doc.y + 3;
+  doc.font('B').fontSize(12).fillColor('#111').text(L('Amount received'), m + 6, y).text(rupees(d.pay.amount), m, y, { width: W - 2 * m - 6, align: 'right' }); y = doc.y + 3;
   doc.font('R').fontSize(8).fillColor('#555').text(amountInWords(d.pay.amount), m + 6, y, { width: W - 2 * m - 12 }); y = doc.y + 6;
   if (d.fees.length) {
     doc.font('R').fontSize(8.5).fillColor('#333'); const row = (k: string, v: string, bold = false) => { doc.font(bold ? 'B' : 'R').text(k, m + 6, y, { width: 200 }).text(v, m, y, { width: W - 2 * m - 6, align: 'right' }); y = doc.y + 1.5; };
-    row('Fee', rupees(t.gross)); if (t.discount > 0) row('Discount given', `− ${rupees(t.discount)}`); row('Fee after discount', rupees(t.net)); row('Paid so far (with this receipt)', rupees(t.paid)); row('Balance due', rupees(t.balance), true); y += 3;
-    if (d.fees.some((f) => f.level)) { doc.font('R').fontSize(7.5).fillColor('#777').text(`Level: ${[...new Set(d.fees.map((f) => f.level).filter(Boolean))].join(', ')}`, m + 6, y); y = doc.y + 2; }
+    row(L('Fee'), rupees(t.gross)); if (t.discount > 0) row(L('Discount given'), `− ${rupees(t.discount)}`); row(L('Fee after discount'), rupees(t.net)); row(L('Paid so far (with this receipt)'), rupees(t.paid)); row(L('Balance due'), rupees(t.balance), true); y += 3;
+    if (d.fees.some((f) => f.level)) { doc.font('R').fontSize(7.5).fillColor('#777').text(`${L('Level')}: ${[...new Set(d.fees.map((f) => f.level).filter(Boolean))].join(', ')}`, m + 6, y); y = doc.y + 2; }
   }
-  if (d.pay.refunded > 0 && d.pay.status !== 'voided') { doc.font('R').fontSize(8.5).fillColor('#b3261e').text(`Refunded: ${rupees(d.pay.refunded)}`, m + 6, y); y = doc.y + 2; }
-  if (d.pay.status === 'voided' && d.pay.voidReason) { doc.font('R').fontSize(8.5).fillColor('#b3261e').text(`Cancelled: ${d.pay.voidReason}`, m + 6, y, { width: W - 2 * m - 12 }); }
+  if (d.pay.refunded > 0 && d.pay.status !== 'voided') { doc.font('R').fontSize(8.5).fillColor('#b3261e').text(`${L('Refunded')}: ${rupees(d.pay.refunded)}`, m + 6, y); y = doc.y + 2; }
+  if (d.pay.status === 'voided' && d.pay.voidReason) { doc.font('R').fontSize(8.5).fillColor('#b3261e').text(`${L('Cancelled')}: ${d.pay.voidReason}`, m + 6, y, { width: W - 2 * m - 12 }); }
   const fy = H - 92; doc.font('R').fontSize(7.5).fillColor('#666');
   if (d.org.footer) doc.text(d.org.footer, m + 6, fy - 22, { width: W - 2 * m - 130, height: 30 });
   doc.moveTo(W - m - 110, fy + 10).lineTo(W - m - 6, fy + 10).lineWidth(0.5).strokeColor('#777').stroke();
-  doc.text(d.org.signatory ?? 'Authorised signatory', W - m - 116, fy + 13, { width: 116, align: 'center' }); if (d.org.signatoryTitle) doc.text(d.org.signatoryTitle, W - m - 116, doc.y, { width: 116, align: 'center' });
-  doc.fontSize(7).fillColor('#999').text('This is a computer generated receipt.', m, H - 44, { width: W - 2 * m, align: 'center' });
-  if (d.pay.status === 'voided') stamp(doc, 'CANCELLED', '#b3261e');
+  doc.text(d.org.signatory ?? L('Authorised signatory'), W - m - 116, fy + 13, { width: 116, align: 'center' }); if (d.org.signatoryTitle) doc.text(d.org.signatoryTitle, W - m - 116, doc.y, { width: 116, align: 'center' });
+  doc.fontSize(7).fillColor('#999').text(L('This is a computer generated receipt.'), m, H - 44, { width: W - 2 * m, align: 'center' });
+  if (d.pay.status === 'voided') stamp(doc, L('CANCELLED'), '#b3261e');
 }
 
 function modern(doc: PDFKit.PDFDocument, d: ReceiptData) {
@@ -154,29 +159,29 @@ function modern(doc: PDFKit.PDFDocument, d: ReceiptData) {
   let x = m; if (d.org.logo) { try { doc.save().roundedRect(m, 20, 52, 52, 10).clip(); doc.rect(m, 20, 52, 52).fillColor('#fff').fill(); doc.image(d.org.logo, m + 4, 24, { fit: [44, 44] }); doc.restore(); x = m + 62; } catch { /* skip */ } }
   doc.font('B').fontSize(16).fillColor('#fff').text(d.org.name, x, 24, { width: W - x - m - 90 }); doc.font('R').fontSize(8).fillColor('#ffffffcc');
   if (d.org.header) doc.text(d.org.header, x, doc.y, { width: W - x - m - 90 }); if (d.org.address) doc.text(d.org.address, x, doc.y, { width: W - x - m - 90 });
-  doc.font('B').fontSize(9).fillColor('#fff').text('RECEIPT', W - m - 100, 26, { width: 100, align: 'right', characterSpacing: 2 }); doc.font('R').fontSize(8).text(d.pay.receiptNo, W - m - 120, 40, { width: 120, align: 'right' }).text(dateFmt(d.pay.paidAt), W - m - 120, doc.y, { width: 120, align: 'right' });
+  doc.font('B').fontSize(9).fillColor('#fff').text(L('RECEIPT'), W - m - 100, 26, { width: 100, align: 'right', characterSpacing: 2 }); doc.font('R').fontSize(8).text(d.pay.receiptNo, W - m - 120, 40, { width: 120, align: 'right' }).text(dateFmt(d.pay.paidAt), W - m - 120, doc.y, { width: 120, align: 'right' });
   let y = 112; const sl = statusLine(d);
   doc.roundedRect(m, y, W - 2 * m, 62, 10).fillColor('#f4f7fb').fill();
-  doc.font('R').fontSize(8).fillColor('#667').text('AMOUNT RECEIVED', m + 14, y + 10); doc.font('B').fontSize(24).fillColor(a).text(rupees(d.pay.amount), m + 14, y + 22, { width: W - 2 * m - 120 });
-  const chipText = d.pay.status === 'voided' ? 'CANCELLED' : 'PAID'; const chipColor = d.pay.status === 'voided' ? '#b3261e' : '#0e8f6e'; doc.roundedRect(W - m - 96, y + 18, 82, 26, 13).fillColor(chipColor).fill(); doc.font('B').fontSize(10).fillColor('#fff').text(chipText, W - m - 96, y + 26, { width: 82, align: 'center' });
+  doc.font('R').fontSize(8).fillColor('#667').text(L('AMOUNT RECEIVED'), m + 14, y + 10); doc.font('B').fontSize(24).fillColor(a).text(rupees(d.pay.amount), m + 14, y + 22, { width: W - 2 * m - 120 });
+  const chipText = d.pay.status === 'voided' ? L('CANCELLED') : L('PAID'); const chipColor = d.pay.status === 'voided' ? '#b3261e' : '#0e8f6e'; doc.roundedRect(W - m - 96, y + 18, 82, 26, 13).fillColor(chipColor).fill(); doc.font('B').fontSize(10).fillColor('#fff').text(chipText, W - m - 96, y + 26, { width: 82, align: 'center' });
   y += 72; doc.font('R').fontSize(8).fillColor('#667').text(amountInWords(d.pay.amount), m, y, { width: W - 2 * m }); y = doc.y + 4; if (sl) { doc.font('B').fontSize(8).fillColor(d.pay.status === 'voided' ? '#b3261e' : '#b26a00').text(sl, m, y); y = doc.y + 4; }
   y += 6; const col = (W - 2 * m) / 2;
   const kv = (k: string, v: string, xx: number, yy: number) => { doc.font('R').fontSize(7.5).fillColor('#889').text(k.toUpperCase(), xx, yy, { width: col - 8 }); doc.font('B').fontSize(10).fillColor('#111').text(v, xx, doc.y, { width: col - 8 }); };
-  kv('Received from', d.learner.name, m, y); kv('Learner ID', d.learner.code, m + col, y); y = Math.max(doc.y, y + 30) + 6; kv('Paid by', cap(d.pay.method), m, y); kv('Reference', d.pay.reference ?? '—', m + col, y); y = Math.max(doc.y, y + 30) + 8;
+  kv(L('Received from'), d.learner.name, m, y); kv(L('Learner ID'), d.learner.code, m + col, y); y = Math.max(doc.y, y + 30) + 6; kv(L('Paid by'), cap(d.pay.method), m, y); kv(L('Reference'), d.pay.reference ?? '—', m + col, y); y = Math.max(doc.y, y + 30) + 8;
   doc.moveTo(m, y).lineTo(W - m, y).lineWidth(0.6).strokeColor('#dde3ec').stroke(); y += 8;
-  doc.font('B').fontSize(8).fillColor('#667').text('PAID TOWARDS', m, y); y = doc.y + 4; doc.font('R').fontSize(9.5).fillColor('#111');
+  doc.font('B').fontSize(8).fillColor('#667').text(L('PAID TOWARDS'), m, y); y = doc.y + 4; doc.font('R').fontSize(9.5).fillColor('#111');
   for (const l of d.lines) { doc.text(`${l.title}`, m, y, { width: W - 2 * m - 90 }); doc.fontSize(7.5).fillColor('#778').text(l.label, m, doc.y); doc.fontSize(9.5).fillColor('#111').text(rupees(l.amount), m, y, { width: W - 2 * m, align: 'right' }); y = Math.max(doc.y, y + 22) + 4; }
-  if (d.pay.credit > 0) { doc.text('Advance / credit', m, y).text(rupees(d.pay.credit), m, y, { width: W - 2 * m, align: 'right' }); y = doc.y + 4; }
+  if (d.pay.credit > 0) { doc.text(L('Advance / credit'), m, y).text(rupees(d.pay.credit), m, y, { width: W - 2 * m, align: 'right' }); y = doc.y + 4; }
   if (d.fees.length) {
     y += 2; doc.roundedRect(m, y, W - 2 * m, t.discount > 0 ? 64 : 50, 8).fillColor('#fafbfd').fill(); let yy = y + 8; const row = (k: string, v: string, bold = false, color = '#333') => { doc.font(bold ? 'B' : 'R').fontSize(8.5).fillColor(color).text(k, m + 12, yy, { width: 200 }).text(v, m, yy, { width: W - 2 * m - 12, align: 'right' }); yy = doc.y + 2; };
-    row('Fee', rupees(t.gross)); if (t.discount > 0) row('Discount given', `− ${rupees(t.discount)}`, false, '#0e8f6e'); row('Paid so far', rupees(t.paid)); row('Balance due', rupees(t.balance), true, t.balance > 0 ? '#b26a00' : '#0e8f6e'); y = yy + 10;
+    row(L('Fee'), rupees(t.gross)); if (t.discount > 0) row(L('Discount given'), `− ${rupees(t.discount)}`, false, '#0e8f6e'); row(L('Paid so far'), rupees(t.paid)); row(L('Balance due'), rupees(t.balance), true, t.balance > 0 ? '#b26a00' : '#0e8f6e'); y = yy + 10;
   }
-  if (d.pay.status === 'voided' && d.pay.voidReason) { doc.font('R').fontSize(8.5).fillColor('#b3261e').text(`Cancelled: ${d.pay.voidReason}`, m, y, { width: W - 2 * m }); }
+  if (d.pay.status === 'voided' && d.pay.voidReason) { doc.font('R').fontSize(8.5).fillColor('#b3261e').text(`${L('Cancelled')}: ${d.pay.voidReason}`, m, y, { width: W - 2 * m }); }
   const fy = H - 78; if (d.org.footer) doc.font('R').fontSize(7.5).fillColor('#778').text(d.org.footer, m, fy - 14, { width: W - 2 * m - 130, height: 28 });
-  if (d.org.taxId) doc.font('R').fontSize(7.5).fillColor('#778').text(`GSTIN / Reg. no: ${d.org.taxId}`, m, fy + 18, { width: 200 });
-  doc.moveTo(W - m - 110, fy + 10).lineTo(W - m, fy + 10).lineWidth(0.5).strokeColor('#99a').stroke(); doc.font('R').fontSize(7.5).fillColor('#667').text(d.org.signatory ?? 'Authorised signatory', W - m - 116, fy + 13, { width: 116, align: 'center' });
-  doc.rect(0, H - 22, W, 22).fillColor(a).fill(); doc.font('R').fontSize(7).fillColor('#ffffffcc').text('Computer generated receipt · thank you', 0, H - 15, { width: W, align: 'center' });
-  if (d.pay.status === 'voided') stamp(doc, 'CANCELLED', '#b3261e');
+  if (d.org.taxId) doc.font('R').fontSize(7.5).fillColor('#778').text(`${L('GSTIN / Reg. no')}: ${d.org.taxId}`, m, fy + 18, { width: 200 });
+  doc.moveTo(W - m - 110, fy + 10).lineTo(W - m, fy + 10).lineWidth(0.5).strokeColor('#99a').stroke(); doc.font('R').fontSize(7.5).fillColor('#667').text(d.org.signatory ?? L('Authorised signatory'), W - m - 116, fy + 13, { width: 116, align: 'center' });
+  doc.rect(0, H - 22, W, 22).fillColor(a).fill(); doc.font('R').fontSize(7).fillColor('#ffffffcc').text(L('Computer generated receipt · thank you'), 0, H - 15, { width: W, align: 'center' });
+  if (d.pay.status === 'voided') stamp(doc, L('CANCELLED'), '#b3261e');
 }
 
 function slip(doc: PDFKit.PDFDocument, d: ReceiptData) {
@@ -184,18 +189,18 @@ function slip(doc: PDFKit.PDFDocument, d: ReceiptData) {
   const dash = () => { doc.dash(2, { space: 2 }).moveTo(m, y).lineTo(W - m, y).lineWidth(0.5).strokeColor('#555').stroke().undash(); y += 6; };
   if (d.org.logo) { try { doc.image(d.org.logo, W / 2 - 18, y, { fit: [36, 36] }); y += 40; } catch { /* skip */ } }
   doc.font('B').fontSize(11).fillColor('#000').text(d.org.name, m, y, { width: w, align: 'center' }); y = doc.y; doc.font('R').fontSize(7).fillColor('#333');
-  if (d.org.header) { doc.text(d.org.header, m, y, { width: w, align: 'center' }); y = doc.y; } if (d.org.address) { doc.text(d.org.address, m, y, { width: w, align: 'center' }); y = doc.y; } if (d.org.taxId) { doc.text(`GSTIN / Reg: ${d.org.taxId}`, m, y, { width: w, align: 'center' }); y = doc.y; }
-  y += 4; dash(); doc.font('B').fontSize(9).fillColor('#000').text('FEE RECEIPT', m, y, { width: w, align: 'center' }); y = doc.y; const sl = statusLine(d); if (sl) { doc.font('B').fontSize(7).fillColor(d.pay.status === 'voided' ? '#b3261e' : '#8a5300').text(sl, m, y, { width: w, align: 'center' }); y = doc.y; } y += 3;
+  if (d.org.header) { doc.text(d.org.header, m, y, { width: w, align: 'center' }); y = doc.y; } if (d.org.address) { doc.text(d.org.address, m, y, { width: w, align: 'center' }); y = doc.y; } if (d.org.taxId) { doc.text(`${L('GSTIN / Reg. no')}: ${d.org.taxId}`, m, y, { width: w, align: 'center' }); y = doc.y; }
+  y += 4; dash(); doc.font('B').fontSize(9).fillColor('#000').text(L('FEE RECEIPT'), m, y, { width: w, align: 'center' }); y = doc.y; const sl = statusLine(d); if (sl) { doc.font('B').fontSize(7).fillColor(d.pay.status === 'voided' ? '#b3261e' : '#8a5300').text(sl, m, y, { width: w, align: 'center' }); y = doc.y; } y += 3;
   const row = (k: string, v: string, bold = false) => { doc.font('R').fontSize(7.5).fillColor('#444').text(k, m, y, { width: 70 }); doc.font(bold ? 'B' : 'R').fillColor('#000').text(v, m + 72, y, { width: w - 72, align: 'right' }); y = doc.y + 1.5; };
-  row('Receipt', d.pay.receiptNo); row('Date', dateFmt(d.pay.paidAt)); row('Name', d.learner.name); row('ID', d.learner.code); row('Paid by', `${cap(d.pay.method)}${d.pay.reference ? ` ${d.pay.reference}` : ''}`); y += 2; dash();
-  doc.font('B').fontSize(7.5).fillColor('#000').text('PAID TOWARDS', m, y); y = doc.y + 2; for (const l of d.lines) { doc.font('R').fontSize(7.5).fillColor('#000').text(`${l.title} · ${l.label}`, m, y, { width: w - 56 }); doc.text(rupees(l.amount), m, y, { width: w, align: 'right' }); y = Math.max(doc.y, y + 10) + 2; }
-  if (d.pay.credit > 0) row('Advance', rupees(d.pay.credit)); y += 2; dash();
-  doc.font('B').fontSize(11).fillColor('#000').text('TOTAL', m, y).text(rupees(d.pay.amount), m, y, { width: w, align: 'right' }); y = doc.y + 2; doc.font('R').fontSize(6.5).fillColor('#444').text(amountInWords(d.pay.amount), m, y, { width: w }); y = doc.y + 4;
-  if (d.fees.length) { dash(); if (t.discount > 0) row('Discount', `− ${rupees(t.discount)}`); row('Fee', rupees(t.net)); row('Paid so far', rupees(t.paid)); row('Balance', rupees(t.balance), true); y += 2; }
-  if (d.pay.status === 'voided' && d.pay.voidReason) { doc.font('R').fontSize(7).fillColor('#b3261e').text(`Cancelled: ${d.pay.voidReason}`, m, y, { width: w }); y = doc.y + 2; }
+  row(L('Receipt'), d.pay.receiptNo); row(L('Date'), dateFmt(d.pay.paidAt)); row(L('Name'), d.learner.name); row('ID', d.learner.code); row(L('Paid by'), `${cap(d.pay.method)}${d.pay.reference ? ` ${d.pay.reference}` : ''}`); y += 2; dash();
+  doc.font('B').fontSize(7.5).fillColor('#000').text(L('PAID TOWARDS'), m, y); y = doc.y + 2; for (const l of d.lines) { doc.font('R').fontSize(7.5).fillColor('#000').text(`${l.title} · ${l.label}`, m, y, { width: w - 56 }); doc.text(rupees(l.amount), m, y, { width: w, align: 'right' }); y = Math.max(doc.y, y + 10) + 2; }
+  if (d.pay.credit > 0) row(L('Advance'), rupees(d.pay.credit)); y += 2; dash();
+  doc.font('B').fontSize(11).fillColor('#000').text(L('TOTAL'), m, y).text(rupees(d.pay.amount), m, y, { width: w, align: 'right' }); y = doc.y + 2; doc.font('R').fontSize(6.5).fillColor('#444').text(amountInWords(d.pay.amount), m, y, { width: w }); y = doc.y + 4;
+  if (d.fees.length) { dash(); if (t.discount > 0) row(L('Discount'), `− ${rupees(t.discount)}`); row(L('Fee'), rupees(t.net)); row(L('Paid so far'), rupees(t.paid)); row(L('Balance'), rupees(t.balance), true); y += 2; }
+  if (d.pay.status === 'voided' && d.pay.voidReason) { doc.font('R').fontSize(7).fillColor('#b3261e').text(`${L('Cancelled')}: ${d.pay.voidReason}`, m, y, { width: w }); y = doc.y + 2; }
   dash(); if (d.org.footer) { doc.font('R').fontSize(6.5).fillColor('#444').text(d.org.footer, m, y, { width: w, align: 'center' }); y = doc.y + 4; }
-  doc.font('R').fontSize(6.5).fillColor('#666').text('Computer generated receipt · thank you', m, y, { width: w, align: 'center' });
-  if (d.pay.status === 'voided') stamp(doc, 'CANCELLED', '#b3261e');
+  doc.font('R').fontSize(6.5).fillColor('#666').text(L('Computer generated receipt · thank you'), m, y, { width: w, align: 'center' });
+  if (d.pay.status === 'voided') stamp(doc, L('CANCELLED'), '#b3261e');
 }
 
 export const receiptFileName = (no: string) => `${String(no).replace(/[^A-Za-z0-9._-]/g, '_')}.pdf`;

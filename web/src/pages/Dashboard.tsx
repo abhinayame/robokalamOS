@@ -175,6 +175,7 @@ function TeacherView({ d }: { d: any }) {
   return (
     <>
       {attention.length > 0 && <Section title="Needs attention" scroll><div className="attn-row">{attention}</div></Section>}
+      <BirthdaysToday />
       <Section title="Quick actions">
         {d.my_batches.length > 0 ? <div className="cat-grid">
           <CategoryTile icon="plus" hue="violet" label="Assignment or material" to={cls} /><CategoryTile icon="megaphone" hue="rose" label="Post announcement" to="/communication" />
@@ -281,4 +282,16 @@ function ChildrenView({ d, parent }: { d: any; parent: boolean }) {
       </div>
     </>
   );
+}
+
+/** Phase 48: today's birthdays of the children this trainer teaches (the wish itself goes out from the trainer at 8 am when it is turned on). */
+function BirthdaysToday() {
+  const { can } = useAuth();
+  const q = useFetch(() => (can('attendance:read') || can('attendance:manage') ? api.get('/api/family/birthdays').then((r) => r.data as any) : Promise.resolve(null)), []);
+  const today = (q.data?.birthdays ?? []).filter((b: any) => b.in_days === 0);
+  if (!today.length) return null;
+  return <div className="card" style={{ marginBottom: 16 }}><div className="card-head"><h2>🎂 Birthdays today</h2><Link className="small" to="/family?tab=birthdays">This week</Link></div>
+    {today.map((b: any) => <div key={b.learner_id} className="m-card" style={{ alignItems: 'center' }}><Avatar name={b.full_name} /><div className="grow"><b>{b.full_name}</b><div className="muted small">{b.turns ? `Turns ${b.turns} · ` : ''}{b.batches ?? ''}</div></div>
+      {b.wished ? <Badge tone={b.wished === 'none' ? 'warn' : 'ok'}>{b.wished === 'none' ? 'Badge given · family not reached' : 'Wish sent'}</Badge> : q.data.wishes_on ? <Badge>Wish goes out at 8 am</Badge> : <Badge>Say happy birthday in class!</Badge>}</div>)}
+  </div>;
 }

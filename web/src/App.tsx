@@ -15,6 +15,7 @@ import SchoolGrades from './pages/SchoolGrades';
 import SyllabusProgress from './pages/SyllabusProgress';
 import Competitions from './pages/Competitions';
 import EventPublic from './pages/EventPublic';
+import AdmissionForm from './pages/AdmissionForm';
 import MyFees from './pages/MyFees';
 import Reminders from './pages/Reminders';
 import ImportLearners from './pages/ImportLearners';
@@ -114,6 +115,7 @@ export default function App() {
   if (loc.pathname.startsWith('/owner-report/')) return <Routes><Route path="/owner-report/:token" element={<OwnerReportPage />} /></Routes>;
   if (loc.pathname.startsWith('/partner/')) return <Routes><Route path="/partner/:token" element={<PartnerReport />} /></Routes>;
   if (loc.pathname.startsWith('/robot/')) return <Routes><Route path="/robot/:token" element={<RobotShare />} /></Routes>;
+  if (loc.pathname.startsWith('/admission/')) return <Routes><Route path="/admission/:slug" element={<AdmissionForm />} /></Routes>;
   if (loc.pathname.startsWith('/home/')) return <Routes><Route path="/home/:token" element={<ParentHome />} /></Routes>;
   if (loc.pathname.startsWith('/showcase/')) return <Routes><Route path="/showcase/:org" element={<ShowcasePage />} /></Routes>;
   if (loc.pathname.startsWith('/l/')) return <Routes><Route path="/l/:org/:page" element={<LandingPublic />} /></Routes>;

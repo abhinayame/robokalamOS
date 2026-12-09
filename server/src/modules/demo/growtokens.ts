@@ -23,6 +23,7 @@ export const receiptLink = make('receipt');        // id = payment id (Phase 33:
 export const reviewLink = make('student-review');  // id = learner id (Phase 34: the counted Google review link for current families)
 export const homeLink = make('parent-home');       // id = `${parentId}:${expiry day number}` (Phase 35: the parent home page)
 export const reportLink = make('report-card');     // id = `${learnerId}:${YYYY-MM}` (Phase 35: the monthly report card PDF)
+export const admissionLink = make('admission-copy'); // id = admission form id (Phase 48: the parent's signed copy of the admission form)
 export const renewalUrl = (learnerId: string) => `${appUrl()}/renew/${renewalLink.token(learnerId)}`;
 export const progressUrl = (highlightId: string) => `${appUrl()}/week/${progressLink.token(highlightId)}`;
 export const checkinUrl = (slotId: string) => `${appUrl()}/checkin/${checkinLink.token(slotId)}`;

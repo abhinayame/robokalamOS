@@ -42,3 +42,4 @@
 .evp-err { background: #fdecea; color: #a12a1e; border-radius: 12px; padding: 10px 12px; font-weight: 600; }
 .evp-hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .evp-done { border-color: #bfe8d2; background: linear-gradient(180deg, #effaf4, #fff); }
+.evp-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

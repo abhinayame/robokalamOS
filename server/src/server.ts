@@ -22,6 +22,8 @@ import { startReportWorker, stopReportWorker } from './modules/engage/reports.js
 import { startBillingWorker, stopBillingWorker } from './modules/billing/index.js';
 import { startOpsMonitor, stopOpsMonitor } from './modules/system/ops.js';
 
+import { startBirthdayWorker, stopBirthdayWorker } from './modules/family/birthdays.js';
+
 async function main() {
   // Hosts such as Hostinger start the app with a single command, so the server prepares its own database.
   // Both steps are idempotent and migrations are guarded by a database lock.
@@ -47,6 +49,7 @@ async function main() {
   startOpsMonitor();                     // Phase 44: alert rules
   startReminders();
   startDemoFunnelWorker();
+  startBirthdayWorker();                 // Phase 48: birthday wishes (only schools that turned them on)
   startEmailWorker();
   startPushWorker();
   startLmsReminders();
@@ -55,7 +58,7 @@ async function main() {
 
   const shutdown = (sig: string) => {
     logger.info(`${sig} received, shutting down`);
-    stopCommsWorker();
+    stopCommsWorker(); stopBirthdayWorker();
     stopEngageMonitor(); stopTemplateSync();
     stopCampaignSender();
     stopWorkflowWorker();
