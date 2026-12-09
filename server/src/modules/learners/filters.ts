@@ -29,6 +29,9 @@ export const learnerFilterShape = {
   lead_status: z.array(z.enum(LEAD_STATUSES)).max(9).optional(),
   counsellor_id: z.array(uuid).max(200).optional(),
   follow_up: z.enum(['overdue', 'today', 'week']).optional(),
+  grade_min: z.coerce.number().int().min(0).max(13).optional(),
+  grade_max: z.coerce.number().int().min(0).max(13).optional(),
+  no_grade: z.boolean().optional(),
 };
 export const learnerFiltersBody = z.object(learnerFilterShape);
 
@@ -47,6 +50,7 @@ export const learnerFiltersQuery = z.object({
   lead_status: csvList(z.enum(LEAD_STATUSES)),
   counsellor_id: csvList(uuid),
   no_batch: z.preprocess((v) => (v === 'true' || v === true ? true : v === 'false' || v === false ? false : undefined), z.boolean().optional()),
+  no_grade: z.preprocess((v) => (v === 'true' || v === true ? true : v === 'false' || v === false ? false : undefined), z.boolean().optional()),
 });
 
 export type LearnerFilters = z.infer<typeof learnerFiltersBody>;
@@ -73,6 +77,9 @@ export function learnerWhere(user: AuthUser, orgId: string, f: LearnerFilters, p
   if (f.branch_id?.length) w.push(`l.branch_id IN ${p.in(f.branch_id)}`);
   if (f.enrolled_from) w.push(`l.enrolled_on >= ${p.add(f.enrolled_from)}`);
   if (f.enrolled_to) w.push(`l.enrolled_on <= ${p.add(f.enrolled_to)}`);
+  if (f.grade_min != null) w.push(`l.grade >= ${p.add(f.grade_min)}`);
+  if (f.grade_max != null) w.push(`l.grade <= ${p.add(f.grade_max)}`);
+  if (f.no_grade) w.push(`l.grade IS NULL`);
 
   const m: string[] = [];
   if (f.batch_id?.length) m.push(`m.batch_id IN ${p.in(f.batch_id)}`);

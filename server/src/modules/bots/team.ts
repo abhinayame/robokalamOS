@@ -99,7 +99,7 @@ async function context(orgId: string, phone: string, n = 30) {
   const org = await queryOne(`SELECT name, brand_app_name, demo_ai_facts FROM organizations WHERE id = $1`, [orgId]);
   const c = await queryOne(`SELECT name FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
   const msgs = (await query(`SELECT w.direction, w.body, w.flow_id, u.full_name AS by_user FROM wa_conversation w LEFT JOIN users u ON u.id = w.by_user_id WHERE w.org_id = $1 AND w.phone = $2 ORDER BY w.id DESC LIMIT ${n}`, [orgId, phone])).reverse();
-  const kids = phone.startsWith('+') ? await query(`SELECT l.full_name, cl.lead_status, (SELECT z.grade FROM demo_bookings z WHERE z.learner_id = l.id AND z.grade IS NOT NULL ORDER BY z.created_at DESC LIMIT 1) AS grade,
+  const kids = phone.startsWith('+') ? await query(`SELECT l.full_name, cl.lead_status, COALESCE(l.grade, (SELECT z.grade FROM demo_bookings z WHERE z.learner_id = l.id AND z.grade IS NOT NULL ORDER BY z.created_at DESC LIMIT 1)) AS grade,
       (SELECT GROUP_CONCAT(b.name SEPARATOR ', ') FROM learner_batch_memberships m JOIN batches b ON b.id = m.batch_id WHERE m.learner_id = l.id AND m.status = 'active') AS batches
       FROM learners l LEFT JOIN crm_leads cl ON cl.learner_id = l.id WHERE l.org_id = $1 AND ${ownsNumber('$2')} AND l.deleted_at IS NULL LIMIT 5`, [orgId, phone]) : [];
   const transcript = msgs.map((m) => `${m.direction === 'in' ? 'Parent' : m.by_user ? `Team (${String(m.by_user).split(' ')[0]})` : 'Bot'}: ${String(m.body).replace(/\s+/g, ' ').slice(0, 500)}`).join('\n');

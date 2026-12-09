@@ -11,6 +11,9 @@ export const fmtSchedule = (s: any) => {
 };
 export const statusTone = (s: string): 'ok' | 'warn' | 'bad' | 'info' | '' =>
   ({ active: 'ok', upcoming: 'info', completed: '', archived: 'warn', inactive: 'warn', left: 'warn', transferred: 'info', disabled: 'bad' } as any)[s] ?? '';
+/** School grade: 0 = KG, 1–12, 13 = finished school (Phase 46). */
+export const gradeLabel = (g?: number | null) => (g == null ? '—' : g === 0 ? 'KG' : g === 13 ? 'Finished school' : `Grade ${g}`);
+export const GRADE_OPTIONS = Array.from({ length: 14 }, (_, g) => ({ value: g, label: gradeLabel(g) }));
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ');
 
 /** Rupees from a DECIMAL string or number: ₹3,600 or ₹3,600.50. */

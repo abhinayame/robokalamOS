@@ -4,7 +4,9 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { env } from '../src/config/env.js';
-import { exec, queryOne } from '../src/db/pool.js';
+import { exec, query, queryOne } from '../src/db/pool.js';
+import { readFileSync } from 'node:fs';
+import { schoolYear } from '../src/modules/learners/grades.js';
 import { amzDate, sign } from '../src/lib/objstore.js';
 import { moveToBucket, storageStatus, sweepBucket } from '../src/modules/system/storage-move.js';
 import { app, buildWorld, ensureMigrated, login, uniq, type World } from './helpers.js';
@@ -152,5 +154,96 @@ describe('Phase 46: file storage in an S3-compatible bucket', () => {
     await sweepBucket();
     expect(objects.has(`/rk-test/${key}`)).toBe(false);
     expect(objects.has(`/rk-test/${twinKey}`)).toBe(true);
+  });
+});
+
+describe('Phase 46: school grade on every learner, moved up once a year', () => {
+  const kid = async (name: string, grade?: number | null) => (await w.admin.post('/api/learners', { full_name: name, ...(grade === undefined ? {} : { grade }) })).body.data;
+  const backdate = (ids: string[]) => exec(`UPDATE learners SET grade_as_of = DATE_SUB(CURRENT_DATE, INTERVAL 400 DAY), grade_source = 'staff' WHERE id IN (${ids.map((i) => `'${i}'`).join(',')})`);
+  beforeAll(async () => { await exec(`UPDATE organizations SET school_year_month = MONTH(CURRENT_DATE) WHERE id = $1`, [w.orgId]); });
+
+  it('works out the school year from the start month', () => {
+    expect(schoolYear('2027-06-01', 6)).toEqual({ label: '2027-28', starts: '2027-06-01' });
+    expect(schoolYear('2027-05-31', 6)).toEqual({ label: '2026-27', starts: '2026-06-01' });
+    expect(schoolYear('2027-01-10', 1)).toEqual({ label: '2027-28', starts: '2027-01-01' });
+  });
+
+  it('keeps the grade on the learner, records when it was set and filters by it', async () => {
+    expect((await w.admin.post('/api/learners', { full_name: 'Too High', grade: 14 })).status).toBe(400);
+    const a = await kid(`Asha ${uniq()}`, 4);
+    expect(a).toMatchObject({ grade: 4, grade_source: 'staff' });
+    const row = await queryOne(`SELECT grade_as_of FROM learners WHERE id = $1`, [a.id]);
+    expect(row!.grade_as_of).not.toBeNull();
+    const p = await w.admin.patch(`/api/learners/${a.id}`, { grade: 5 });
+    expect(p.body.data).toMatchObject({ grade: 5, grade_source: 'staff' });
+    const list = (await w.admin.get('/api/learners?grade_min=5&grade_max=5&page_size=100')).body.data;
+    expect(list.some((l: any) => l.id === a.id && l.grade === 5)).toBe(true);
+    expect((await w.admin.get('/api/learners?grade_min=6&page_size=100')).body.data.some((l: any) => l.id === a.id)).toBe(false);
+  });
+
+  it('fills in grades from past demo bookings, counting the school years since the booking', async () => {
+    const l = await kid(`Booked ${uniq()}`);
+    const slot = (await queryOne(`SELECT UUID() AS id`))!.id;
+    await exec(`INSERT INTO demo_slots (id, org_id, title, starts_at, ends_at, capacity, status) VALUES ($1,$2,'Workshop',NOW(3),DATE_ADD(NOW(3), INTERVAL 1 HOUR),10,'open')`, [slot, w.orgId]);
+    await exec(`INSERT INTO demo_bookings (id, org_id, slot_id, learner_id, grade, created_at) VALUES (UUID(), $1, $2, $3, 5, DATE_SUB(NOW(3), INTERVAL 2 YEAR))`, [w.orgId, slot, l.id]);
+    const slot2 = (await queryOne(`SELECT UUID() AS id`))!.id;
+    await exec(`INSERT INTO demo_slots (id, org_id, title, starts_at, ends_at, capacity, status) VALUES ($1,$2,'Older workshop',NOW(3),DATE_ADD(NOW(3), INTERVAL 1 HOUR),10,'open')`, [slot2, w.orgId]);
+    await exec(`INSERT INTO demo_bookings (id, org_id, slot_id, learner_id, grade, created_at) VALUES (UUID(), $1, $2, $3, 3, DATE_SUB(NOW(3), INTERVAL 4 YEAR))`, [w.orgId, slot2, l.id]);
+    const already = await kid(`Known ${uniq()}`, 2);
+    await exec(`INSERT INTO demo_bookings (id, org_id, slot_id, learner_id, grade) VALUES (UUID(), $1, $2, $3, 9)`, [w.orgId, slot, already.id]);
+    // The migration's fill-in statement, run again exactly as written (it only touches learners with no grade).
+    const sql = readFileSync(new URL('../migrations/050_learner_grades.sql', import.meta.url), 'utf8');
+    await exec(/UPDATE learners l JOIN[\s\S]*?WHERE l\.grade IS NULL;/.exec(sql)![0]);
+    expect((await queryOne(`SELECT grade, grade_source FROM learners WHERE id = $1`, [l.id]))).toMatchObject({ grade: 7, grade_source: 'demo' });
+    expect((await queryOne(`SELECT grade FROM learners WHERE id = $1`, [already.id]))!.grade).toBe(2);
+  });
+
+  it('previews, moves everyone up once per school year, and undo leaves hand-made changes alone', async () => {
+    const a = await kid(`Ravi ${uniq()}`, 3); const b = await kid(`Meera ${uniq()}`, 12); const c = await kid(`Done ${uniq()}`, 13);
+    const fresh = await kid(`Fresh ${uniq()}`, 6);                   // set this school year: already current
+    const archived = await kid(`Gone ${uniq()}`, 5);
+    await backdate([a.id, b.id, c.id, archived.id]);
+    await w.admin.patch(`/api/learners/${archived.id}`, { status: 'archived' });
+    await backdate([archived.id]);
+    const pv = (await w.admin.get('/api/grades/preview')).body.data;
+    expect(pv.moves.find((m: any) => m.from === 3)).toMatchObject({ to: 4, to_label: 'Grade 4' });
+    expect(pv.moves.find((m: any) => m.from === 12)).toMatchObject({ to: 13, to_label: 'Finished school' });
+    expect(pv.moves.some((m: any) => m.from === 13)).toBe(false);
+    expect(pv.sample.some((s: any) => s.id === fresh.id || s.id === archived.id)).toBe(false);
+    expect((await queryOne(`SELECT grade FROM learners WHERE id = $1`, [a.id]))!.grade).toBe(3);   // preview changes nothing
+
+    const run = await w.admin.post('/api/grades/promote');
+    expect(run.status).toBe(201);
+    expect(run.body.data.moved).toBe(pv.total);
+    const g = async (id: string) => queryOne(`SELECT grade, grade_source FROM learners WHERE id = $1`, [id]);
+    expect(await g(a.id)).toMatchObject({ grade: 4, grade_source: 'promotion' });
+    expect((await g(b.id))!.grade).toBe(13); expect((await g(c.id))!.grade).toBe(13);
+    expect((await g(fresh.id))!.grade).toBe(6); expect((await g(archived.id))!.grade).toBe(5);
+    expect((await w.admin.post('/api/grades/promote')).body.error.code).toBe('ALREADY_PROMOTED');
+    const sum = (await w.admin.get('/api/grades')).body.data;
+    expect(sum).toMatchObject({ due: 0, done_this_year: { id: run.body.data.id } });
+
+    await w.admin.patch(`/api/learners/${b.id}`, { grade: 11 });   // a correction after the move-up
+    const undo = await w.admin.post(`/api/grades/promotions/${run.body.data.id}/undo`);
+    expect(undo.body.data.skipped).toBe(1);
+    expect((await g(a.id))!.grade).toBe(3); expect((await g(b.id))!.grade).toBe(11);
+    expect((await w.admin.post(`/api/grades/promotions/${run.body.data.id}/undo`)).body.error.code).toBe('ALREADY_UNDONE');
+    const again = await w.admin.post('/api/grades/promote');
+    expect(again.status).toBe(201);
+    expect((await g(a.id))!.grade).toBe(4);
+    expect((await query(`SELECT 1 FROM audit_logs WHERE org_id = $1 AND action IN ('grades.promoted','grades.promotion_undone')`, [w.orgId])).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('suggests courses for the grade and checks event grade ranges', async () => {
+    const course = (await w.admin.post('/api/courses', { program_id: w.program, name: `Junior Robots ${uniq()}`, code: `JR${Date.now() % 100000}`, grade_min: 2, grade_max: 4 })).body.data;
+    expect((await w.admin.post('/api/courses', { program_id: w.program, name: 'Bad range', code: `BR${Date.now() % 100000}`, grade_min: 6, grade_max: 2 })).status).toBe(400);
+    const k = await kid(`Small ${uniq()}`, 3); const big = await kid(`Big ${uniq()}`, 10);
+    expect((await w.admin.get(`/api/learners/${k.id}`)).body.data.suggested_courses.some((c: any) => c.id === course.id)).toBe(true);
+    expect((await w.admin.get(`/api/learners/${big.id}`)).body.data.suggested_courses.some((c: any) => c.id === course.id)).toBe(false);
+    const iso = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
+    const ev = (await w.admin.post('/api/events', { title: `Junior League ${uniq()}`, kind: 'competition', starts_at: iso(48), ends_at: iso(50), fee: 0, team_min: 1, team_max: 3, grade_min: 2, grade_max: 5, status: 'open' })).body.data;
+    const bad = await w.admin.post(`/api/events/${ev.id}/teams`, { name: 'Mixed', learner_ids: [k.id, big.id] });
+    expect(bad.status).toBe(400); expect(bad.body.error.message).toMatch(/Big/);
+    expect((await w.admin.post(`/api/events/${ev.id}/teams`, { name: 'Juniors', learner_ids: [k.id] })).status).toBe(201);
   });
 });

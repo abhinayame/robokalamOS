@@ -45,6 +45,7 @@ import reportRoutes from './modules/reports/routes.js';
 import fileRoutes from './modules/files/routes.js';
 import dashboardRoutes from './modules/dashboard/routes.js';
 import learnerRoutes from './modules/learners/routes.js';
+import { gradesRouter } from './modules/learners/grades.js';
 import orgRoutes from './modules/organizations/routes.js';
 import parentRoutes from './modules/parents/routes.js';
 import selectionRoutes from './modules/selection/routes.js';
@@ -174,6 +175,7 @@ export function createApp() {
   app.use('/api/billing', billingRouter);              // Phase 44: plan, usage, invoices
   app.use('/api/platform', platformRouter);            // Phase 44: plans and subscriptions (super admin)
   app.use('/api/platform', opsRouter);                 // Phase 44: platform health and alerts (super admin)
+  app.use('/api/grades', gradesRouter);                // Phase 46: school grades and the yearly move-up
   app.use('/api/learners', learnerRoutes);
   app.use('/api/parents', parentRoutes);
   app.use('/api/batches', batchRoutes);

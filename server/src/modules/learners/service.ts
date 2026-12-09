@@ -28,7 +28,7 @@ export async function findDuplicate(db: Db, orgId: string, mobile: string | null
 
 export interface NewLearner {
   full_name: string; email?: string | null; date_of_birth?: string | null; gender?: string | null; school?: string | null; location?: string | null;
-  photo_url?: string | null; branch_id?: string | null; enrolled_on?: string | null; parent?: ParentInput; batch_ids?: string[];
+  photo_url?: string | null; branch_id?: string | null; enrolled_on?: string | null; grade?: number | null; parent?: ParentInput; batch_ids?: string[];
 }
 
 /**
@@ -49,10 +49,10 @@ export async function createLearner(db: Db, c: { user: AuthUser; orgId: string; 
   const branchId = body.branch_id ?? (user.access.orgWide ? null : user.access.branchIds[0] ?? null);
   const newLearnerId = newId();
   await exec(
-    `INSERT INTO learners (id, org_id, branch_id, learner_code, full_name, mobile, email, date_of_birth, gender, school, location, photo_url, enrolled_on, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13, CURRENT_DATE),$14)`,
+    `INSERT INTO learners (id, org_id, branch_id, learner_code, full_name, mobile, email, date_of_birth, gender, school, location, photo_url, enrolled_on, created_by, grade, grade_as_of, grade_source)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13, CURRENT_DATE),$14,$15,IF($15 IS NULL, NULL, CURRENT_DATE),IF($15 IS NULL, NULL, 'staff'))`,
     [newLearnerId, orgId, branchId, code, body.full_name, mobile, body.email ?? null, body.date_of_birth ?? null, body.gender ?? null, body.school ?? null,
-      body.location ?? null, body.photo_url ?? null, body.enrolled_on ?? null, user.id], db);
+      body.location ?? null, body.photo_url ?? null, body.enrolled_on ?? null, user.id, body.grade ?? null], db);
   const l = await queryOne(`SELECT * FROM learners WHERE id = $1`, [newLearnerId], db);
   await recordActivity(db, { orgId, learnerId: l!.id, type: 'learner.created', title: 'Joined Robokalam', description: `Learner profile ${code} created`, actorUserId: user.id });
 

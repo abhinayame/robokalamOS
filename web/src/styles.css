@@ -171,3 +171,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .card-pad .portfolio-video { border-radius: 10px; }
 .upload-bar { flex: 1; height: 8px; border-radius: 99px; background: var(--line, #e6e1f0); overflow: hidden; }
 .upload-bar > span { display: block; height: 100%; background: var(--brand, #5b2bc4); transition: width .2s ease; }
+
+/* Phase 46: school grades */
+.grade-bars { display: grid; gap: 8px; }
+.grade-bar { display: grid; grid-template-columns: 130px minmax(0, 1fr) 48px; gap: 10px; align-items: center; }
+.grade-bar-label { font-size: 13px; color: var(--muted); }
+.grade-bar-track { height: 12px; background: var(--accent-soft); border-radius: 999px; overflow: hidden; }
+.grade-bar-track > span { display: block; height: 100%; background: var(--brand); border-radius: 999px; min-width: 4px; }
+.grade-bar > b { text-align: right; }
+@media (max-width: 640px) { .grade-bar { grid-template-columns: 96px minmax(0, 1fr) 36px; } }
