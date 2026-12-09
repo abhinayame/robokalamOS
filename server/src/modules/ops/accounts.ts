@@ -47,8 +47,12 @@ async function branchNumbers(orgId: string, month: string, tz: string) {
     WHERE i.org_id = $1 AND i.status IN ('pending','partial') AND i.due_date < CURDATE() GROUP BY ${LBRANCH}`, [orgId]);
   const trainers = await q(`SELECT COALESCE(b.branch_id, '') AS branch, COUNT(DISTINCT t.teacher_user_id) AS n FROM teacher_batch_memberships t JOIN batches b ON b.id = t.batch_id AND b.deleted_at IS NULL AND b.status = 'active'
     WHERE t.org_id = $1 AND t.removed_at IS NULL GROUP BY COALESCE(b.branch_id, '')`, [orgId]);
+  const tax = await q(`SELECT ${LBRANCH} AS branch, COUNT(*) AS invoices, SUM(t.taxable) AS taxable, SUM(t.cgst + t.sgst + t.igst) AS gst FROM tax_invoices t JOIN payments p ON p.id = t.payment_id AND p.status <> 'voided'
+    JOIN learners l ON l.id = t.learner_id WHERE t.org_id = $1 AND t.issued_at >= $2 AND t.issued_at < $3 GROUP BY ${LBRANCH}`, [orgId, from, to]);
+  const refunds = await q(`SELECT ${LBRANCH} AS branch, COALESCE(SUM(p.refunded_amount), 0) AS refunded FROM payments p JOIN learners l ON l.id = p.learner_id
+    WHERE p.org_id = $1 AND p.status <> 'voided' AND p.paid_at >= $2 AND p.paid_at < $3 AND p.refunded_amount > 0 GROUP BY ${LBRANCH}`, [orgId, from, to]);
   const low = await q(`SELECT s.branch_id AS branch, COUNT(*) AS n FROM inventory_stock s JOIN inventory_items i ON i.id = s.item_id AND i.org_id = $1 AND i.active = TRUE WHERE s.qty = 0 GROUP BY s.branch_id`, [orgId]);
-  return { students, left, cap, classes, fees, due, trainers, low };
+  return { students, left, cap, classes, fees, due, trainers, low, tax, refunds };
 }
 
 accounts.get('/branches', read, wrap(async (req, res) => {
@@ -62,14 +66,16 @@ accounts.get('/branches', read, wrap(async (req, res) => {
       batches: Number(cp?.batches ?? 0), utilisation: Number(cp?.capacity) ? r1((Number(cp!.seated) / Number(cp!.capacity)) * 100) : null,
       classes_held: Number(c?.held ?? 0), classes_cancelled: Number(c?.cancelled ?? 0), attendance_pct: nA ? r1((okA / nA) * 100) : null,
       collected: Number(fromPaise(toPaise(n.fees.get(id)?.collected ?? 0))), overdue: Number(fromPaise(toPaise(n.due.get(id)?.overdue ?? 0))), overdue_families: Number(n.due.get(id)?.families ?? 0),
+      refunded: Number(fromPaise(toPaise(n.refunds.get(id)?.refunded ?? 0))), invoices: Number(n.tax.get(id)?.invoices ?? 0),
+      taxable: Number(fromPaise(toPaise(n.tax.get(id)?.taxable ?? 0))), gst: Number(fromPaise(toPaise(n.tax.get(id)?.gst ?? 0))),
       trainers: Number(n.trainers.get(id)?.n ?? 0), low_stock: Number(n.low.get(id)?.n ?? 0) };
   };
   const ids = [...branches.map((b) => b.id as string)];
   const unassigned = ['students', 'fees', 'classes', 'due'].some((k) => (cur as any)[k].has(''));
   const rows = [...branches.map((b) => ({ id: b.id, name: b.name, city: b.city })), ...(unassigned ? [{ id: '', name: 'No branch', city: null }] : [])]
     .map((b) => ({ ...b, now: rowFor(b.id, cur), before: rowFor(b.id, prev) }));
-  const sum = (k: 'active' | 'joined' | 'left' | 'collected' | 'overdue' | 'classes_held', w: 'now' | 'before') => Math.round(rows.reduce((s, r) => s + (r[w][k] as number), 0) * 100) / 100;
-  ok(res, { month, previous: prevMonth(month), branches: rows, totals: { now: { active: sum('active', 'now'), joined: sum('joined', 'now'), left: sum('left', 'now'), collected: sum('collected', 'now'), overdue: sum('overdue', 'now'), classes_held: sum('classes_held', 'now') },
+  const sum = (k: 'active' | 'joined' | 'left' | 'collected' | 'overdue' | 'classes_held' | 'gst' | 'taxable', w: 'now' | 'before') => Math.round(rows.reduce((s, r) => s + (r[w][k] as number), 0) * 100) / 100;
+  ok(res, { month, previous: prevMonth(month), branches: rows, totals: { now: { active: sum('active', 'now'), joined: sum('joined', 'now'), left: sum('left', 'now'), collected: sum('collected', 'now'), overdue: sum('overdue', 'now'), classes_held: sum('classes_held', 'now'), taxable: sum('taxable', 'now'), gst: sum('gst', 'now') },
     before: { active: sum('active', 'before'), joined: sum('joined', 'before'), left: sum('left', 'before'), collected: sum('collected', 'before'), overdue: sum('overdue', 'before'), classes_held: sum('classes_held', 'before') } }, branch_ids: ids });
 }));
 
@@ -99,9 +105,9 @@ const envelope = (company: string, body: string) => `<?xml version="1.0" encodin
 
 accounts.get('/export', read, wrap(async (req, res) => {
   const orgId = orgIdOf(req);
-  const b = parse(z.object({ kind: z.enum(['receipts', 'partner_invoices', 'payroll']), format: z.enum(['tally', 'zoho']), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.query);
+  const b = parse(z.object({ kind: z.enum(['receipts', 'partner_invoices', 'payroll', 'gst_sales']), format: z.enum(['tally', 'zoho']), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.query);
   if (b.from > b.to) throw badRequest('"From" must be before "to".');
-  const o = await queryOne(`SELECT name, timezone, ${LEDGERS.join(', ')} FROM organizations WHERE id = $1`, [orgId]); const tz = o?.timezone || 'Asia/Kolkata';
+  const o = await queryOne(`SELECT name, timezone, gst_legal_name, tally_sales_ledger, ${LEDGERS.join(', ')} FROM organizations WHERE id = $1`, [orgId]); const tz = o?.timezone || 'Asia/Kolkata';
   const from = zonedToUtc(b.from, '00:00', tz); const to = zonedToUtc(new Date(new Date(`${b.to}T00:00:00Z`).getTime() + 86_400_000).toISOString().slice(0, 10), '00:00', tz);
   const localDate = (d: unknown) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(String(d)));
   let body = ''; let rows = 0;
@@ -114,6 +120,18 @@ accounts.get('/export', read, wrap(async (req, res) => {
       ? envelope(o!.name, pays.map((p) => { const amt = Number(p.amount) - Number(p.refunded_amount); return voucher('Receipt', localDate(p.paid_at), p.receipt_no, `Fees from ${p.full_name} (${p.learner_code}) by ${p.method}${p.reference ? ` · ${p.reference}` : ''}`, [{ ledger: cashOrBank(p.method), amount: amt, debit: true }, { ledger: o!.acct_income_ledger, amount: amt, debit: false }]); }).join(''))
       : csv(['Payment Date', 'Payment Number', 'Customer Name', 'Amount', 'Payment Mode', 'Reference Number', 'Deposit To', 'Description'],
         pays.map((p) => [localDate(p.paid_at), p.receipt_no, p.full_name, (Number(p.amount) - Number(p.refunded_amount)).toFixed(2), p.method === 'bank_transfer' ? 'Bank Transfer' : p.method.charAt(0).toUpperCase() + p.method.slice(1), p.reference ?? '', cashOrBank(p.method), `Course fees (${p.learner_code})`]));
+  } else if (b.kind === 'gst_sales') {
+    // Phase 45: one Sales voucher per GST tax invoice — the family Dr the total; the fees ledger Cr the taxable value; Output CGST / SGST Cr the tax.
+    const inv = (await query(`SELECT t.invoice_no, t.issued_at, t.buyer_name, t.sac, t.rate, t.taxable, t.cgst, t.sgst, t.igst, t.total, t.place_of_supply, p.receipt_no, l.full_name, l.learner_code
+        FROM tax_invoices t JOIN payments p ON p.id = t.payment_id AND p.status <> 'voided' JOIN learners l ON l.id = t.learner_id
+       WHERE t.org_id = $1 AND t.issued_at >= $2 AND t.issued_at < $3 ORDER BY t.fy, t.seq`, [orgId, from, to]));
+    rows = inv.length; const sales = o!.tally_sales_ledger || o!.acct_income_ledger;
+    body = b.format === 'tally'
+      ? envelope(o!.gst_legal_name || o!.name, inv.map((i) => voucher('Sales', localDate(i.issued_at), i.invoice_no, `Fees for ${i.full_name} (${i.learner_code}), SAC ${i.sac}, receipt ${i.receipt_no}`,
+          [{ ledger: i.buyer_name, amount: Number(i.total), debit: true }, { ledger: sales, amount: Number(i.taxable), debit: false },
+            ...[['Output CGST', i.cgst], ['Output SGST', i.sgst], ['Output IGST', i.igst]].filter(([, v]) => Number(v) > 0).map(([l, v]) => ({ ledger: String(l), amount: Number(v), debit: false }))])).join(''))
+      : csv(['Invoice Date', 'Invoice Number', 'Customer Name', 'Place of Supply', 'Item Name', 'SAC', 'Item Price', 'Item Tax %', 'CGST', 'SGST', 'IGST', 'Total', 'Account'],
+        inv.map((i) => [localDate(i.issued_at), i.invoice_no, i.buyer_name, i.place_of_supply ?? '', `Course fees (${i.learner_code})`, i.sac, Number(i.taxable).toFixed(2), Number(i.rate), Number(i.cgst).toFixed(2), Number(i.sgst).toFixed(2), Number(i.igst).toFixed(2), Number(i.total).toFixed(2), sales]));
   } else if (b.kind === 'partner_invoices') {
     const inv = await query(`SELECT i.invoice_no, i.issued_on, i.due_date, i.amount_paise, i.status, i.period_label, i.students, a.title, p.name AS school FROM partner_invoices i JOIN partner_agreements a ON a.id = i.agreement_id JOIN demo_partners p ON p.id = a.partner_id
        WHERE i.org_id = $1 AND i.status <> 'void' AND i.issued_on >= $2 AND i.issued_on <= $3 ORDER BY i.issued_on, i.invoice_no`, [orgId, b.from, b.to]);

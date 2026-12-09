@@ -7,10 +7,12 @@ import { BatchSelector, type AudienceSummary } from '../components/BatchSelector
 import { RecordPaymentModal, todayStr } from '../components/Fees';
 import { EditPaymentModal, PayBadge, VoidPaymentModal } from '../components/FeeTools';
 import FeeSettings from './FeeSettings';
+import { ProofsTab } from './FeeProofs';
+import { GstTab } from './FeeGst';
 import { Async, Badge, Empty, Field, Modal, PageHead, Pager, Stat, Tabs, useAction, useDebounced, useFetch, useToast } from '../components/ui';
 import { cap, fmtDate, fmtDateTime, fmtMobile, fmtMoney, fmtNum } from '../format';
 
-type Tab = 'dues' | 'payments' | 'plans' | 'settings';
+type Tab = 'dues' | 'payments' | 'proofs' | 'plans' | 'gst' | 'settings';
 
 export default function Fees() {
   const { can } = useAuth();
@@ -27,10 +29,12 @@ export default function Fees() {
           <Stat label="Collection rate" value={s.collection_rate_pct == null ? '—' : `${s.collection_rate_pct}%`} sub="Collected ÷ billed" />
         </div>)}</Async>
       <ReceiptSwitch />
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'dues', label: 'Dues' }, { id: 'payments', label: 'Payments' }, ...(can('fee:read') ? [{ id: 'plans' as Tab, label: 'Plans' }, { id: 'settings' as Tab, label: 'Receipts & discounts' }] : [])]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'dues', label: 'Dues' }, { id: 'payments', label: 'Payments' }, ...(can('fee:read') ? [{ id: 'proofs' as Tab, label: 'Payment screenshots' }, { id: 'plans' as Tab, label: 'Plans' }, { id: 'gst' as Tab, label: 'GST invoices' }, { id: 'settings' as Tab, label: 'Receipts & discounts' }] : [])]} />
       {tab === 'dues' && <Dues onChanged={summary.reload} />}
       {tab === 'payments' && <Payments />}
+      {tab === 'proofs' && <ProofsTab onChanged={summary.reload} />}
       {tab === 'plans' && <Plans onChanged={summary.reload} />}
+      {tab === 'gst' && <GstTab />}
       {tab === 'settings' && <FeeSettings />}
     </>
   );

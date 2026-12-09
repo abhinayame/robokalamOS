@@ -212,8 +212,14 @@ describe('messages on an organization\'s own number', () => {
     const ph = await w.admin.post('/api/engage/templates', { connection_id: conn.id, name: `camp_poster_${uniq()}`.toLowerCase(), language: 'te', category: 'MARKETING', header: { format: 'IMAGE', sample_base64: png, mime: 'image/png' }, body: 'Summer robotics camp from {{1}}!', examples: ['1 May'] });
     expect(ph.status, JSON.stringify(ph.body)).toBe(201);
     expect(calls.find((x) => x.method === 'POST' && x.url.includes('/message_templates'))!.body.components[0]).toEqual({ type: 'HEADER', format: 'IMAGE', example: { header_handle: ['4::sample-handle'] } });
-    const otp = await w.admin.post('/api/engage/templates', { connection_id: conn.id, name: 'login_code', language: 'en', category: 'AUTHENTICATION', body: 'Your code is {{1}}', examples: ['123456'] });
-    expect(otp.status).toBe(400); expect(otp.body.error.message).toMatch(/WhatsApp Manager/);
+    // a codes (OTP) template goes to Meta in its fixed form: no wording of ours, a copy-code button, an optional expiry line
+    calls = [];
+    const otp = await w.admin.post('/api/engage/templates', { connection_id: conn.id, name: `login_code_${uniq()}`.toLowerCase(), language: 'en', category: 'AUTHENTICATION', code_expiry_minutes: 10 });
+    expect(otp.status, JSON.stringify(otp.body)).toBe(201);
+    expect(calls.find((x) => x.method === 'POST' && x.url.includes('/message_templates'))!.body.components).toEqual([
+      { type: 'BODY', add_security_recommendation: true }, { type: 'FOOTER', code_expiration_minutes: 10 }, { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copy code' }] }]);
+    expect((await queryOne(`SELECT body_preview, variable_names FROM whatsapp_templates WHERE meta_template_id = $1`, [otp.body.data.meta_template_id]))!.body_preview).toMatch(/is your verification code/);
+    expect((await w.admin.post('/api/engage/templates', { connection_id: conn.id, name: 'no_body', language: 'en', category: 'UTILITY' })).status).toBe(400);
 
     // a webhook that never arrives: the background sync reads Meta for templates still waiting for review
     const b = await make(`exam_notice_${uniq()}`.toLowerCase());
@@ -241,7 +247,7 @@ describe('messages on an organization\'s own number', () => {
       const vars = [...e.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
       expect(vars, e.key).toEqual(vars.map((_, i) => i + 1));                          // {{1}}, {{2}} … in order
       expect(e.examples.length, e.key).toBe(vars.length);                               // a sample for each value
-      expect(e.body.trim(), e.key).not.toMatch(/^\{\{|\}\}$/);                         // Meta: not at the start or the end
+      if (e.category !== 'AUTHENTICATION') expect(e.body.trim(), e.key).not.toMatch(/^\{\{|\}\}$/);   // Meta: not at the start or the end (sign-in codes use Meta's own fixed wording)
       expect(e.body, e.key).not.toMatch(/\}\}\s*\{\{/);                                 // Meta: no two values side by side
       for (const b of e.buttons ?? []) expect(b.text.length, `${e.key} ${b.text}`).toBeLessThanOrEqual(25);
       if (e.category === 'MARKETING') expect(e.footer, e.key).toMatch(/STOP/);
@@ -250,6 +256,7 @@ describe('messages on an organization\'s own number', () => {
       const r = await w.admin.post('/api/engage/templates', { connection_id: conn.id, name: `${e.name}_${uniq()}`.toLowerCase().slice(0, 500), language: e.language, category: e.category, header, body: e.body, examples: e.examples, footer: e.footer ?? null, buttons: e.buttons ?? [] });
       expect(r.status, `${e.key}: ${JSON.stringify(r.body)}`).toBe(201);
       const sent = calls.find((x) => x.method === 'POST' && x.url.includes('/message_templates'))!.body;
+      if (e.category === 'AUTHENTICATION') { expect(sent.components.find((c: any) => c.type === 'BUTTONS').buttons[0].type, e.key).toBe('OTP'); continue; }   // Meta writes the code text itself
       expect(sent.components.find((c: any) => c.type === 'BODY').example?.body_text?.[0] ?? [], e.key).toEqual(e.examples);
     }
   });

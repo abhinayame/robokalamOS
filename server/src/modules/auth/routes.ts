@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { env, isProd } from '../../config/env.js';
 import { exec, newId, query, queryOne } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
+import { logger } from '../../lib/logger.js';
 import { AppError, badRequest, unauthorized } from '../../lib/errors.js';
 import { ok, parse, wrap } from '../../lib/http.js';
 import { verifyAccess,
@@ -165,9 +167,71 @@ router.post('/change-password', authenticate, limit('password change', 10), wrap
   ok(res, { changed: true });
 }));
 
+// ---- Phase 45: sign in with a one-time code on WhatsApp (parents and learners only; same users, same sessions as a password sign-in) ----
+const CODE_MINUTES = 10; const CODE_TRIES = 5; const CODES_PER_15_MIN = 3;
+const PORTAL_ONLY = `NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.code NOT IN ('parent','learner'))
+  AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.code IN ('parent','learner'))`;
+/** The parent or learner account that owns this number in an organization that has WhatsApp sign-in switched on (a parent's account first). */
+async function accountForMobile(mobile: string) {
+  return queryOne(`SELECT u.id, u.org_id, u.email, u.full_name, u.status, u.locked_until, o.wa_otp_template, o.wa_otp_language
+      FROM users u JOIN organizations o ON o.id = u.org_id AND o.wa_login_enabled = TRUE AND o.wa_otp_template IS NOT NULL
+     WHERE u.deleted_at IS NULL AND u.status = 'active' AND ${PORTAL_ONLY}
+       AND (u.mobile = $1 OR u.id IN (SELECT pa.user_id FROM parents pa WHERE pa.mobile = $1 AND pa.deleted_at IS NULL) OR u.id IN (SELECT l.user_id FROM learners l WHERE l.mobile = $1 AND l.deleted_at IS NULL))
+     ORDER BY EXISTS (SELECT 1 FROM parents pa WHERE pa.user_id = u.id) DESC, u.created_at LIMIT 1`, [mobile]);
+}
+const codeHash = (id: string, code: string) => sha256(`${id}:${code}`);
+const SENT = 'If this number belongs to a parent or learner account, a 6-digit code has been sent on WhatsApp. It works for 10 minutes.';
+
+router.post('/wa-code/request', limit('sign-in code', 5), wrap(async (req, res) => {
+  const { normalizeMobile } = await import('../../lib/phone.js');
+  const body = parse(z.object({ mobile: z.string().trim().min(8).max(20) }), req.body);
+  const mobile = normalizeMobile(body.mobile); if (!mobile) throw badRequest('Enter your WhatsApp number with the country code.', [{ field: 'mobile', message: 'Check the number.' }]);
+  const recent = await queryOne(`SELECT COUNT(*) AS n FROM login_codes WHERE phone = $1 AND created_at > DATE_SUB(NOW(3), INTERVAL 15 MINUTE)`, [mobile]);
+  if (Number(recent?.n ?? 0) >= CODES_PER_15_MIN) throw new AppError(429, 'RATE_LIMITED', 'Too many codes asked for this number. Please wait 15 minutes, or sign in with your e-mail and password.');
+  const u = await accountForMobile(mobile);
+  // the same answer whether or not the number has an account, so the form cannot be used to find out who is a customer
+  if (!u || (u.locked_until && new Date(u.locked_until) > new Date())) return ok(res, { sent: true, message: SENT });
+  const id = newId(); const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  await exec(`INSERT INTO login_codes (id, user_id, phone, code_hash, expires_at, ip) VALUES ($1,$2,$3,$4, DATE_ADD(NOW(3), INTERVAL ${CODE_MINUTES} MINUTE), $5)`, [id, u.id, mobile, codeHash(id, code), req.ip ?? null]);
+  const { sendTemplateMessage } = await import('../comms/aisensy.js'); const { runWithCtx } = await import('../engage/context.js');
+  const r = await runWithCtx({ orgId: u.org_id }, () => sendTemplateMessage({ destination: mobile, campaignName: u.wa_otp_template, userName: u.full_name ?? '', templateParams: [code], language: u.wa_otp_language || 'en', codeButton: code }));
+  if (!r.ok) { await exec(`UPDATE login_codes SET expires_at = NOW(3) WHERE id = $1`, [id]); logger.warn({ code: (r as any).code }, 'sign-in code not delivered'); }
+  await audit({ orgId: u.org_id, actor: { id: u.id, email: u.email }, action: r.ok ? 'auth.code_sent' : 'auth.code_failed', entityType: 'user', entityId: u.id, req });
+  ok(res, { sent: true, message: SENT });
+}));
+
+router.post('/wa-code/verify', loginLimiter, wrap(async (req, res) => {
+  const { normalizeMobile } = await import('../../lib/phone.js');
+  const body = parse(z.object({ mobile: z.string().trim().min(8).max(20), code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code.') }), req.body);
+  const mobile = normalizeMobile(body.mobile);
+  const fail = new AppError(401, 'INVALID_CODE', 'That code is not right or has expired. Ask for a new one.');
+  if (!mobile) throw fail;
+  const c = await queryOne(`SELECT id, user_id, code_hash, attempts FROM login_codes WHERE phone = $1 AND used_at IS NULL AND expires_at > NOW(3) ORDER BY created_at DESC LIMIT 1`, [mobile]);
+  if (!c) throw fail;
+  if (c.attempts >= CODE_TRIES) { await exec(`UPDATE login_codes SET expires_at = NOW(3) WHERE id = $1`, [c.id]); throw fail; }
+  await exec(`UPDATE login_codes SET attempts = attempts + 1 WHERE id = $1`, [c.id]);
+  const want = Buffer.from(c.code_hash); const got = Buffer.from(codeHash(c.id, body.code));
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) throw fail;
+  const used = await exec(`UPDATE login_codes SET used_at = NOW(3) WHERE id = $1 AND used_at IS NULL`, [c.id]);
+  if (!used.affectedRows) throw fail;                                         // the same code, twice at once
+  const u = await queryOne(`SELECT u.id, u.org_id, u.email, u.status, u.locked_until FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL AND ${PORTAL_ONLY}`, [c.user_id]);
+  if (!u || u.status !== 'active') throw new AppError(403, 'ACCOUNT_DISABLED', 'This account is not active. Please contact your administrator.');
+  if (u.locked_until && new Date(u.locked_until) > new Date()) throw new AppError(423, 'ACCOUNT_LOCKED', 'Too many failed attempts. Please try again later.');
+  await exec(`UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = NOW(3) WHERE id = $1`, [u.id]);
+  const { sid, refresh } = await createSession(u.id, req);
+  const access = signAccess({ sub: u.id, sid });
+  const csrf = randomToken(24);
+  setAuthCookies(res, access, refresh, csrf);
+  await audit({ orgId: u.org_id, actor: { id: u.id, email: u.email }, action: 'auth.login', entityType: 'user', entityId: u.id, next: { method: 'whatsapp_code' }, req });
+  ok(res, { user: await profile(u.id), access_token: access, csrf_token: csrf });
+}));
+
 // ---- Password reset by e-mail (only when e-mail is configured) ----
 const RESET_MINUTES = 30;
-router.get('/capabilities', (_req, res) => { ok(res, { password_reset: emailConfigured() }); });
+router.get('/capabilities', wrap(async (_req, res) => {
+  const wa = await queryOne(`SELECT 1 AS x FROM organizations WHERE wa_login_enabled = TRUE AND wa_otp_template IS NOT NULL LIMIT 1`);
+  ok(res, { password_reset: emailConfigured(), whatsapp_code: !!wa });
+}));
 
 router.post('/forgot-password', limit('password reset', 5), wrap(async (req, res) => {
   const body = parse(z.object({ email: z.string().trim().toLowerCase().email() }), req.body);

@@ -360,7 +360,7 @@ router.post('/:id/login', requirePerm('learner:login'), wrap(async (req, res) =>
   const hash = await hashPassword(password);
   const orgId = orgIdOf(req);
   await tx(async (db) => {
-    if (await queryOne(`SELECT 1 FROM users WHERE email = $1 AND deleted_at IS NULL`, [email], db)) throw conflict('A user with this email already exists.', 'DUPLICATE');
+    if (await queryOne(`SELECT 1 FROM users WHERE email = $1 AND deleted_at IS NULL`, [email], db)) throw conflict('A user with this email already exists.', 'DUPLICATE', [{ field: 'email', message: 'Someone already uses this email. Use a different one, or find them in the list.' }]);
     const uid = newId();
     await exec(`INSERT INTO users (id, org_id, email, mobile, password_hash, full_name, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [uid, orgId, email, l.mobile, hash, l.full_name, !body.password], db);
     await exec(`INSERT INTO user_roles (id, user_id, role_id, org_id) SELECT $1, $2, id, $3 FROM roles WHERE code = 'learner'`, [newId(), uid, orgId], db);

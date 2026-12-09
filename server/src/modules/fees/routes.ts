@@ -12,6 +12,9 @@ import { resolveLearnerIds, selectorSchema } from '../selection/resolver.js';
 import { fromPaise, rupees, toPaise, todayIn } from './money.js';
 import { getPaymentProvider, isConfigured, isWebhookConfigured } from './razorpay.js';
 import { createPayLink } from './paylinks.js';
+import { autopayRouter } from './autopay.js';
+import { proofsRouter } from './proofs.js';
+import { gstRouter } from './gst.js';
 import { editPayment, setFeeDiscount, voidPayment, checkDiscountAllowed } from './adjust.js';
 import { RECEIPT_TEMPLATES, drawReceipt, loadReceiptData, newReceiptDoc, receiptFileName, sampleReceipt } from './receipt.js';
 import { METHODS, applyPayment, assignPlan, learnerLedger, loadPayment, orgInfo, refundPayment } from './service.js';
@@ -27,7 +30,7 @@ const money = z.number({ message: 'Enter an amount.' }).positive('Enter an amoun
   .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, 'Use at most 2 decimal places.');
 
 /** A learner the caller may see (staff scope, or a learner's own / a parent's children). 404 otherwise. */
-async function visibleLearner(req: Request, id: string) {
+export async function visibleLearner(req: Request, id: string) {
   const p = new Params(); const sc = learnerScope(req.user!, p, 'l');
   const l = await queryOne(`SELECT l.id, l.full_name, l.learner_code, l.mobile, l.email FROM learners l WHERE l.id = ${p.add(id)} AND l.org_id = ${p.add(orgIdOf(req))} AND l.deleted_at IS NULL ${sc ? `AND ${sc}` : ''}`, p.values);
   if (!l) throw notFound('Learner');
@@ -264,7 +267,7 @@ router.get('/payments', staffRead, wrap(async (req, res) => {
   ok(res, rows, { page: q.page, page_size: q.page_size, total: Number(agg!.n), total_pages: Math.ceil(Number(agg!.n) / q.page_size), net_collected: fromPaise(toPaise(agg!.net)) });
 }));
 
-async function visiblePayment(req: Request, id: string) {
+export async function visiblePayment(req: Request, id: string) {
   const d = await loadPayment(orgIdOf(req), id);
   await visibleLearner(req, d.payment.learner_id);
   return d;
@@ -382,5 +385,9 @@ router.post('/pay-links', limit('paylink', 20), requireAnyPerm('payment:record',
   const out = await createPayLink({ orgId: orgIdOf(req), userId: req.user!.id, actor: req.user, req }, b.learner_id, b.installment_ids);
   ok(res, out, undefined, out.reused ? 200 : 201);
 }));
+
+router.use(autopayRouter);             // Phase 45: fee autopay (Razorpay Subscriptions)
+router.use(gstRouter);                 // Phase 45: GST tax invoices, settings and register
+router.use(proofsRouter);              // Phase 45: payment screenshots from WhatsApp, checked by a person
 
 export default router;

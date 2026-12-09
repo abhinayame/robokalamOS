@@ -9,10 +9,10 @@ import { logger } from './logger.js';
  * Every call asks for a JSON answer that matches a schema, so callers never parse free text. Tests swap the runner with setAiRunner.
  */
 
-export type AiRunner = <S extends z.ZodType>(req: { system: string; user: string; schema: S; maxTokens?: number }) => Promise<z.infer<S> | null>;
+export type AiRunner = <S extends z.ZodType>(req: { system: string; user: string; schema: S; maxTokens?: number; image?: { data: Buffer; mime: string } | null }) => Promise<z.infer<S> | null>;
 
 let client: Anthropic | null = null;
-const claude: AiRunner = async ({ system, user, schema, maxTokens }) => {
+const claude: AiRunner = async ({ system, user, schema, maxTokens, image }) => {
   if (!env.ANTHROPIC_API_KEY) return null;
   client ??= new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 30_000, maxRetries: 1 });
   try {
@@ -23,7 +23,8 @@ const claude: AiRunner = async ({ system, user, schema, maxTokens }) => {
       fallbacks: 'default',                       // a declined request is retried on a suitable model inside the same call
       output_config: { effort: 'low', format: betaZodOutputFormat(schema) },   // short, factual messages: low effort is enough
       system,
-      messages: [{ role: 'user', content: user }],
+      // Phase 45: a picture (a payment screenshot) goes first, then the question about it
+      messages: [{ role: 'user', content: image ? [{ type: 'image', source: { type: 'base64', media_type: image.mime as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif', data: image.data.toString('base64') } }, { type: 'text', text: user }] : user }],
     });
     if (res.stop_reason === 'refusal') return null;
     return (res.parsed_output ?? null) as z.infer<typeof schema> | null;

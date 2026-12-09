@@ -45,6 +45,7 @@ function Branches() {
         <div><b>{fmtNum(d.totals.now.classes_held)}</b><span>Classes held</span></div>
         <div className="hl"><b>{fmtMoney(d.totals.now.collected)}{delta(d.totals.now.collected, d.totals.before.collected, true)}</b><span>Fees collected</span></div>
         <div><b>{fmtMoney(d.totals.now.overdue)}</b><span>Overdue now</span></div>
+        {d.totals.now.gst > 0 && <div><b>{fmtMoney(d.totals.now.gst)}</b><span>GST in fees (taxable {fmtMoney(d.totals.now.taxable)})</span></div>}
       </div>
       {!d.branches.length ? <div className="card"><Empty icon="🏢" title="No branches yet">Add branches in settings to compare them here.</Empty></div>
         : <div className="card"><div className="table-wrap"><table className="t"><thead><tr><th>Branch</th><th className="right">Active</th><th className="right">Joined / left</th><th className="right">Seats used</th><th className="right">Attendance</th><th className="right">Classes</th><th className="right">Collected</th><th className="right">Overdue</th><th className="right">Trainers</th><th className="right">Out of stock</th></tr></thead><tbody>
@@ -55,7 +56,7 @@ function Branches() {
             <td className="right">{b.now.utilisation == null ? '—' : <Badge tone={b.now.utilisation >= 85 ? 'ok' : b.now.utilisation < 50 ? 'warn' : ''}>{b.now.utilisation}%</Badge>}</td>
             <td className="right">{b.now.attendance_pct == null ? '—' : `${b.now.attendance_pct}%`}{delta(b.now.attendance_pct, b.before.attendance_pct)}</td>
             <td className="right">{b.now.classes_held}{b.now.classes_cancelled > 0 && <><br /><span className="muted small">{b.now.classes_cancelled} cancelled</span></>}</td>
-            <td className="right"><b>{fmtMoney(b.now.collected)}</b>{delta(b.now.collected, b.before.collected, true)}</td>
+            <td className="right"><b>{fmtMoney(b.now.collected)}</b>{delta(b.now.collected, b.before.collected, true)}{b.now.refunded > 0 && <><br /><span className="muted small">−{fmtMoney(b.now.refunded)} refunded</span></>}{b.now.invoices > 0 && <><br /><span className="muted small" title={`${b.now.invoices} GST invoice(s): taxable ${fmtMoney(b.now.taxable)}`}>incl. GST {fmtMoney(b.now.gst)}</span></>}</td>
             <td className="right">{b.now.overdue > 0 ? <>{fmtMoney(b.now.overdue)}<br /><span className="muted small">{b.now.overdue_families} famil{b.now.overdue_families === 1 ? 'y' : 'ies'}</span></> : '—'}</td>
             <td className="right">{b.now.trainers}</td>
             <td className="right">{b.now.low_stock > 0 ? <Badge tone="warn">{b.now.low_stock}</Badge> : '—'}</td>
@@ -224,7 +225,7 @@ function RenewModal({ a, onClose, onDone }: { a: any; onClose: () => void; onDon
 }
 
 // ------------------------------------------------------------------ accounts
-const EXPORTS: [string, string][] = [['receipts', 'Fee receipts'], ['partner_invoices', 'School invoices'], ['payroll', 'Trainer pay (paid runs)']];
+const EXPORTS: [string, string][] = [['receipts', 'Fee receipts'], ['partner_invoices', 'School invoices'], ['payroll', 'Trainer pay (paid runs)'], ['gst_sales', 'GST sales invoices (with tax lines)']];
 function Accounts() {
   const { can } = useAuth(); const edit = can('org:manage'); const toast = useToast(); const { busy, run } = useAction();
   const q = useFetch(() => api.get('/api/ops/accounting').then((r) => r.data), []);

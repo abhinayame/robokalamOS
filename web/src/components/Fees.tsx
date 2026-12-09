@@ -93,6 +93,7 @@ export function FeeLedger({ learnerId, learnerName, staff }: { learnerId: string
         {open.length > 0 && <button className={`btn ${staff ? '' : 'primary big-next'}`} disabled={busy} onClick={() => payNow()}>{staff ? <><Icon name="link" size={15} /> Copy payment link</> : <><Icon name="card" size={16} /> {`Pay ${fmtMoney(d.totals.outstanding)} now`}</>}</button>}
         {staff?.manage && <button className="btn" onClick={() => { setF({ title: '', amount: '', due: todayStr() }); setModal({ kind: 'charge' }); }}><Icon name="plus" size={15} /> Add charge</button>}
       </div>
+      <AutopayCard learnerId={learnerId} learnerName={learnerName} staff={!!staff?.manage} hasFees={d.fees.some((x: any) => x.status === 'active')} />
       {!d.fees.length ? <div className="card"><Empty compact icon="receipt" title="No fees yet">{staff?.manage ? 'Assign a fee plan from Fees → Plans, or add a one-off charge.' : 'Nothing has been billed yet.'}</Empty></div> : d.fees.map((fe: any) => (
         <div className="card" key={fe.id}>
           <div className="card-head"><h2>{fe.title}</h2><span className="row gap-s">{fe.batch_name && <span className="muted small">{fe.batch_name}</span>}{fe.status === 'cancelled' ? <Badge tone="bad">Cancelled</Badge> : <span className="muted small">{fmtMoney(fe.net_amount)}{Number(fe.discount_amount) > 0 ? ` after ${fmtMoney(fe.discount_amount)} discount` : ''}</span>}
@@ -113,6 +114,7 @@ export function FeeLedger({ learnerId, learnerName, staff }: { learnerId: string
           {d.payments.map((p: any) => <tr key={p.id}><td className="mono">{p.receipt_no}</td><td className="nowrap">{fmtDateTime(p.paid_at)}</td><td>{cap(p.method)}{p.provider === 'razorpay' && <> <Badge tone="info">online</Badge></>} <PayBadge p={p} />{p.status === 'voided' && p.void_reason && <div className="small muted">{p.void_reason}</div>}</td>
             <td className="right" style={p.status === 'voided' ? { textDecoration: 'line-through', opacity: 0.6 } : undefined}>{fmtMoney(p.amount)}{Number(p.refunded_amount) > 0 && p.status !== 'voided' && <div className="small err">−{fmtMoney(p.refunded_amount)} refunded</div>}</td>
             <td className="right nowrap"><button className="btn sm" onClick={() => run(() => api.getFile(`/api/fees/payments/${p.id}/receipt.pdf`, `${p.receipt_no}.pdf`, true))}>Receipt</button>
+              {p.invoice_no && <> <button className="btn sm" title={`GST tax invoice ${p.invoice_no}`} onClick={() => run(() => api.getFile(`/api/fees/payments/${p.id}/invoice.pdf`, `invoice-${String(p.invoice_no).replace(/\//g, '-')}.pdf`, true))}>Invoice</button></>}
               {staff?.edit && p.status !== 'voided' && <> <button className="btn sm" onClick={() => setModal({ kind: 'edit', p })}>Edit</button></>}
               {staff?.refund && p.status !== 'refunded' && p.status !== 'voided' && <> <button className="btn sm" onClick={() => { setF({ amount: String(Number(p.amount) - Number(p.refunded_amount)), reason: '' }); setModal({ kind: 'refund', p }); }}>Refund</button></>}
               {staff?.edit && p.status !== 'voided' && p.provider !== 'razorpay' && Number(p.refunded_amount) === 0 && <> <button className="btn sm" onClick={() => setModal({ kind: 'void', p })}>Cancel</button></>}
@@ -142,4 +144,47 @@ export function FeeLedger({ learnerId, learnerName, staff }: { learnerId: string
         <Field label="Reason"><input className="input" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} autoFocus /></Field></SimpleForm>}
     </div>
   );
+}
+
+// ------------------------------------------------------------------ Phase 45: fee autopay (UPI AutoPay / e-mandate through Razorpay)
+const AP_STATUS: Record<string, [string, string]> = {
+  created: ['warn', 'Waiting for the family to approve'], authenticated: ['info', 'Approved, first charge pending'], active: ['ok', 'Active'], paused: ['warn', 'Paused'],
+  halted: ['bad', 'Stopped after failed charges'], cancelled: ['', 'Cancelled'], completed: ['ok', 'Completed'], failed: ['bad', 'Failed'],
+};
+const PERIOD: Record<string, string> = { weekly: 'week', monthly: 'month', yearly: 'year' };
+function AutopayCard({ learnerId, learnerName, staff, hasFees }: { learnerId: string; learnerName: string; staff: boolean; hasFees: boolean }) {
+  const q = useFetch(() => api.get(`/api/fees/autopay?learner_id=${learnerId}`).then((r) => r.data as { configured: boolean; items: any[] }), [learnerId]);
+  const [open, setOpen] = useState(false); const [f, setF] = useState({ amount: '', period: 'monthly', total_count: '12', start_date: '', send_whatsapp: true });
+  const { busy, run } = useAction(); const toast = useToast();
+  if (!q.data) return null;
+  const live = q.data.items.find((a) => ['created', 'authenticated', 'active', 'paused', 'halted'].includes(a.status));
+  if (!live && (!staff || !q.data.configured || !hasFees)) return null;   // families only see autopay once it exists; staff only when Razorpay is set up
+  const cancel = () => { if (confirm(`Stop autopay for ${learnerName}? No further amounts will be charged.`)) void run(async () => { await api.post(`/api/fees/autopay/${live.id}/cancel`, {}); q.reload(); }, 'Autopay stopped.'); };
+  return <div className="card card-pad autopay-card">
+    <div className="row wrap" style={{ justifyContent: 'space-between', gap: 10 }}>
+      <div className="row" style={{ gap: 12 }}><span className="icon-tile it-md it-mint"><Icon name="repeat" size={20} /></span>
+        <div><b>Autopay</b>{live
+          ? <div className="small">{fmtMoney(live.amount)} every {PERIOD[live.period] ?? live.period} · {live.charged_count} of {live.total_count} paid{live.last_charged_at ? ` · last on ${fmtDate(live.last_charged_at)}` : ''}</div>
+          : <div className="small muted">Collect fees automatically by UPI AutoPay or bank mandate. The family approves it once; money is recorded only when Razorpay confirms each charge.</div>}
+          {live?.last_error && <div className="small err">{live.last_error}</div>}</div></div>
+      <div className="row wrap" style={{ gap: 6 }}>
+        {live && <Badge tone={AP_STATUS[live.status]?.[0] ?? ''}>{AP_STATUS[live.status]?.[1] ?? cap(live.status)}</Badge>}
+        {live?.short_url && <button className="btn sm" onClick={() => { void navigator.clipboard?.writeText(live.short_url).catch(() => undefined); toast('Approval link copied.'); }}><Icon name="link" size={14} /> {staff ? 'Copy approval link' : ''}</button>}
+        {live?.short_url && !staff && <a className="btn sm primary" href={live.short_url}>Approve autopay</a>}
+        {live && <button className="btn sm" disabled={busy} onClick={cancel}>Stop autopay</button>}
+        {!live && staff && <button className="btn sm primary" onClick={() => setOpen(true)}>Set up autopay</button>}
+      </div>
+    </div>
+    {open && <SimpleForm title={`Autopay for ${learnerName}`} cta="Create approval link" valid={Number(f.amount) > 0 && Number(f.total_count) >= 1} onClose={() => setOpen(false)}
+      onSubmit={async () => { const r = await api.post('/api/fees/autopay', { learner_id: learnerId, amount: Number(f.amount), period: f.period, total_count: Number(f.total_count), start_date: f.start_date || null, send_whatsapp: f.send_whatsapp });
+        if (r.data.short_url) await navigator.clipboard?.writeText(r.data.short_url).catch(() => undefined);
+        toast(r.data.whatsapp_sent ? 'Approval link sent on WhatsApp and copied.' : 'Approval link copied. Send it to the parent.'); q.reload(); }}>
+      <div className="row"><Field label="Amount each time (₹)"><input className="input" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value.replace(/[^\d.]/g, '') })} autoFocus /></Field>
+        <Field label="Every"><select className="input" value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })}><option value="monthly">Month</option><option value="weekly">Week</option><option value="yearly">Year</option></select></Field></div>
+      <div className="row"><Field label="Number of payments" hint="Up to 60."><input className="input" inputMode="numeric" value={f.total_count} onChange={(e) => setF({ ...f, total_count: e.target.value.replace(/\D/g, '') })} /></Field>
+        <Field label="First charge on (optional)" hint="Leave empty to start when approved."><input className="input" type="date" min={todayStr()} value={f.start_date} onChange={(e) => setF({ ...f, start_date: e.target.value })} /></Field></div>
+      <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={f.send_whatsapp} onChange={(e) => setF({ ...f, send_whatsapp: e.target.checked })} /> Send the approval link to the parent on WhatsApp (when they have messaged in the last day)</label>
+      <p className="muted small" style={{ margin: 0 }}>Razorpay charges the family's UPI or bank account on schedule. Each charge appears here as a payment only after Razorpay confirms it.</p>
+    </SimpleForm>}
+  </div>;
 }

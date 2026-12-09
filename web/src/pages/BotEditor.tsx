@@ -68,7 +68,7 @@ export default function BotEditor() {
   const q = useFetch(() => api.get(`/api/bots/flows/${id}`).then((r) => r.data), [id]);
   const [f, setF] = useState<any>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [dirty, setDirty] = useState(false);
   const [view, setView] = useState<'canvas' | 'list'>(() => { try { return (localStorage.getItem('rk-bot-view') as any) || 'canvas'; } catch { return 'canvas'; } });
-  const [showTrigger, setShowTrigger] = useState(false); const [panel, setPanel] = useState<'' | 'ab' | 'history'>(''); const [editB, setEditB] = useState(false);
+  const [showTrigger, setShowTrigger] = useState(false); const [panel, setPanel] = useState<'' | 'ab' | 'history' | 'options'>(''); const [editB, setEditB] = useState(false);
   useEffect(() => { if (q.data) { setF(q.data.has_draft ? { ...q.data, live_definition: q.data.definition, definition: q.data.draft_definition } : q.data); setDirty(false); if (!q.data.ab_split) setEditB(false); } }, [q.data]);
   useEffect(() => { try { localStorage.setItem('rk-bot-view', view); } catch { /* private mode */ } }, [view]);
   const fl = useFetch(() => api.get('/api/bots/flows').then((r) => (r.data.flows as any[]).filter((x) => x.id !== id).map((x) => ({ id: x.id as string, name: x.name as string }))), [id]);
@@ -114,6 +114,7 @@ export default function BotEditor() {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <div className="rk-filters" role="tablist"><button aria-pressed={view === 'canvas'} onClick={() => setView('canvas')}>🎨 Canvas</button><button aria-pressed={view === 'list'} onClick={() => setView('list')}>☰ List</button></div>
           <button className="rk-btn ghost sm" aria-pressed={panel === 'ab'} onClick={() => setPanel(panel === 'ab' ? '' : 'ab')}>🧪 A/B test{f.ab_split > 0 ? ' ●' : ''}</button>
+          <button className="rk-btn ghost sm" aria-pressed={panel === 'options'} onClick={() => setPanel(panel === 'options' ? '' : 'options')}>📊 Results by option</button>
           <button className="rk-btn ghost sm" aria-pressed={panel === 'history'} onClick={() => setPanel(panel === 'history' ? '' : 'history')}>🕘 History</button>
           {build && (B ? <button className="rk-btn primary sm" disabled={busy} onClick={() => void save()}>Save version B</button>
             : <>{hasDraft && <button className="rk-btn ghost sm" disabled={busy} onClick={() => void discard()}>Discard draft</button>}<button className="rk-btn ghost sm" disabled={busy || (!dirty && hasDraft)} onClick={() => void saveDraft()}>Save draft</button><button className="rk-btn primary sm" disabled={busy || (!dirty && !hasDraft)} onClick={() => void publish()}>Publish</button>
@@ -123,6 +124,7 @@ export default function BotEditor() {
       {err && <div className="rk-alert bad" style={{ marginBottom: 10 }}>{err}</div>}
       {showTrigger && <TriggerCard f={f} set={set} build={build} />}
       {panel === 'ab' && <AbPanel f={f} build={build} dirty={dirty} onChanged={(b?: boolean) => { if (b !== undefined) setEditB(b); q.reload(); }} />}
+      {panel === 'options' && <OptionsPanel id={id} />}
       {panel === 'history' && <HistoryPanel id={id} build={build} dirty={dirty} onRestored={() => { setEditB(false); q.reload(); }} />}
       {B && <div className="rk-alert" style={{ marginBottom: 10, background: 'var(--rk-soft, #f3f0ff)' }}>🧪 You are editing <b>version B</b>. {f.ab_split}% of new conversations get it. Changes here do not touch version A.</div>}
       {view === 'canvas'
@@ -179,6 +181,29 @@ function AbPanel({ f, build, dirty, onChanged }: { f: any; build: boolean; dirty
 }
 
 /** Phase 37: every saved version of the bot, with undo and restore. */
+/** Phase 45: what families chose at each menu, and what happened in the next 24 hours. These are estimates from timing, not WhatsApp statuses. */
+function OptionsPanel({ id }: { id: string }) {
+  const [days, setDays] = useState(30);
+  const q = useFetch(() => api.get(`/api/bots/flows/${id}/options?days=${days}`).then((r) => r.data), [id, days]);
+  const d: any = q.data;
+  const groups: [string, any[]][] = [];
+  for (const o of d?.options ?? []) { const g = groups.find((x) => x[0] === o.step_id); if (g) g[1].push(o); else groups.push([o.step_id, [o]]); }
+  const pct = (n: number | null) => n == null ? '' : `${n}%`;
+  return <section className="rk-card" style={{ marginBottom: 12 }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2 style={{ margin: 0 }}>📊 Results by option</h2>
+      <div className="rk-filters" role="tablist" aria-label="Period">{[7, 30, 90].map((n) => <button key={n} aria-pressed={days === n} onClick={() => setDays(n)}>{n} days</button>)}</div></div>
+    {q.error ? <div className="rk-alert bad" style={{ margin: '8px 0' }}>{friendly(q.error)}</div> : !d ? <p className="rk-note">Loading…</p>
+      : !groups.length ? <p className="rk-note">This bot has no button or list steps, so there are no options to compare.</p>
+      : <>{groups.map(([sid, opts]) => { const total = opts.reduce((a, o) => a + o.chosen, 0); return <div key={sid} style={{ marginTop: 12 }}>
+          <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>{opts[0].step_name} <span className="rk-hint">· {total} choice{total === 1 ? '' : 's'}</span></h3>
+          <div style={{ overflowX: 'auto' }}><table className="rk-table"><thead><tr><th>Option</th><th>Chosen</th><th>People</th><th>Booked a demo</th><th>Handed to a person</th><th>Went quiet</th></tr></thead><tbody>
+            {opts.map((o) => <tr key={o.option}><td><b>{o.label}</b>{total > 0 && <div style={{ height: 5, borderRadius: 3, marginTop: 4, background: 'var(--rk-soft, #eee)', maxWidth: 160 }}><div style={{ height: 5, borderRadius: 3, width: `${Math.round((o.chosen / total) * 100)}%`, background: 'var(--brand, #6c3fd1)' }} /></div>}</td>
+              <td>{o.chosen}</td><td>{o.people}</td><td>{o.booked} <span className="rk-hint">{pct(o.booked_pct)}</span></td><td>{o.handed_over}</td><td>{o.went_quiet} <span className="rk-hint">{pct(o.quiet_pct)}</span></td></tr>)}
+          </tbody></table></div></div>; })}
+        <p className="rk-note" style={{ marginTop: 10 }}>ⓘ Estimated: {d.basis}</p></>}
+  </section>;
+}
+
 function HistoryPanel({ id, build, dirty, onRestored }: { id: string; build: boolean; dirty: boolean; onRestored: () => void }) {
   const toast = useToast(); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const q = useFetch(() => api.get(`/api/bots/flows/${id}/versions`).then((r) => r.data), [id]);

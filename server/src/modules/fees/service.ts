@@ -1,4 +1,5 @@
 import { queueReceiptEmail } from './receipt-mail.js';
+import { ensureInvoice } from './gst.js';
 import type { Request } from 'express';
 import { Params, exec, newId, query, queryOne, type Db } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
@@ -76,6 +77,7 @@ export async function applyPayment(db: Db, orgId: string, p: PaymentInput) {
   await notifyAbout(db, { orgId, learnerIds: [p.learnerId], kind: 'fee', title: `Payment of ${rupees(p.amountPaise)} received`, body: `Receipt ${receipt}. Thank you.`, link: '/my-fees' });
   await audit({ orgId, actor: p.actor ?? null, action: 'payment.recorded', entityType: 'payment', entityId: id, next: { receipt_no: receipt, learner_id: p.learnerId, amount: fromPaise(p.amountPaise), method: p.method, provider: p.provider, allocated: allocs.length, credit: fromPaise(Math.max(left, 0)) }, req: p.req }, db);
   await queueReceiptEmail(db, orgId, id);
+  await ensureInvoice(db, orgId, id); // Phase 45: a GST tax invoice when the school has GST switched on (no-op otherwise)
   return { ...(await loadPayment(orgId, id, db)), duplicate: false };
 }
 
@@ -203,7 +205,7 @@ export async function learnerLedger(orgId: string, learnerId: string, tz: string
     if (f.status === 'active' && i.status !== 'cancelled') { billed += toPaise(i.amount); paid += toPaise(i.paid_amount); if (od) overdue += bal; }
     (byFee.get(i.learner_fee_id) ?? byFee.set(i.learner_fee_id, []).get(i.learner_fee_id)!).push({ ...i, balance: fromPaise(bal), overdue: od });
   }
-  const payments = await query(`SELECT p.id, p.amount, p.unallocated_amount, p.refunded_amount, p.method, p.provider, p.receipt_no, p.status, p.paid_at, p.reference, p.note, p.revision, p.void_reason FROM payments p WHERE p.learner_id = $1 AND p.org_id = $2 ORDER BY p.paid_at DESC, p.id DESC LIMIT 200`, [learnerId, orgId]);
+  const payments = await query(`SELECT p.id, p.amount, p.unallocated_amount, p.refunded_amount, p.method, p.provider, p.receipt_no, p.status, p.paid_at, p.reference, p.note, p.revision, p.void_reason, (SELECT t.invoice_no FROM tax_invoices t WHERE t.payment_id = p.id) AS invoice_no FROM payments p WHERE p.learner_id = $1 AND p.org_id = $2 ORDER BY p.paid_at DESC, p.id DESC LIMIT 200`, [learnerId, orgId]);
   const credit = payments.reduce((s, p) => s + toPaise(p.unallocated_amount), 0);
   const open_links = await query(`SELECT id, amount, short_url, expires_at, created_at FROM payment_links WHERE learner_id = $1 AND org_id = $2 AND status = 'created' AND expires_at > NOW(3) ORDER BY created_at DESC LIMIT 5`, [learnerId, orgId]);
   return {

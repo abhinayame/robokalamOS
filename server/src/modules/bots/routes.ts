@@ -275,6 +275,34 @@ router.get('/flows/:id/stats', wrap(async (req, res) => {
   const actions: Record<string, number> = {}; for (const r of rows.filter((x: any) => x.kind === 'action')) actions[r.detail] = (actions[r.detail] ?? 0) + Number(r.n);
   ok(res, { days, starts: sum('start'), finishes: sum('finish'), steps, actions });
 }));
+/**
+ * Phase 45: bot results by option. For every menu option: how often it was chosen, and what happened in the next 24 hours: a demo was booked
+ * for the family, the chat was handed to a person, or the family went quiet (no further message, the bot did not finish). These outcomes
+ * are estimates from timing (attribution), not WhatsApp delivery statuses.
+ */
+router.get('/flows/:id/options', wrap(async (req, res) => {
+  const f = await own(req, parse(uuid, req.params.id)); const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const win = `BETWEEN e.created_at AND DATE_ADD(e.created_at, INTERVAL 1 DAY)`;
+  const handed = `EXISTS (SELECT 1 FROM wa_flow_events x WHERE x.org_id = e.org_id AND x.phone = e.phone AND x.kind = 'action' AND x.detail = 'handoff' AND x.created_at ${win})`;
+  const booked = `EXISTS (SELECT 1 FROM demo_bookings b JOIN learners l ON l.id = b.learner_id WHERE b.org_id = e.org_id AND ${ownsNumber('e.phone')} AND b.created_at ${win})`;
+  const later = `EXISTS (SELECT 1 FROM wa_conversation c WHERE c.org_id = e.org_id AND c.phone = e.phone AND c.direction = 'in' AND c.created_at > DATE_ADD(e.created_at, INTERVAL 2 SECOND) AND c.created_at <= DATE_ADD(e.created_at, INTERVAL 1 DAY))`;
+  const finished = `EXISTS (SELECT 1 FROM wa_flow_events x WHERE x.org_id = e.org_id AND x.phone = e.phone AND x.flow_id = e.flow_id AND x.kind = 'finish' AND x.created_at ${win})`;
+  const rows = await query(`SELECT e.step_id, e.detail, COUNT(*) AS chosen, COUNT(DISTINCT e.phone) AS people, SUM(${booked}) AS booked, SUM(${handed}) AS handed,
+      SUM(NOT ${later} AND NOT ${finished} AND NOT ${handed} AND NOT ${booked}) AS quiet
+    FROM wa_flow_events e WHERE e.org_id = $1 AND e.flow_id = $2 AND e.kind = 'choice' AND e.created_at > DATE_SUB(NOW(3), INTERVAL $3 DAY) GROUP BY e.step_id, e.detail`, [f.org_id, f.id, days]);
+  const steps: any[] = Array.isArray((f as any).definition?.steps) ? (f as any).definition.steps : [];
+  const out: any[] = [];
+  for (const st of steps.filter((x) => x.type === 'buttons' || x.type === 'list')) {
+    (st.options ?? []).forEach((o: any, i: number) => {
+      const r = rows.find((x: any) => x.step_id === st.id && String(x.detail) === String(i));
+      const n = Number(r?.chosen ?? 0);
+      out.push({ step_id: st.id, step_name: st.name || st.id, option: i, label: o.label, chosen: n, people: Number(r?.people ?? 0), booked: Number(r?.booked ?? 0), handed_over: Number(r?.handed ?? 0), went_quiet: Number(r?.quiet ?? 0),
+        booked_pct: n ? Math.round((Number(r?.booked ?? 0) / n) * 100) : null, quiet_pct: n ? Math.round((Number(r?.quiet ?? 0) / n) * 100) : null });
+    });
+  }
+  ok(res, { days, basis: 'Outcomes are counted when they happen within 24 hours after the choice. They are estimates of what followed, not WhatsApp delivery statuses.', options: out });
+}));
+
 router.get('/unmatched', wrap(async (req, res) => {
   const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
   const rows = await query(`SELECT LOWER(TRIM(detail)) AS text, COUNT(*) AS n, MAX(created_at) AS last_at FROM wa_flow_events WHERE org_id = $1 AND kind = 'unmatched' AND created_at > DATE_SUB(NOW(3), INTERVAL $2 DAY) AND detail IS NOT NULL AND detail <> '' AND detail <> '[media]'
