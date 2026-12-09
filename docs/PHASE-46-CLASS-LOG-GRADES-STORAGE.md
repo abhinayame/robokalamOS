@@ -165,3 +165,14 @@ Each e-mail is sent once per episode and recorded in the plan history. Nothing h
 ## Tests
 
 `server/tests/phase46.test.ts` has 21 tests: storage with a local S3 stand-in, grades and move-up and undo, class log and missed-class messages and alerts, cache invalidation, and the order of the reminder e-mails. The full server suite passes, with 626 tests.
+
+## Later additions
+
+**Photos are shrunk on the phone before upload.** A JPEG, PNG or WebP over 1 MB, or wider or taller than 2048 px, is redrawn in the browser at most 2048 px on its longest side. JPEG stays JPEG; PNG and WebP become WebP, which keeps transparency. The phone's rotation is applied first. Redrawing also drops the hidden photo data (EXIF), including GPS location. GIFs and PDFs are left alone, and if anything goes wrong, or the result isn't smaller, the original is uploaded. A 10 MB phone photo typically becomes about 1–1.5 MB. This covers every upload that goes through the app's file picker (classwork, portfolio photos, class log photos). See `web/src/media.ts`.
+
+**iPhone videos.** iPhones record in HEVC ("High Efficiency") by default. These play on Apple devices but not in Firefox, nor in Chrome on many Android phones and Windows PCs.
+- Before upload, the portfolio form spots HEVC videos and asks whether to upload anyway. It also explains the fix: iPhone Settings → Camera → Formats → **Most Compatible**.
+- When a browser can't play a video, the project shows "This video can't play in this browser" with a **Download the video** button, instead of a black box.
+- Videos are not converted, since that would need a paid service.
+
+**Security updates.** `npm audit` reports 0 vulnerabilities. Vite was updated to 8.4.2, and the signature library used by the Anthropic SDK (`standardwebhooks`) to 1.4.2. Only `package-lock.json` changed.

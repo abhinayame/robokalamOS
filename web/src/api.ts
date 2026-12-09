@@ -1,3 +1,4 @@
+import { shrinkImage } from './media';
 /** Thin fetch client: cookie session + CSRF double-submit + one silent refresh on 401. */
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: any) { super(message); }
@@ -57,7 +58,8 @@ export const api = {
   put: <T = any>(url: string, body?: unknown) => raw('PUT', url, body ?? {}).then((r) => json<{ data: T; meta?: any }>(r)),
   del: <T = any>(url: string, body?: unknown) => raw('DELETE', url, body ?? {}).then((r) => json<{ data: T; meta?: any }>(r)),
   /** Upload raw file bytes; the server verifies type and size. */
-  async upload(file: File): Promise<{ id: string; name: string; size: number; mime: string }> {
+  async upload(original: File): Promise<{ id: string; name: string; size: number; mime: string }> {
+    const file = await shrinkImage(original);                                      // big phone photos are shrunk first (see media.ts)
     const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': csrf() };
     const org = getActiveOrg(); if (org) headers['X-Org-Id'] = org;
     let res: Response;

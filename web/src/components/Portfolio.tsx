@@ -5,13 +5,27 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { Async, Badge, Empty, Field, Modal, useAction, useFetch, useToast } from './ui';
 import { fmtDate } from './../format';
+import { HEVC_WARNING, isHevc } from '../media';
 
 const TONE: Record<string, string> = { pending: 'warn', published: 'ok', rejected: 'bad' };
 /** The first picture, or the first uploaded video (Phase 46), at the top of a project card. */
 function Cover({ it }: { it: any }) {
   const v = it.files.find((f: any) => /^video\//.test(f.mime)); const img = it.files.find((f: any) => /^image\//.test(f.mime));
-  if (v && !img) return <video className="portfolio-video" src={`/api/files/${v.id}?inline=1`} controls preload="metadata" playsInline aria-label={it.title} />;
+  if (v && !img) return <PlayableVideo id={v.id} name={v.name} label={it.title} />;
   return img ? <img src={`/api/files/${img.id}?inline=1`} alt={it.title} loading="lazy" /> : <div className="portfolio-ph">🤖</div>;
+}
+/**
+ * A video that says so when this browser cannot play it (for example an iPhone HEVC video in Firefox or on many Android phones),
+ * instead of showing a black box, and offers the file to download.
+ */
+function PlayableVideo({ id, name, label }: { id: string; name: string; label: string }) {
+  const [bad, setBad] = useState(false);
+  if (bad) return <div className="portfolio-video portfolio-video-bad" role="note">
+    <p className="small" style={{ margin: 0 }}>This video can't play in this browser. It may be in the iPhone "High Efficiency" format.</p>
+    <button className="btn sm" onClick={() => void api.openFile(id, name || 'video.mp4')}>Download the video</button>
+  </div>;
+  return <video className="portfolio-video" src={`/api/files/${id}?inline=1`} controls preload="metadata" playsInline aria-label={label}
+    onError={() => setBad(true)} onLoadedMetadata={(e) => { const el = e.currentTarget; if (el.duration > 0 && el.videoWidth === 0 && el.videoHeight === 0) setBad(true); }} />;
 }
 const LABEL: Record<string, string> = { pending: 'Waiting for a teacher', published: 'Published', rejected: 'Needs a change' };
 
@@ -31,7 +45,7 @@ export function PortfolioGrid({ learnerId, canAdd, learners }: { learnerId: stri
               <div className="row between"><b>{it.title}</b><Badge tone={TONE[it.status]}>{LABEL[it.status]}</Badge></div>
               {it.description && <div className="small">{it.description}</div>}
               <div className="muted small">{fmtDate(it.created_at)}{it.batch_name ? ` · ${it.batch_name}` : ''}</div>
-              {it.files.some((f: any) => /^video\//.test(f.mime)) && it.files.some((f: any) => /^image\//.test(f.mime)) && it.files.filter((f: any) => /^video\//.test(f.mime)).map((f: any) => <video key={f.id} className="portfolio-video" src={`/api/files/${f.id}?inline=1`} controls preload="metadata" playsInline aria-label={f.name} />)}
+              {it.files.some((f: any) => /^video\//.test(f.mime)) && it.files.some((f: any) => /^image\//.test(f.mime)) && it.files.filter((f: any) => /^video\//.test(f.mime)).map((f: any) => <PlayableVideo key={f.id} id={f.id} name={f.name} label={f.name} />)}
               {it.files.slice(1).filter((f: any) => !/^video\//.test(f.mime)).length > 0 && <div className="row gap-s wrap">{it.files.slice(1).filter((f: any) => !/^video\//.test(f.mime)).map((f: any) => /^image\//.test(f.mime) ? <a key={f.id} href={`/api/files/${f.id}?inline=1`} target="_blank" rel="noreferrer noopener"><img className="portfolio-thumb" src={`/api/files/${f.id}?inline=1`} alt="" loading="lazy" /></a> : <button key={f.id} className="btn sm" onClick={() => api.openFile(f.id, f.name, true)}>{f.name}</button>)}</div>}
               {it.video_url && <a href={it.video_url} target="_blank" rel="noreferrer noopener">▶ Watch the video</a>}
               {it.status === 'rejected' && it.reject_reason && <p className="err small" style={{ margin: 0 }}>{it.reject_reason}</p>}
@@ -69,7 +83,7 @@ function AddModal({ learnerId, onClose, onDone }: { learnerId: string; onClose: 
           {pct != null ? <div className="row" style={{ gap: 8 }}><div className="upload-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${pct}%` }} /></div><span className="small">{pct}%</span></div>
             : files.length < 6 && <input type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v" aria-label="Add a video" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
               if (file.size > video.max_mb * 1048576) { setErr(`That video is ${(file.size / 1048576).toFixed(0)} MB. Videos can be up to ${video.max_mb} MB.`); return; }
-              setErr(''); setPct(0); run(async () => { try { const up = await api.uploadVideo(file, setPct); setFiles((p) => [...p, { id: up.id, name: `🎬 ${up.name}` }]); } finally { setPct(null); } }); }} />}
+              setErr(''); run(async () => { if (await isHevc(file) && !confirm(HEVC_WARNING)) return; setPct(0); try { const up = await api.uploadVideo(file, setPct); setFiles((p) => [...p, { id: up.id, name: `🎬 ${up.name}` }]); } finally { setPct(null); } }); }} />}
         </div></Field>}
         <Field label="Or a video link (optional)" hint="A link starting with https://, such as YouTube or Google Drive."><input className="input" value={f.video_url} onChange={(e) => setF({ ...f, video_url: e.target.value })} placeholder="https://…" /></Field>
         {err && <p className="err" role="alert">{err}</p>}
