@@ -201,6 +201,24 @@ describe('Phase 46: file storage in an S3-compatible bucket', () => {
     useBucket(false); r = await storageCheck(); expect(r.steps[0].step).toBe('Settings'); expect(r.ok).toBe(false);
     (env as any).APP_URL = undefined; corsAllow = null;
   });
+
+  it('the Move button copies database files to the bucket from inside the app (super admin only), checked like the command', async () => {
+    useBucket(false);
+    const up = await upload('kept-in-db.png', PNG); expect(up.status).toBe(201); const id = up.body.data.id;
+    expect((await queryOne(`SELECT storage FROM files WHERE id = $1`, [id])).storage).toBe('db');
+    const sa = client(w.superToken);
+    expect((await sa.post('/api/platform/storage/move').send({})).status).toBe(400);              // no bucket yet
+    useBucket(true);
+    expect((await request(app).post('/api/platform/storage/move').set('Authorization', `Bearer ${token}`).send({})).status).toBe(403);
+    const r = await sa.post('/api/platform/storage/move').send({ max: 500 });
+    expect(r.status).toBe(200); expect(r.body.data.moved).toBeGreaterThanOrEqual(1);
+    // The file an earlier test damaged on purpose (its checksum does not match) stays in the database; nothing else is left.
+    expect(r.body.data.left.files_in_database).toBe(r.body.data.failed);
+    const row = await queryOne(`SELECT storage, data FROM files WHERE id = $1`, [id]); expect(row.storage).toBe('s3'); expect(row.data).toBeNull();
+    const g = await get(id); expect(g.status).toBe(200); expect(Buffer.compare(g.body, PNG)).toBe(0);
+    expect(await queryOne(`SELECT 1 FROM audit_logs WHERE action = 'storage.moved' ORDER BY created_at DESC LIMIT 1`)).toBeTruthy();
+    useBucket(false);
+  });
 });
 
 describe('Phase 46: school grade on every learner, moved up once a year', () => {

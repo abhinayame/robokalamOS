@@ -106,7 +106,7 @@ You can leave `STORAGE_S3_REGION` (`auto`) and `STORAGE_S3_PATH_STYLE` (`true`) 
 **Then on the server**
 1. Put the values above in `server/.env` and restart.
 2. Run `npm run storage:check:prod`, or go to **Platform → Health → Check storage**. The check writes, reads and deletes one small test file, tries the signed links, and asks the bucket whether uploads from `APP_URL` are allowed. Each failed step says what to fix.
-3. Run `npm run storage:move:prod -- --dry-run`, then `npm run storage:move:prod`, to copy existing files (see below).
+3. Copy the existing files. On Hostinger's Node.js apps (settings only in hPanel), press **Move files to the bucket** on Platform → Health; it moves up to 200 files per press, so press again until none are left. With a terminal that has the settings (VPS), you can use `npm run storage:move:prod` instead (see below).
 
 **Keeping files private.** Every read goes through the server's permission checks. Videos play from a signed link that works for 10 minutes. The keys stay on the server and are never sent to the browser.
 
@@ -115,7 +115,7 @@ You can leave `STORAGE_S3_REGION` (`auto`) and `STORAGE_S3_PATH_STYLE` (`true`) 
 - The server then checks the size and the file's first bytes before the video can be opened.
 - Uploads that were never finished are removed by the daily clean-up.
 
-**Moving existing files.** Moving files to the bucket is safe to stop and run again.
+**Moving existing files.** The **Move files to the bucket** button on Platform → Health and the command below do the same checked copy. Both are safe to stop and run again.
 
 ```bash
 npm run storage:move -- --status

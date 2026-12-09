@@ -3,6 +3,8 @@ import { Router } from 'express';
 import { env } from '../../config/env.js';
 import { exec, query, queryOne } from '../../db/pool.js';
 import { ok, wrap } from '../../lib/http.js';
+import { audit } from '../../lib/audit.js';
+import { badRequest, conflict } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { counters, snapshot } from '../../lib/metrics.js';
 import { requireSuperAdmin } from '../../middleware/auth.js';
@@ -121,3 +123,21 @@ opsRouter.get('/health', wrap(async (_req, res) => {
 opsRouter.post('/health/check', wrap(async (_req, res) => ok(res, await runAlertsOnce())));
 // Phase 46: check the file storage bucket end to end (write, read, signed links, CORS). Touches only its own test files.
 opsRouter.post('/storage/check', wrap(async (_req, res) => ok(res, await (await import('./storage-check.js')).storageCheck())));
+// Phase 46: copy files kept in the database to the bucket from inside the running app (for hosts like Hostinger's Node.js apps,
+// where the settings exist only in the app, so `npm run storage:move` from a terminal would not see them). At most `max` files per
+// press so the request stays short; press again for the rest. Same checked copy as the command: a file is cleared from the database
+// only after its copy in the bucket was read back and matched. One run at a time per server.
+let moving = false;
+opsRouter.post('/storage/move', wrap(async (req, res) => {
+  const { storeOn } = await import('../../lib/objstore.js');
+  if (!storeOn()) throw badRequest('Set up the bucket first, then press Check storage.');
+  if (moving) throw conflict('A move is already running. Wait for it to finish.', 'BUSY');
+  const max = Math.min(Math.max(Number(req.body?.max) || 200, 1), 500);
+  moving = true;
+  try {
+    const m = await import('./storage-move.js');
+    const result = await m.moveToBucket({ max });
+    await audit({ orgId: null, actor: req.user, action: 'storage.moved', entityType: 'storage', next: result, req });
+    ok(res, { ...result, left: await m.storageStatus() });
+  } finally { moving = false; }
+}));
