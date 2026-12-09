@@ -57,6 +57,14 @@ export const api = {
   patch: <T = any>(url: string, body?: unknown) => raw('PATCH', url, body ?? {}).then((r) => json<{ data: T; meta?: any }>(r)),
   put: <T = any>(url: string, body?: unknown) => raw('PUT', url, body ?? {}).then((r) => json<{ data: T; meta?: any }>(r)),
   del: <T = any>(url: string, body?: unknown) => raw('DELETE', url, body ?? {}).then((r) => json<{ data: T; meta?: any }>(r)),
+  /** Phase 48: send a file's raw bytes to a given address (the family page's challenge upload); photos are shrunk first. */
+  async sendFile<T = any>(url: string, original: File): Promise<T> {
+    const file = await shrinkImage(original);
+    let res: Response;
+    try { res = await fetch(url, { method: 'POST', credentials: 'include', headers: { Accept: 'application/json', 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': csrf() }, body: file }); }
+    catch { throw new ApiError(0, 'NETWORK', 'Upload failed. Check your connection and try again.'); }
+    return (await json<{ data: T }>(res)).data;
+  },
   /** Upload raw file bytes; the server verifies type and size. */
   async upload(original: File): Promise<{ id: string; name: string; size: number; mime: string }> {
     const file = await shrinkImage(original);                                      // big phone photos are shrunk first (see media.ts)

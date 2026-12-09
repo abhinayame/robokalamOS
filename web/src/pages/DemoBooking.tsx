@@ -3,6 +3,8 @@ import { useParams } from 'react-router-dom';
 import { api, friendly } from '../api';
 import { useBrand } from '../brand';
 import { useFetch } from '../components/ui';
+import { LangSwitch } from '../components/LangSwitch';
+import { useFamilyLang } from '../i18n';
 import { KIKO, RK_LOGO, bandOf, dayParts, rupee, whenLabel } from './demoStyle';
 
 const GRADES = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -60,6 +62,7 @@ export default function DemoBooking() {
   const schoolCode = (params.get('school') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24) || null;
   const [school, setSchool] = useState<{ name: string; promo_code: string | null } | null>(null);
   const ad = useMemo(() => adIds(), []);
+  const { lang, setLang, t } = useFamilyLang(null);
   useEffect(() => { if (schoolCode) api.get(`/api/public/demo/${encodeURIComponent(slug)}/partner/${schoolCode}`).then((r) => { setSchool(r.data); if (r.data.promo_code) setApplied(r.data.promo_code); }).catch(() => setSchool(null)); }, [schoolCode]); // eslint-disable-line react-hooks/exhaustive-deps
   const invite = (params.get('invite') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 30) || null;
   const [promoOpen, setPromoOpen] = useState(false); const [promo, setPromo] = useState(''); const [applied, setApplied] = useState<string | null>(null);
@@ -140,14 +143,14 @@ export default function DemoBooking() {
   const details = (
     <>
       <div className="rk-row">
-        <label className="rk-field"><span>Child's name</span><input className="rk-input" value={f.child_name} onChange={(e) => setF({ ...f, child_name: e.target.value })} autoComplete="off" /></label>
-        <label className="rk-field"><span>Grade</span><select className="rk-input" value={f.grade} onChange={(e) => setF({ ...f, grade: e.target.value })}><option value="">Grade</option>{GRADES.map((g) => <option key={g} value={g}>Grade {g}</option>)}</select></label>
+        <label className="rk-field"><span>{t('Child\'s name')}</span><input className="rk-input" value={f.child_name} onChange={(e) => setF({ ...f, child_name: e.target.value })} autoComplete="off" /></label>
+        <label className="rk-field"><span>{t('Grade')}</span><select className="rk-input" value={f.grade} onChange={(e) => setF({ ...f, grade: e.target.value })}><option value="">{t('Grade')}</option>{GRADES.map((g) => <option key={g} value={g}>{t('Grade {n}', { n: g })}</option>)}</select></label>
       </div>
-      <label className="rk-field"><span>Parent's name</span><input className="rk-input" value={f.parent_name} onChange={(e) => setF({ ...f, parent_name: e.target.value })} autoComplete="name" /></label>
-      <label className="rk-field"><span>Parent's WhatsApp number</span><input className="rk-input" type="tel" inputMode="numeric" value={f.mobile} onChange={(e) => setF({ ...f, mobile: e.target.value })} autoComplete="tel" placeholder="10 digit mobile" /></label>
-      <label className="rk-field"><span>E-mail <small>(optional, for the confirmation and receipt)</small></span><input className="rk-input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} autoComplete="email" /></label>
+      <label className="rk-field"><span>{t('Parent\'s name')}</span><input className="rk-input" value={f.parent_name} onChange={(e) => setF({ ...f, parent_name: e.target.value })} autoComplete="name" /></label>
+      <label className="rk-field"><span>{t('Parent\'s WhatsApp number')}</span><input className="rk-input" type="tel" inputMode="numeric" value={f.mobile} onChange={(e) => setF({ ...f, mobile: e.target.value })} autoComplete="tel" placeholder={t('10 digit mobile')} /></label>
+      <label className="rk-field"><span>{t('E-mail')} <small>{t('(optional, for the confirmation and receipt)')}</small></span><input className="rk-input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} autoComplete="email" /></label>
       <div aria-hidden style={{ position: 'absolute', left: -9999, width: 1, height: 1, overflow: 'hidden' }}><label>Website<input tabIndex={-1} autoComplete="off" value={f.website} onChange={(e) => setF({ ...f, website: e.target.value })} /></label></div>
-      <label className="rk-consent"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} /><span>I am the parent or guardian, and I agree that {org} may contact me about this class by phone, WhatsApp or e-mail. These details are used only for that.</span></label>
+      <label className="rk-consent"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} /><span>{t('I am the parent or guardian, and I agree that {org} may contact me about this class by phone, WhatsApp or e-mail. These details are used only for that.', { org })}</span></label>
       {error && <div className="rk-alert bad" role="alert">{error}</div>}
     </>
   );
@@ -155,18 +158,18 @@ export default function DemoBooking() {
   if (done || asked || waitPos) return (
     <div className="rkf v3">
       {done && <Confetti />}
-      <TopBar name={org} />
+      <TopBar name={org}><LangSwitch lang={lang} onChange={setLang} /></TopBar>
       <main className="rk-wrap">
         <div className="rk-ticket-ok" role="status">
-          <div className="top"><img src={KIKO} alt="" /><h1>{done ? 'Your seat is booked! 🎉' : waitPos ? `You're #${waitPos} on the waitlist` : 'Thank you! 🙌'}</h1><p style={{ margin: '6px 0 0', opacity: .9 }}>{done ? 'We will remind you before the class.' : waitPos ? 'If a seat opens up, we will hold it for you and send you a link to book.' : 'A counsellor will call you soon.'}</p></div>
+          <div className="top"><img src={KIKO} alt="" /><h1>{done ? t('Your seat is booked! 🎉') : waitPos ? t('You\'re #{n} on the waitlist', { n: waitPos }) : t('Thank you! 🙌')}</h1><p style={{ margin: '6px 0 0', opacity: .9 }}>{done ? t('We will remind you before the class.') : waitPos ? t('If a seat opens up, we will hold it for you and send you a link to book.') : t('A counsellor will call you soon.')}</p></div>
           <div className="perf" />
           <div className="bottom">
             {done ? <>
-              <dl className="rk-kv" style={{ margin: '0 0 18px' }}><dt>Class</dt><dd>{done.title}</dd><dt>When</dt><dd>{whenLabel(done.starts_at)}</dd>{done.join_url ? <><dt>Join</dt><dd><a href={done.join_url} target="_blank" rel="noreferrer noopener">Open the class link</a></dd></> : done.location ? <><dt>Where</dt><dd>{done.location}</dd></> : null}</dl>
-              {done.manage_url && <a className="rk-btn primary block" href={done.manage_url}>View my booking</a>}
-              <p className="rk-note" style={{ marginTop: 10, textAlign: 'center' }}>We have sent the details to your WhatsApp. See you there!</p>
+              <dl className="rk-kv" style={{ margin: '0 0 18px' }}><dt>{t('Class')}</dt><dd>{done.title}</dd><dt>{t('When')}</dt><dd>{whenLabel(done.starts_at)}</dd>{done.join_url ? <><dt>Join</dt><dd><a href={done.join_url} target="_blank" rel="noreferrer noopener">Open the class link</a></dd></> : done.location ? <><dt>Where</dt><dd>{done.location}</dd></> : null}</dl>
+              {done.manage_url && <a className="rk-btn primary block" href={done.manage_url}>{t('View my booking')}</a>}
+              <p className="rk-note" style={{ marginTop: 10, textAlign: 'center' }}>{t('We have sent the details to your WhatsApp. See you there!')}</p>
               {(() => { const sl = slots.find((x: any) => x.id === slot); return sl && sl.kind === 'camp' && sl.seats_left > 1 ? <button type="button" className="rk-btn ghost block" style={{ marginTop: 8 }} onClick={() => { setDone(null); setF({ ...f, child_name: '', grade: '' }); }}>👫 Book a brother or sister{Number(sl.sibling_discount) > 0 ? ` (${rupee(sl.sibling_discount)} off)` : ''}</button> : null; })()}
-            </> : waitPos ? <p className="rk-note" style={{ textAlign: 'center' }}>{waitFor ? `${waitFor.title} · ${whenLabel(waitFor.starts_at)}` : ''}</p> : wa ? <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat on WhatsApp now</a> : <p className="rk-note" style={{ textAlign: 'center' }}>We have your details.</p>}
+            </> : waitPos ? <p className="rk-note" style={{ textAlign: 'center' }}>{waitFor ? `${waitFor.title} · ${whenLabel(waitFor.starts_at)}` : ''}</p> : wa ? <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">{t('Chat on WhatsApp now')}</a> : <p className="rk-note" style={{ textAlign: 'center' }}>{t('We have your details.')}</p>}
           </div>
         </div>
       </main>
@@ -175,26 +178,26 @@ export default function DemoBooking() {
 
   return (
     <div className="rkf v3">
-      {next && <div className="rk-banner">🤖 Next {Number(next.price) > 0 ? 'robot workshop' : 'demo class'} · {whenLabel(next.starts_at)} · {next.seats_left} seat{next.seats_left === 1 ? '' : 's'} left<a href="#book" onClick={(e) => { e.preventDefault(); goBook(); }}>Reserve a seat →</a></div>}
-      <TopBar name={org}><div className="rk-top-cta">{callPhone && <a className="rk-pill" href={`tel:${callPhone.replace(/[^\d+]/g, '')}`}>📞 Call us</a>}{wa && <a className="rk-pill wa" href={wa} target="_blank" rel="noreferrer noopener">WhatsApp</a>}</div></TopBar>
+      {next && <div className="rk-banner">🤖 Next {Number(next.price) > 0 ? 'robot workshop' : 'demo class'} · {whenLabel(next.starts_at)} · {next.seats_left} seat{next.seats_left === 1 ? '' : 's'} left<a href="#book" onClick={(e) => { e.preventDefault(); goBook(); }}>{t('Reserve a seat')} →</a></div>}
+      <TopBar name={org}><div className="rk-top-cta"><LangSwitch lang={lang} onChange={setLang} />{callPhone && <a className="rk-pill" href={`tel:${callPhone.replace(/[^\d+]/g, '')}`}>{t('📞 Call us')}</a>}{wa && <a className="rk-pill wa" href={wa} target="_blank" rel="noreferrer noopener">WhatsApp</a>}</div></TopBar>
       {school && <div className="rk-invite-banner"><div>🏫 For families of <b>{school.name}</b>{school.promo_code ? ' · your school offer is applied at checkout' : ''}</div></div>}
       {inviteInfo?.valid && <div className="rk-invite-banner"><div>🎁 {inviteInfo.label}{Number(inviteInfo.discount) > 0 ? ` · you get ${rupee(inviteInfo.discount)} off a paid workshop seat` : ''}</div></div>}
 
-      {q.error && !q.data && <main className="rk-wrap"><div className="rk-card"><div className="rk-alert bad" role="alert">Online booking is not available right now. Please contact us directly.</div></div></main>}
-      {q.loading && !q.data && !q.error && <main className="rk-wrap"><p className="rk-note">Loading the available sessions…</p></main>}
+      {q.error && !q.data && <main className="rk-wrap"><div className="rk-card"><div className="rk-alert bad" role="alert">{t('Online booking is not available right now. Please contact us directly.')}</div></div></main>}
+      {q.loading && !q.data && !q.error && <main className="rk-wrap"><p className="rk-note">{t('Loading the available sessions…')}</p></main>}
 
       {q.data && <>
         <section className="rk-night">
           <div className="rk-inner">
             <div>
               <span className="rk-eyebrow">✨ {firstPaid ? `${rupee(firstPaid.price)} · ${durationLabel(firstPaid) || 'hands-on'} workshop` : 'Free hands-on demo class'}{firstPaid && bandOf(firstPaid) ? ` · ${bandOf(firstPaid)}` : ''}</span>
-              <h1>Your child builds<br />a <span className="rk-grad-text">real robot</span>.</h1>
-              <p className="lead">Motors, sensors and code: in one session at {org}, your child assembles a robot, wires it up and programs it to move. No experience needed.</p>
+              <h1>{lang === 'en' ? <>Your child builds<br />a <span className="rk-grad-text">real robot</span>.</> : <span className="rk-grad-text">{t('Your child builds a real robot.')}</span>}</h1>
+              <p className="lead">{t('Motors, sensors and code: in one session at {org}, your child assembles a robot, wires it up and programs it to move. No experience needed.', { org })}</p>
               <div className="rk-cta-row" ref={ctaRef}>
-                <button className="rk-btn sun" onClick={() => { setMode('book'); setTimeout(goBook, 30); }}>{firstPaid ? `Book for ${rupee(firstPaid.price)}` : 'Book a free seat'} →</button>
-                <button className="rk-btn glass" onClick={askCall}>Get a call back</button>
+                <button className="rk-btn sun" onClick={() => { setMode('book'); setTimeout(goBook, 30); }}>{firstPaid ? t('Book for {price}', { price: rupee(firstPaid.price) }) : t('Book a free seat')} →</button>
+                <button className="rk-btn glass" onClick={askCall}>{t('Get a call back')}</button>
               </div>
-              {next && <div className="rk-live"><span><i className="rk-dot" /> Next session {countdown}</span><span>📅 {whenLabel(next.starts_at)}</span><span>🎟️ {next.seats_left} seat{next.seats_left === 1 ? '' : 's'} left</span></div>}
+              {next && <div className="rk-live"><span><i className="rk-dot" /> {t('Next session {when}', { when: countdown })}</span><span>📅 {whenLabel(next.starts_at)}</span><span>🎟️ {t('{n} seat(s) left', { n: next.seats_left })}</span></div>}
             </div>
             <div className="rk-stage" aria-hidden>
               <div className="ring r2" /><div className="ring" />
@@ -206,34 +209,34 @@ export default function DemoBooking() {
         </section>
 
         <section className="rk-section">
-          <div className="kicker">How it works</div>
-          <h2>What your child does in the session</h2>
-          <p className="sub">A real build, start to finish, guided by a trainer.</p>
+          <div className="kicker">{t('How it works')}</div>
+          <h2>{t('What your child does in the session')}</h2>
+          <p className="sub">{t('A real build, start to finish, guided by a trainer.')}</p>
           <div className="rk-steps">
-            <div className="rk-step"><span className="n">01</span><div className="ic" style={{ background: '#fff6d6' }}>🔧</div><h3>Assemble</h3><p>Put together the robot's chassis, wheels and motors with their own hands.</p></div>
-            <div className="rk-step"><span className="n">02</span><div className="ic" style={{ background: '#e3f5ff' }}>📡</div><h3>Wire it up</h3><p>Connect the board, sensors and battery, and learn what each part does.</p></div>
-            <div className="rk-step"><span className="n">03</span><div className="ic" style={{ background: '#ddf8ee' }}>💻</div><h3>Code it to move</h3><p>Write a first program and watch their own robot respond to it.</p></div>
+            <div className="rk-step"><span className="n">01</span><div className="ic" style={{ background: '#fff6d6' }}>🔧</div><h3>{t('Assemble')}</h3><p>{t('Put together the robot\'s chassis, wheels and motors with their own hands.')}</p></div>
+            <div className="rk-step"><span className="n">02</span><div className="ic" style={{ background: '#e3f5ff' }}>📡</div><h3>{t('Wire it up')}</h3><p>{t('Connect the board, sensors and battery, and learn what each part does.')}</p></div>
+            <div className="rk-step"><span className="n">03</span><div className="ic" style={{ background: '#ddf8ee' }}>💻</div><h3>{t('Code it to move')}</h3><p>{t('Write a first program and watch their own robot respond to it.')}</p></div>
           </div>
         </section>
 
         <section className="rk-section" id="book" ref={bookRef}>
-          <div className="kicker">{mode === 'wait' ? 'Waitlist' : enquireMode ? 'Talk to us' : 'Book a seat'}</div>
-          <h2>{mode === 'wait' ? 'Get the next free seat' : enquireMode ? 'Get a call back' : 'Pick a time that suits you'}</h2>
-          <p className="sub">{mode === 'wait' ? 'No payment now. If a seat opens up, we hold it for you and send you a link.' : enquireMode ? (slots.length ? 'Leave your details and a counsellor will call you to find a good time.' : 'There are no open sessions right now. Leave your details and we will call you when the next one opens.') : 'Takes less than a minute.'}</p>
+          <div className="kicker">{mode === 'wait' ? t('Waitlist') : enquireMode ? t('Talk to us') : t('Book a seat')}</div>
+          <h2>{mode === 'wait' ? t('Get the next free seat') : enquireMode ? t('Get a call back') : t('Pick a time that suits you')}</h2>
+          <p className="sub">{mode === 'wait' ? t('No payment now. If a seat opens up, we hold it for you and send you a link.') : enquireMode ? (slots.length ? t('Leave your details and a counsellor will call you to find a good time.') : t('There are no open sessions right now. Leave your details and we will call you when the next one opens.')) : t('Takes less than a minute.')}</p>
           {mode === 'wait' && waitFor ? (
             <div className="rk-card" style={{ maxWidth: 620, margin: '0 auto' }}>
               <div className="rk-summary"><img src={KIKO} alt="" /><div><b>Waitlist: {waitFor.title}</b><div className="rk-meta">{whenLabel(waitFor.starts_at)}{waitFor.waiting ? ` · ${waitFor.waiting} ahead of you` : ' · you will be first in line'}</div></div></div>
               <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void wait(); }}>
                 {details}
-                <button className="rk-btn primary block" disabled={busy || !basics}>{busy ? 'Adding you…' : 'Join the waitlist'}</button>
+                <button className="rk-btn primary block" disabled={busy || !basics}>{busy ? t('Adding you…') : t('Join the waitlist')}</button>
                 <p className="rk-note" style={{ textAlign: 'center' }}>No payment now. If a seat opens up, we hold it for you for a few hours and send you a link.</p>
-                <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={() => { setMode('book'); setError(''); }}>Back to the open sessions</button></div>
+                <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={() => { setMode('book'); setError(''); }}>{t('Back to the open sessions')}</button></div>
               </form>
             </div>
           ) : !enquireMode ? (
             <div className="rk-book">
               <div>
-                <div className="rk-stepper"><span className={step > 1 ? 'done' : 'on'}><i>{step > 1 ? '✓' : 1}</i>Pick a time</span><span className="bar" /><span className={step > 2 ? 'done' : step === 2 ? 'on' : ''}><i>{step > 2 ? '✓' : 2}</i>Your details</span><span className="bar" /><span className={step === 3 ? 'on' : ''}><i>3</i>{firstPaid ? 'Pay & confirm' : 'Confirm'}</span></div>
+                <div className="rk-stepper"><span className={step > 1 ? 'done' : 'on'}><i>{step > 1 ? '✓' : 1}</i>{t('Pick a time')}</span><span className="bar" /><span className={step > 2 ? 'done' : step === 2 ? 'on' : ''}><i>{step > 2 ? '✓' : 2}</i>{t('Your details')}</span><span className="bar" /><span className={step === 3 ? 'on' : ''}><i>3</i>{firstPaid ? t('Pay & confirm') : t('Confirm')}</span></div>
                 {dayMode && <>
                   <div className="rk-days" role="tablist" aria-label="Day">{days.map(([k, list]) => { const p = dayParts(list[0].starts_at); return (
                     <button type="button" role="tab" key={k} aria-selected={activeDay === k} onClick={() => setDay(k)}><span>{p.wk}</span><b>{p.day}</b><span>{p.mon}</span><i>{list.length} time{list.length === 1 ? '' : 's'}</i></button>); })}</div>
@@ -266,17 +269,17 @@ export default function DemoBooking() {
               <div className="rk-sticky-col" ref={formRef}>
                 <div className="rk-card">
                   {chosen ? <div className="rk-summary"><img src={KIKO} alt="" /><div><b>{chosen.title}</b><div className="rk-meta">{whenLabel(chosen.starts_at)} · {Number(chosen.price) > 0 ? (total < Number(chosen.price) ? <><s>{rupee(chosen.price)}</s> {total > 0 ? rupee(total) : 'Free'}</> : rupee(chosen.price)) : 'Free'}</div></div></div>
-                    : <div className="rk-summary"><img src={KIKO} alt="" /><div><b>Choose a time</b><div className="rk-meta">Tap a session on the {window.innerWidth < 900 ? 'list above' : 'left'} to continue.</div></div></div>}
+                    : <div className="rk-summary"><img src={KIKO} alt="" /><div><b>{t('Choose a time')}</b><div className="rk-meta">{t('Tap a session to continue.')}</div></div></div>}
                   <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void book(); }}>
                     {details}
                     {chosen && Number(chosen.price) > 0 && (applied
                       ? <div className="rk-price-line"><span>🎟️ {applied} · {price?.label}</span><span><s>{rupee(chosen.price)}</s>{total > 0 ? rupee(total) : 'Free'} <button type="button" className="rk-link" style={{ padding: '0 0 0 6px', fontSize: 13 }} onClick={() => { setApplied(null); setPromo(''); }}>Remove</button></span></div>
                       : price?.kind === 'invite' && price.valid && Number(price.discount) > 0 ? <div className="rk-price-line"><span>🎁 Friend discount</span><span><s>{rupee(chosen.price)}</s>{rupee(total)}</span></div>
-                      : promoOpen ? <div><div className="rk-promo"><input className="rk-input" value={promo} onChange={(e) => setPromo(e.target.value)} placeholder="Promo code" aria-label="Promo code" /><button type="button" className="rk-btn ghost sm" onClick={applyPromo}>Apply</button></div>{promoErr && <div className="rk-alert bad" style={{ marginTop: 8 }}>{promoErr}</div>}</div>
-                      : <button type="button" className="rk-link" style={{ alignSelf: 'flex-start', padding: 0 }} onClick={() => setPromoOpen(true)}>Have a promo code?</button>)}
-                    <button className="rk-btn primary block" disabled={busy || !slot || !basics}>{busy ? (paid ? 'Holding your seat…' : 'Booking…') : paid ? `Pay ${rupee(total)} & confirm seat` : 'Confirm my seat'}</button>
-                    {paid && <p className="rk-note" style={{ textAlign: 'center' }}>🔒 Secure payment with Razorpay: UPI, card or net banking. Your seat is held for a few minutes while you pay. If you join a course, this amount is adjusted against the course fee.</p>}
-                    <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={askCall}>Not sure yet? Get a call back</button></div>
+                      : promoOpen ? <div><div className="rk-promo"><input className="rk-input" value={promo} onChange={(e) => setPromo(e.target.value)} placeholder={t('Promo code')} aria-label={t('Promo code')} /><button type="button" className="rk-btn ghost sm" onClick={applyPromo}>{t('Apply')}</button></div>{promoErr && <div className="rk-alert bad" style={{ marginTop: 8 }}>{promoErr}</div>}</div>
+                      : <button type="button" className="rk-link" style={{ alignSelf: 'flex-start', padding: 0 }} onClick={() => setPromoOpen(true)}>{t('Have a promo code?')}</button>)}
+                    <button className="rk-btn primary block" disabled={busy || !slot || !basics}>{busy ? (paid ? t('Holding your seat…') : t('Booking…')) : paid ? t('Pay {price} & confirm seat', { price: rupee(total) }) : t('Confirm my seat')}</button>
+                    {paid && <p className="rk-note" style={{ textAlign: 'center' }}>{t('🔒 Secure payment with Razorpay: UPI, card or net banking. Your seat is held for a few minutes while you pay. If you join a course, this amount is adjusted against the course fee.')}</p>}
+                    <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={askCall}>{t('Not sure yet? Get a call back')}</button></div>
                   </form>
                 </div>
               </div>
@@ -286,10 +289,10 @@ export default function DemoBooking() {
               {full.length > 0 && slots.length === 0 && <div className="rk-stack" style={{ marginBottom: 16 }}><p className="rk-note" style={{ fontWeight: 700, margin: 0 }}>All sessions are full. Join a waitlist:</p>{full.map((s) => <button key={s.id} type="button" className="rk-btn ghost sm" onClick={() => joinWait(s.id)}>{whenLabel(s.starts_at)} · {s.title} →</button>)}</div>}
               <form className="rk-stack" onSubmit={(e) => { e.preventDefault(); void enquire(); }}>
                 {details}
-                <label className="rk-field"><span>Anything we should know? <small>(optional)</small></span><textarea className="rk-input" rows={3} maxLength={500} value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} /></label>
-                <button className="rk-btn primary block" disabled={busy || !basics}>{busy ? 'Sending…' : 'Request call back'}</button>
-                {wa && <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">Chat on WhatsApp</a>}
-                {slots.length > 0 && <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={() => { setMode('book'); setError(''); }}>Back to the open sessions</button></div>}
+                <label className="rk-field"><span>{t('Anything we should know?')} <small>{t('(optional)')}</small></span><textarea className="rk-input" rows={3} maxLength={500} value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} /></label>
+                <button className="rk-btn primary block" disabled={busy || !basics}>{busy ? t('Sending…') : t('Request call back')}</button>
+                {wa && <a className="rk-btn wa block" href={wa} target="_blank" rel="noreferrer noopener">{t('Chat on WhatsApp')}</a>}
+                {slots.length > 0 && <div style={{ textAlign: 'center' }}><button type="button" className="rk-link" onClick={() => { setMode('book'); setError(''); }}>{t('Back to the open sessions')}</button></div>}
               </form>
             </div>
           )}
@@ -308,10 +311,10 @@ export default function DemoBooking() {
         </section>}
 
         <section className="rk-section">
-          <div className="kicker">Questions</div>
-          <h2>Good to know</h2>
+          <div className="kicker">{t('Questions')}</div>
+          <h2>{t('Good to know')}</h2>
           <div className="rk-faq" style={{ marginTop: 22 }}>
-            <details><summary>Does my child need any experience?</summary><p>No. The session starts from the basics, and the trainer guides every step.</p></details>
+            <details><summary>{t('Does my child need any experience?')}</summary><p>{t('No. The session starts from the basics, and the trainer guides every step.')}</p></details>
             {firstPaid && <details><summary>How do I pay, and is it safe?</summary><p>You pay {rupee(firstPaid.price)} online through Razorpay with UPI, card or net banking. We hold your seat for a few minutes while you pay, and you get a receipt. If your child joins a course, the amount is adjusted against the course fee.</p></details>}
             <details><summary>What if something comes up?</summary><p>Just let us know. Your booking page also has a small link to pick another open time if you really need to.</p></details>
             <details><summary>None of the times work for us. What now?</summary><p>Tap "Get a call back" and a counsellor will call you to find a time{wa ? ', or message us on WhatsApp' : ''}.</p></details>
@@ -321,12 +324,12 @@ export default function DemoBooking() {
 
         <section className="rk-final"><div className="inner">
           <img src={KIKO} alt="" />
-          <div><h2>Ready to build?</h2><p>{next ? `Next session: ${whenLabel(next.starts_at)} · ${next.seats_left} seat${next.seats_left === 1 ? '' : 's'} left` : 'Leave your details and we will call you.'}</p></div>
-          <button className="rk-btn sun" onClick={() => { if (slots.length) { setMode('book'); setTimeout(goBook, 30); } else askCall(); }}>{slots.length ? 'Reserve a seat' : 'Get a call back'} →</button>
+          <div><h2>{t('Ready to build?')}</h2><p>{next ? `${t('Next session {when}', { when: whenLabel(next.starts_at) })} · ${t('{n} seat(s) left', { n: next.seats_left })}` : t('Leave your details and we will call you.')}</p></div>
+          <button className="rk-btn sun" onClick={() => { if (slots.length) { setMode('book'); setTimeout(goBook, 30); } else askCall(); }}>{slots.length ? t('Reserve a seat') : t('Get a call back')} →</button>
         </div></section>
 
         <p className="rk-foot" style={{ paddingBottom: 100 }}>{org}{brand.support_phone ? ` · ${brand.support_phone}` : ''}{brand.support_email ? ` · ${brand.support_email}` : ''} · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>
-        {!enquireMode && mode !== 'wait' && slots.length > 0 && !seen.cta && !seen.form && !(seen.book && !slot) && <div className="rk-sticky"><button className="rk-btn primary block" onClick={slot ? goForm : goBook}>{slot ? 'Continue to details' : firstPaid ? `Book ${rupee(firstPaid.price)} workshop` : 'Book a free demo'}</button></div>}
+        {!enquireMode && mode !== 'wait' && slots.length > 0 && !seen.cta && !seen.form && !(seen.book && !slot) && <div className="rk-sticky"><button className="rk-btn primary block" onClick={slot ? goForm : goBook}>{slot ? t('Continue to details') : firstPaid ? t('Book for {price}', { price: rupee(firstPaid.price) }) : t('Book a free seat')}</button></div>}
       </>}
     </div>
   );

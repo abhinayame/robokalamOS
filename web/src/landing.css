@@ -98,3 +98,21 @@
 .rkl-classlog li { align-items: flex-start; gap: 10px; }
 .rkl-classlog li > div { display: grid; gap: 2px; min-width: 0; }
 .rkl-classlog img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; flex: none; }
+
+/* Phase 48: language switch on the pages families see */
+.rk-lang { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.85); border: 1px solid #d9d3f5; }
+.rk-lang button { border: 0; background: transparent; border-radius: 999px; padding: 5px 10px; font-weight: 700; font-size: 13px; cursor: pointer; color: #3b3360; }
+.rk-lang button.on { background: var(--acc, #6d4aff); color: #fff; }
+.rk-lang button:focus-visible { outline: 2px solid var(--acc, #6d4aff); outline-offset: 2px; }
+.rkl-top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.rkl-challenge { border: 1px dashed #c9bff5; border-radius: 12px; padding: 12px; margin-top: 10px; }
+.rkl-challenge h4 { margin: 0 0 4px; }
+.rkl-challenge p { margin: 4px 0; }
+.rkl-upload { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.rkl-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.rkl-upload:focus-within { outline: 2px solid var(--acc, #6d4aff); outline-offset: 2px; border-radius: 999px; }
+.rkl-admit { max-width: 640px; margin: 0; }
+.rkl-admit h3 { margin: 14px 0 0; }
+.rkl-admit label { display: grid; gap: 4px; font-weight: 600; font-size: 14px; }
+.rkl-admit label.c { display: flex; font-weight: 600; font-size: 14px; color: inherit; }
+.rkl-terms { white-space: pre-wrap; max-height: 320px; overflow: auto; border: 1px solid #d9d3f5; border-radius: 12px; padding: 12px 14px; background: #faf9ff; font-size: 14px; line-height: 1.5; }

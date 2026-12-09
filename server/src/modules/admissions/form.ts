@@ -178,6 +178,15 @@ admissionFormsRouter.get('/', wrap(async (req, res) => {
 
 admissionFormsRouter.get('/:id/pdf', wrap(async (req, res) => { await sendPdf(res, parse(uuid, req.params.id), orgIdOf(req)); }));
 
+// before '/:id', which would take '/settings' as an id
+admissionFormsRouter.put('/settings', requirePerm('org:manage'), wrap(async (req, res) => {
+  const orgId = orgIdOf(req); const b = parse(z.object({ enabled: z.boolean() }), req.body);
+  if (b.enabled && !(await currentTerms(orgId))) throw badRequest('Write the admission terms first, so parents have something to accept.');
+  await exec(`UPDATE organizations SET admission_form_enabled = $2 WHERE id = $1`, [orgId, b.enabled]);
+  await audit({ orgId, actor: req.user, action: 'admission_form.settings', entityType: 'organization', entityId: orgId, next: b, req });
+  ok(res, { enabled: b.enabled });
+}));
+
 admissionFormsRouter.put('/:id', requirePerm('crm:manage'), wrap(async (req, res) => {
   const id = parse(uuid, req.params.id); const orgId = orgIdOf(req); const b = parse(z.object({ status: z.enum(['new', 'admitted', 'closed']) }), req.body);
   const f = await queryOne(`SELECT status FROM admission_forms WHERE id = $1 AND org_id = $2`, [id, orgId]); if (!f) throw notFound('Form');
@@ -201,10 +210,3 @@ admissionFormsRouter.post('/terms', requirePerm('org:manage'), limit('admission 
   ok(res, out, undefined, out.unchanged ? 200 : 201);
 }));
 
-admissionFormsRouter.put('/settings', requirePerm('org:manage'), wrap(async (req, res) => {
-  const orgId = orgIdOf(req); const b = parse(z.object({ enabled: z.boolean() }), req.body);
-  if (b.enabled && !(await currentTerms(orgId))) throw badRequest('Write the admission terms first, so parents have something to accept.');
-  await exec(`UPDATE organizations SET admission_form_enabled = $2 WHERE id = $1`, [orgId, b.enabled]);
-  await audit({ orgId, actor: req.user, action: 'admission_form.settings', entityType: 'organization', entityId: orgId, next: b, req });
-  ok(res, { enabled: b.enabled });
-}));
