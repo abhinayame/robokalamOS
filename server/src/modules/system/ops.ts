@@ -114,8 +114,10 @@ opsRouter.get('/health', wrap(async (_req, res) => {
     organizations: { total: Number(orgs?.n ?? 0), active: Number(orgs?.active ?? 0), by_subscription: subs.map((s: any) => ({ status: s.status, count: Number(s.n) })) },
     prometheus: { enabled: !!env.METRICS_TOKEN, path: '/metrics' },
     process: { uptime_s: Math.round(process.uptime()), rss_mb: Math.round(process.memoryUsage().rss / 1048576), node: process.version },
-    storage: await (await import('./storage-move.js')).storageStatus(),                     // Phase 46: files in the database vs the bucket
+    storage: { ...(await (await import('./storage-move.js')).storageStatus()), provider: (await import('../../lib/objstore.js')).storeProvider() },                     // Phase 46: files in the database vs the bucket
     auth_cache: (await import('../../lib/auth-cache.js')).authCacheStats(),                    // Phase 46: sign-in cache hits on this server
   });
 }));
 opsRouter.post('/health/check', wrap(async (_req, res) => ok(res, await runAlertsOnce())));
+// Phase 46: check the file storage bucket end to end (write, read, signed links, CORS). Touches only its own test files.
+opsRouter.post('/storage/check', wrap(async (_req, res) => ok(res, await (await import('./storage-check.js')).storageCheck())));

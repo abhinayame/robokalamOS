@@ -95,6 +95,10 @@ const schema = z.object({
   STORAGE_S3_ACCESS_KEY_ID: z.preprocess(blank, z.string().min(8).optional()),
   STORAGE_S3_SECRET_ACCESS_KEY: z.preprocess(blank, z.string().min(16).optional()),
   STORAGE_S3_PATH_STYLE: z.enum(['true', 'false']).default('true'),
+  // Cloudflare R2 shortcut: with the account ID set and STORAGE_S3_ENDPOINT empty, the endpoint is https://<id>.r2.cloudflarestorage.com
+  // (or <id>.eu.… / <id>.fedramp.… for a bucket created in that jurisdiction). Region stays 'auto'.
+  STORAGE_R2_ACCOUNT_ID: z.preprocess(blank, z.string().regex(/^[0-9a-f]{32}$/, 'must be the 32-character Cloudflare account ID').optional()),
+  STORAGE_R2_JURISDICTION: z.enum(['default', 'eu', 'fedramp']).default('default'),
   VIDEO_MAX_MB: z.coerce.number().int().min(5).max(1024).default(200),
   // Zoom (Server-to-Server OAuth app): creates meetings and receives join/leave/recording webhooks. Backend only.
   ZOOM_ACCOUNT_ID: z.preprocess(blank, z.string().optional()),

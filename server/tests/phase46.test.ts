@@ -10,7 +10,8 @@ import crypto from 'node:crypto';
 import { authCacheStats } from '../src/lib/auth-cache.js';
 import { runDunningOnce } from '../src/modules/billing/dunning.js';
 import { schoolYear } from '../src/modules/learners/grades.js';
-import { amzDate, sign } from '../src/lib/objstore.js';
+import { amzDate, presign as presignFor, sign, storeConfig, storeProvider } from '../src/lib/objstore.js';
+import { storageCheck } from '../src/modules/system/storage-check.js';
 import { moveToBucket, storageStatus, sweepBucket } from '../src/modules/system/storage-move.js';
 import { app, buildWorld, client, ensureMigrated, login, mobile, newLearner, uniq, type World } from './helpers.js';
 import { setSessionSender, type SessionMessage } from '../src/modules/comms/aisensy.js';
@@ -22,7 +23,7 @@ import { coverage, syllabusAlerts } from '../src/modules/attendance/classlog.js'
  */
 const ACCESS = 'AKIDTESTSTORE0001'; const SECRET = 'test-secret-key-for-the-fake-bucket-0001';
 const objects = new Map<string, { body: Buffer; type: string }>(); const seen: string[] = [];
-let bucketUrl = ''; let server: http.Server;
+let bucketUrl = ''; let server: http.Server; let corsAllow: string | null = null;
 function verify(req: http.IncomingMessage, body: Buffer): boolean {
   const u = new URL(req.url!, 'http://x'); const q: Record<string, string> = {}; u.searchParams.forEach((v, k) => { q[k] = v; });
   const path = u.pathname.split('/').map((s) => encodeURIComponent(decodeURIComponent(s)).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
@@ -42,7 +43,7 @@ function verify(req: http.IncomingMessage, body: Buffer): boolean {
 }
 const useBucket = (on: boolean) => Object.assign(env as any, on
   ? { STORAGE_S3_ENDPOINT: bucketUrl, STORAGE_S3_BUCKET: 'rk-test', STORAGE_S3_REGION: 'auto', STORAGE_S3_ACCESS_KEY_ID: ACCESS, STORAGE_S3_SECRET_ACCESS_KEY: SECRET, STORAGE_S3_PATH_STYLE: 'true' }
-  : { STORAGE_S3_ENDPOINT: undefined, STORAGE_S3_BUCKET: undefined, STORAGE_S3_ACCESS_KEY_ID: undefined, STORAGE_S3_SECRET_ACCESS_KEY: undefined });
+  : { STORAGE_S3_ENDPOINT: undefined, STORAGE_R2_ACCOUNT_ID: undefined, STORAGE_S3_BUCKET: undefined, STORAGE_S3_ACCESS_KEY_ID: undefined, STORAGE_S3_SECRET_ACCESS_KEY: undefined });
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
 const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from('ftypisom'), Buffer.alloc(2000, 7)]);
@@ -56,6 +57,11 @@ beforeAll(async () => {
     const chunks: Buffer[] = []; req.on('data', (c) => chunks.push(c)); req.on('end', () => {
       const body = Buffer.concat(chunks); const key = decodeURIComponent(new URL(req.url!, 'http://x').pathname);
       seen.push(`${req.method} ${key}`);
+      if (req.method === 'OPTIONS') {                                              // CORS preflight: not signed, answered from the bucket's CORS rule
+        const o = String(req.headers.origin ?? '');
+        if (corsAllow && o === corsAllow) { res.writeHead(200, { 'access-control-allow-origin': o, 'access-control-allow-methods': 'GET, PUT', 'access-control-allow-headers': 'content-type' }); return res.end(); }
+        res.writeHead(403); return res.end();
+      }
       if (!verify(req, body)) { res.writeHead(403); return res.end('<Error><Code>SignatureDoesNotMatch</Code></Error>'); }
       const o = objects.get(key);
       if (req.method === 'PUT') { objects.set(key, { body, type: String(req.headers['content-type'] ?? '') }); res.writeHead(200); return res.end(); }
@@ -159,6 +165,38 @@ describe('Phase 46: file storage in an S3-compatible bucket', () => {
     await sweepBucket();
     expect(objects.has(`/rk-test/${key}`)).toBe(false);
     expect(objects.has(`/rk-test/${twinKey}`)).toBe(true);
+  });
+
+  it('Cloudflare R2: builds the endpoint from the account ID and forgives a pasted bucket path', () => {
+    const acct = '0123456789abcdef0123456789abcdef';
+    Object.assign(env as any, { STORAGE_S3_ENDPOINT: undefined, STORAGE_R2_ACCOUNT_ID: acct, STORAGE_R2_JURISDICTION: 'default', STORAGE_S3_BUCKET: 'robokalam-files', STORAGE_S3_ACCESS_KEY_ID: ACCESS, STORAGE_S3_SECRET_ACCESS_KEY: SECRET });
+    expect(storeConfig()?.endpoint).toBe(`https://${acct}.r2.cloudflarestorage.com`); expect(storeConfig()?.region).toBe('auto'); expect(storeProvider()).toBe('Cloudflare R2');
+    (env as any).STORAGE_R2_JURISDICTION = 'eu'; expect(storeConfig()?.endpoint).toBe(`https://${acct}.eu.r2.cloudflarestorage.com`);
+    // The dashboard shows the S3 API address with the bucket on the end; pasting it as the endpoint must still work.
+    Object.assign(env as any, { STORAGE_R2_ACCOUNT_ID: undefined, STORAGE_R2_JURISDICTION: 'default', STORAGE_S3_ENDPOINT: `https://${acct}.r2.cloudflarestorage.com/robokalam-files/` });
+    expect(storeConfig()?.endpoint).toBe(`https://${acct}.r2.cloudflarestorage.com`);
+    const link = new URL((presignFor('GET', 'org/files/x')));
+    expect(link.host).toBe(`${acct}.r2.cloudflarestorage.com`); expect(link.pathname).toBe('/robokalam-files/org/files/x');
+    expect(link.searchParams.get('X-Amz-Credential')).toContain('/auto/s3/aws4_request');
+    useBucket(false); expect(storeConfig()).toBeNull();
+  });
+
+  it('storage check: passes end to end, reports a missing CORS rule and a wrong key, and leaves nothing behind', async () => {
+    useBucket(true); const before = objects.size; (env as any).APP_URL = 'https://os.example.test';
+    corsAllow = null;
+    let r = await storageCheck();
+    expect(r.steps.filter((x) => !x.ok).map((x) => x.step)).toEqual(['Uploads allowed from https://os.example.test (CORS)']);
+    expect(r.ok).toBe(false); expect(objects.size).toBe(before);
+    corsAllow = 'https://os.example.test';
+    r = await storageCheck(); expect(r.ok).toBe(true); expect(r.steps).toHaveLength(7); expect(objects.size).toBe(before);
+    expect(JSON.stringify(r)).not.toContain(SECRET); expect(JSON.stringify(r)).not.toContain(ACCESS);
+    // Super admin only, over HTTP too.
+    const sa = await client(w.superToken).post('/api/platform/storage/check').send({}); expect(sa.status).toBe(200); expect(sa.body.data.ok).toBe(true);
+    expect((await request(app).post('/api/platform/storage/check').set('Authorization', `Bearer ${token}`).send({})).status).toBe(403);
+    (env as any).STORAGE_S3_SECRET_ACCESS_KEY = 'not-the-right-secret-key-000000000';
+    r = await storageCheck(); expect(r.ok).toBe(false); expect(r.steps[0].detail).toMatch(/access key or secret is wrong/);
+    useBucket(false); r = await storageCheck(); expect(r.steps[0].step).toBe('Settings'); expect(r.ok).toBe(false);
+    (env as any).APP_URL = undefined; corsAllow = null;
   });
 });
 

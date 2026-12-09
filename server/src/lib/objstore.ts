@@ -8,11 +8,29 @@ import { env } from '../config/env.js';
  */
 export interface StoreConfig { endpoint: string; bucket: string; region: string; accessKeyId: string; secretAccessKey: string; pathStyle: boolean }
 
-export function storeConfig(): StoreConfig | null {
+/** The endpoint: STORAGE_S3_ENDPOINT, or the Cloudflare R2 endpoint built from STORAGE_R2_ACCOUNT_ID. */
+export function storeEndpoint(): string | null {
   const e = env as any;
-  if (!e.STORAGE_S3_ENDPOINT || !e.STORAGE_S3_BUCKET || !e.STORAGE_S3_ACCESS_KEY_ID || !e.STORAGE_S3_SECRET_ACCESS_KEY) return null;
-  return { endpoint: String(e.STORAGE_S3_ENDPOINT).replace(/\/+$/, ''), bucket: e.STORAGE_S3_BUCKET, region: e.STORAGE_S3_REGION || 'auto',
+  if (e.STORAGE_S3_ENDPOINT) return String(e.STORAGE_S3_ENDPOINT);
+  if (e.STORAGE_R2_ACCOUNT_ID) return `https://${e.STORAGE_R2_ACCOUNT_ID}${e.STORAGE_R2_JURISDICTION && e.STORAGE_R2_JURISDICTION !== 'default' ? `.${e.STORAGE_R2_JURISDICTION}` : ''}.r2.cloudflarestorage.com`;
+  return null;
+}
+
+export function storeConfig(): StoreConfig | null {
+  const e = env as any; const ep = storeEndpoint();
+  if (!ep || !e.STORAGE_S3_BUCKET || !e.STORAGE_S3_ACCESS_KEY_ID || !e.STORAGE_S3_SECRET_ACCESS_KEY) return null;
+  // Cloudflare's dashboard shows the S3 API address with the bucket name on the end (https://<id>.r2.cloudflarestorage.com/<bucket>).
+  // Pasting that is a common mistake, so the bucket name (and any trailing slash) is taken off; the bucket comes from STORAGE_S3_BUCKET.
+  let endpoint = ep.trim().replace(/\/+$/, '');
+  if (endpoint.toLowerCase().endsWith(`/${String(e.STORAGE_S3_BUCKET).toLowerCase()}`)) endpoint = endpoint.slice(0, -(String(e.STORAGE_S3_BUCKET).length + 1));
+  return { endpoint, bucket: e.STORAGE_S3_BUCKET, region: e.STORAGE_S3_REGION || 'auto',
     accessKeyId: e.STORAGE_S3_ACCESS_KEY_ID, secretAccessKey: e.STORAGE_S3_SECRET_ACCESS_KEY, pathStyle: e.STORAGE_S3_PATH_STYLE !== 'false' };
+}
+/** Which service the bucket is on, for the health page. */
+export function storeProvider(): string | null {
+  const c = storeConfig(); if (!c) return null;
+  const h = new URL(c.endpoint).host;
+  return h.endsWith('.r2.cloudflarestorage.com') ? 'Cloudflare R2' : h.endsWith('.amazonaws.com') ? 'AWS S3' : h.includes('backblazeb2') ? 'Backblaze B2' : h.includes('wasabisys') ? 'Wasabi' : h;
 }
 export const storeOn = () => !!storeConfig();
 

@@ -19,7 +19,7 @@ export async function storageStatus() {
 }
 
 export async function moveToBucket(o: { batch?: number; max?: number; dryRun?: boolean } = {}) {
-  if (!storeOn()) throw new Error('Set STORAGE_S3_ENDPOINT, STORAGE_S3_BUCKET, STORAGE_S3_ACCESS_KEY_ID and STORAGE_S3_SECRET_ACCESS_KEY first.');
+  if (!storeOn()) throw new Error('Set STORAGE_R2_ACCOUNT_ID (or STORAGE_S3_ENDPOINT), STORAGE_S3_BUCKET, STORAGE_S3_ACCESS_KEY_ID and STORAGE_S3_SECRET_ACCESS_KEY first.');
   const batch = Math.min(Math.max(o.batch ?? 50, 1), 500); const max = o.max ?? Infinity;
   const out = { moved: 0, failed: 0, bytes: 0, dry_run: !!o.dryRun, would_move: 0 };
   for (const table of ['files', 'wa_media'] as const) {

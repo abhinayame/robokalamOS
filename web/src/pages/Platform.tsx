@@ -124,13 +124,29 @@ export function PlatformHealth() {
         <div className="card card-pad"><b>Recent alerts</b>{!h.alerts.recent.length ? <p className="small muted">None yet.</p> : h.alerts.recent.map((a: any) => <div key={a.id} className="small" style={{ padding: '3px 0' }}><b>{RULE[a.rule] ?? a.rule}</b> {fmtDateTime(a.fired_at)} → resolved {fmtDateTime(a.resolved_at)}</div>)}
           <p className="small muted" style={{ marginTop: 8 }}>Prometheus: {h.prometheus.enabled ? <>scrape <code>{h.prometheus.path}</code> with the METRICS_TOKEN bearer token.</> : 'off (set METRICS_TOKEN to turn on /metrics).'} Process up {Math.round(h.process.uptime_s / 60)} min, {h.process.rss_mb} MB, Node {h.process.node}.</p></div>
           {h.storage && <div className="card card-pad"><h3 style={{ marginTop: 0 }}>File storage</h3>
-            <p className="small" style={{ margin: 0 }}>{h.storage.bucket_configured ? <>Bucket connected. New uploads go to the bucket.</> : <>No bucket set up: files are kept in the database (set the STORAGE_S3_* settings to move them).</>}</p>
+            <p className="small" style={{ margin: 0 }}>{h.storage.bucket_configured ? <>Bucket set up{h.storage.provider ? <> on <b>{h.storage.provider}</b></> : null}. New uploads go to the bucket.</> : <>No bucket set up: files are kept in the database (set the STORAGE_R2_* / STORAGE_S3_* settings to use Cloudflare R2).</>}</p>
             <p className="small muted" style={{ margin: '6px 0 0' }}>In the database: {h.storage.files_in_database} files and {h.storage.media_in_database} WhatsApp media ({(h.storage.bytes_in_database / 1048576).toFixed(1)} MB). In the bucket: {h.storage.files_in_bucket} files, {h.storage.media_in_bucket} media.
-              {h.storage.bucket_configured && (h.storage.files_in_database + h.storage.media_in_database) > 0 && <> Run <code>npm run storage:move:prod</code> on the server to copy the rest (each copy is checked before the database copy is cleared).</>}</p></div>}
+              {h.storage.bucket_configured && (h.storage.files_in_database + h.storage.media_in_database) > 0 && <> Run <code>npm run storage:move:prod</code> on the server to copy the rest (each copy is checked before the database copy is cleared).</>}</p>
+            <StorageCheck /></div>}
           {h.auth_cache && <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Sign-in cache</h3>
             <p className="small" style={{ margin: 0 }}>{h.auth_cache.ttl_seconds ? <>Each signed-in caller is remembered for {h.auth_cache.ttl_seconds} seconds on this server ({h.auth_cache.entries} now). Sign-out, password and role changes drop it at once.</> : <>Off: every request checks the database (AUTH_CACHE_SECONDS=0).</>}</p>
             <p className="small muted" style={{ margin: '6px 0 0' }}>Since start: {h.auth_cache.hits} requests served from the cache, {h.auth_cache.misses} looked up.</p></div>}
       </div>
     </>}</Async>
   </>;
+}
+
+/** Phase 46: write, read and delete a test file in the bucket, and try the signed links and the CORS rule, with this server's settings. */
+function StorageCheck() {
+  const [r, setR] = useState<any>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const go = async () => { setBusy(true); setErr(''); try { setR((await api.post('/api/platform/storage/check', {})).data); } catch (e: any) { setErr(e?.message ?? 'Check failed.'); } finally { setBusy(false); } };
+  return <div style={{ marginTop: 10 }}>
+    <button className="btn sm" disabled={busy} onClick={() => void go()}>{busy ? 'Checking…' : 'Check storage'}</button>
+    <span className="small muted" style={{ marginLeft: 8 }}>Writes, reads and deletes one small test file. Nothing else is touched.</span>
+    {err && <p className="small" style={{ color: 'var(--bad)' }}>{err}</p>}
+    {r && <div style={{ marginTop: 8 }}>
+      <p className="small" style={{ margin: '0 0 6px' }}><Badge tone={r.ok ? 'ok' : 'bad'}>{r.ok ? 'All checks passed' : 'Needs attention'}</Badge>{r.bucket && <> bucket <code>{r.bucket}</code></>}{r.endpoint_host && <> at <code>{r.endpoint_host}</code></>}</p>
+      <table className="t"><tbody>{r.steps.map((s: any) => <tr key={s.step}><td style={{ width: 24 }}>{s.ok ? '✓' : '✗'}</td><td className="small"><b>{s.step}</b><div className="muted">{s.detail}</div></td><td className="right small muted">{s.ms ? `${s.ms} ms` : ''}</td></tr>)}</tbody></table>
+    </div>}
+  </div>;
 }

@@ -14,7 +14,7 @@ Five additions. Migrations: `server/migrations/049_file_storage.sql`, `050_learn
 | School grades | Learners → **School grades** (`/school-grades`) | `learner:read`; move-up and settings need `learner:update` |
 | Grade on a learner | Learner form, learner list filter, Learner → Overview | as before for learners |
 | Grade range on a course | Settings → Catalog → Courses | `catalog:manage` |
-| File storage | server settings plus `npm run storage:move` | whoever runs the server |
+| File storage (Cloudflare R2) | server settings, **Platform → Health → Check storage**, `npm run storage:move` | super admin / whoever runs the server |
 | Sign-in cache, storage | Platform → Health | super admin |
 | Plan payment reminders | sent automatically | organisation owners and admins |
 
@@ -59,32 +59,61 @@ A teacher covering a class sees where the batch got to.
 - competition and event sign-up: staff cannot register a child outside the event's grade range;
 - campaign and bot audiences, which use the learner's grade first and the demo booking's grade only when the learner has none.
 
-## 3 File storage in an S3-compatible bucket
+## 3 File storage in Cloudflare R2
 
-When these settings are present, new files go to the bucket. When they are absent, files stay in the database exactly as before.
+The storage works with Cloudflare R2, and with any other S3-compatible bucket. When the settings below are present, new files go to the bucket. When they are absent, files stay in the database exactly as before.
+
+**Settings for Cloudflare R2** (in `server/.env`):
 
 ```
-STORAGE_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com   # or https://s3.ap-south-1.amazonaws.com
+STORAGE_R2_ACCOUNT_ID=<32-character account ID>    # builds https://<id>.r2.cloudflarestorage.com
+STORAGE_R2_JURISDICTION=default                    # eu or fedramp only if the bucket was created in that jurisdiction
 STORAGE_S3_BUCKET=robokalam-files
-STORAGE_S3_REGION=auto                 # the AWS region for AWS S3
-STORAGE_S3_ACCESS_KEY_ID=...
-STORAGE_S3_SECRET_ACCESS_KEY=...
-STORAGE_S3_PATH_STYLE=true
+STORAGE_S3_ACCESS_KEY_ID=<R2 token Access Key ID>
+STORAGE_S3_SECRET_ACCESS_KEY=<R2 token Secret Access Key>
 VIDEO_MAX_MB=200
+APP_URL=https://<your app address>                 # used by the CORS check
 ```
 
-**Keeping files private.** Keep the bucket private, with no public access. Every read goes through the server's permission checks. Videos play from a signed link that works for 10 minutes. The keys stay on the server and are never sent to the browser.
+You can leave `STORAGE_S3_REGION` (`auto`) and `STORAGE_S3_PATH_STYLE` (`true`) as they are. If you set `STORAGE_S3_ENDPOINT` instead of the account ID, the address Cloudflare shows (which has the bucket name on the end) also works. For another provider, set `STORAGE_S3_ENDPOINT` and `STORAGE_S3_REGION` to that provider's values.
+
+**Step-by-step setup in the Cloudflare account**
+
+1. **Turn on R2.** Go to Cloudflare dashboard → **R2 Object Storage**. If asked, add a payment method; the free allowance covers 10 GB of storage.
+2. **Create the bucket.** Click **Create bucket** and name it `robokalam-files`. Set the location hint to **Asia-Pacific (APAC)**. Leave the jurisdiction at **Automatic** unless you need EU or FedRAMP. Keep the **Standard** storage class.
+3. **Keep the bucket private.** In the bucket's **Settings**, leave the **Public Development URL** (r2.dev) **disabled**, and do not connect a custom domain. Every file is opened through the app's permission checks or a short-lived signed link.
+4. **Add the CORS rule.** In the bucket's **Settings → CORS Policy**, click **Add CORS policy** and paste this, with your app's address (exactly as in the browser, no trailing slash):
+
+   ```json
+   [
+     {
+       "AllowedOrigins": ["https://<your app address>"],
+       "AllowedMethods": ["GET", "PUT"],
+       "AllowedHeaders": ["content-type"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+5. **Create an API token for the bucket only.** Go to **R2 Object Storage** → **Manage R2 API Tokens** (or **API Tokens** under Account details) → **Create API token**. Set:
+   - **Permissions:** Object Read & Write;
+   - **Specify bucket(s):** only `robokalam-files`;
+   - **TTL:** Forever (or a date you will remember to renew).
+
+   Then copy the **Access Key ID** and **Secret Access Key**. The secret is shown only once. Do not use the "Token value" or your Global API key.
+6. **Copy the account ID.** It appears on the R2 overview page (Account details) and in the S3 API address `https://<account id>.r2.cloudflarestorage.com`.
+7. **Clean up unfinished uploads.** In the bucket's **Settings → Object lifecycle rules**, the default rule that aborts unfinished multipart uploads after 7 days can stay. Do **not** add a rule that deletes objects: the app removes files itself.
+
+**Then on the server**
+1. Put the values above in `server/.env` and restart.
+2. Run `npm run storage:check:prod`, or go to **Platform → Health → Check storage**. The check writes, reads and deletes one small test file, tries the signed links, and asks the bucket whether uploads from `APP_URL` are allowed. Each failed step says what to fix.
+3. Run `npm run storage:move:prod -- --dry-run`, then `npm run storage:move:prod`, to copy existing files (see below).
+
+**Keeping files private.** Every read goes through the server's permission checks. Videos play from a signed link that works for 10 minutes. The keys stay on the server and are never sent to the browser.
 
 **Robot videos.** Learners and teachers can add MP4, MOV or WebM videos to classwork and portfolios.
 - The browser uploads the video straight to the bucket through a signed link that works for 30 minutes and only for that one file.
 - The server then checks the size and the file's first bytes before the video can be opened.
 - Uploads that were never finished are removed by the daily clean-up.
-
-For browser uploads, the bucket needs a CORS rule:
-
-```json
-[{ "AllowedOrigins": ["<your APP_URL, e.g. https://app.example.com>"], "AllowedMethods": ["PUT", "GET"], "AllowedHeaders": ["content-type"], "MaxAgeSeconds": 3600 }]
-```
 
 **Moving existing files.** Moving files to the bucket is safe to stop and run again.
 
@@ -100,9 +129,14 @@ npm run storage:move -- --dry-run
 npm run storage:move
 ```
 
-On production, use `npm run storage:move:prod`. The move copies each file, reads the copy back and compares its SHA-256 checksum. It clears the database copy only when the checksums match. `--max=500` limits how many files are moved in one run.
+On production, use the `:prod` versions. The move copies each file, reads the copy back and compares its SHA-256 checksum. It clears the database copy only when the checksums match. `--max=500` limits how many files are moved in one run.
 
-**Backups.** Once files are in the bucket, the database backup no longer contains them. Turn on **versioning** for the bucket (or use the provider's own backup) so a deleted or overwritten file can be recovered. The daily clean-up removes bucket copies of files that were deleted long ago.
+**Backups.** Once files are in the bucket, the database backup no longer contains them. R2 has no object versioning, so the app protects files in other ways:
+- every file gets its own new random name and is never overwritten;
+- a deleted file stays in the bucket for 30 days before the daily clean-up removes it;
+- the bucket-only token cannot delete the bucket itself.
+
+For a copy outside R2, schedule `rclone sync r2:robokalam-files <backup destination>` (for example weekly, with a read-only R2 token).
 
 ## 4 Sign-in cache
 
