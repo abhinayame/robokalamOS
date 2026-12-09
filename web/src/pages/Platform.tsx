@@ -129,6 +129,7 @@ export function PlatformHealth() {
               </p>
             {h.storage.bucket_configured && (h.storage.files_in_database + h.storage.media_in_database) > 0 && <MoveToBucket count={h.storage.files_in_database + h.storage.media_in_database} onDone={() => q.reload()} />}
             <StorageCheck /></div>}
+          <DriveBackup />
           {h.auth_cache && <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Sign-in cache</h3>
             <p className="small" style={{ margin: 0 }}>{h.auth_cache.ttl_seconds ? <>Each signed-in caller is remembered for {h.auth_cache.ttl_seconds} seconds on this server ({h.auth_cache.entries} now). Sign-out, password and role changes drop it at once.</> : <>Off: every request checks the database (AUTH_CACHE_SECONDS=0).</>}</p>
             <p className="small muted" style={{ margin: '6px 0 0' }}>Since start: {h.auth_cache.hits} requests served from the cache, {h.auth_cache.misses} looked up.</p></div>}
@@ -169,5 +170,37 @@ function MoveToBucket({ count, onDone }: { count: number; onDone: () => void }) 
     <button className="btn sm primary" disabled={busy} onClick={() => void go()}>{busy ? 'Moving…' : `Move ${count} file${count === 1 ? '' : 's'} to the bucket`}</button>
     <span className="small muted" style={{ marginLeft: 8 }}>Each copy is read back and checked before the database copy is cleared. Up to 200 per press.</span>
     {msg && <p className="small" style={{ margin: '6px 0 0', color: bad ? 'var(--bad)' : 'var(--ok)' }}>{msg}</p>}
+  </div>;
+}
+
+/** Phase 47: nightly copy of uploaded files to the platform owner's Google Drive. */
+function DriveBackup() {
+  const q = useFetch(() => api.get('/api/platform/backup').then((r) => r.data as any), []);
+  const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get('drive') === 'connected') return { text: 'Google Drive connected. The first backup runs tonight, or press Back up now.', bad: false };
+    if (p.get('drive_error')) return { text: p.get('drive_error')!, bad: true };
+    return null;
+  });
+  const act = async (fn: () => Promise<string | void>) => { setBusy(true); setMsg(null); try { const t = await fn(); if (t) setMsg({ text: t, bad: false }); q.reload(); } catch (e: any) { setMsg({ text: e?.message ?? 'Something went wrong.', bad: true }); } finally { setBusy(false); } };
+  const mb = (b: number) => `${(b / 1048576).toFixed(1)} MB`;
+  return <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Google Drive backup</h3>
+    <Async q={q}>{(d: any) => <>
+      {!d.configured ? <p className="small" style={{ margin: 0 }}>Not set up. Add <code>GOOGLE_DRIVE_CLIENT_ID</code> and <code>GOOGLE_DRIVE_CLIENT_SECRET</code> to the server settings (hPanel → Environment variables) and redeploy. In Google Cloud Console, the OAuth client's authorised redirect URI must be exactly <code style={{ wordBreak: 'break-all' }}>{d.redirect_uri}</code></p>
+      : !d.connected ? <>
+        <p className="small" style={{ margin: 0 }}>Each night, new uploaded files (classwork, portfolios, class log photos, WhatsApp media) are copied to a folder in your Google Drive and checked. Nothing in Drive is ever deleted by the app, and it can only see the files it puts there.</p>
+        {d.account_email && <p className="small muted" style={{ margin: '6px 0 0' }}>Previously connected to {d.account_email}. {d.backed_up.files} files are already in that Drive.</p>}
+        <button className="btn sm primary" style={{ marginTop: 10 }} disabled={busy} onClick={() => void act(async () => { const r = await api.post('/api/platform/backup/google/connect', {}); window.location.href = r.data.url; })}>Connect Google Drive</button>
+      </> : <>
+        <p className="small" style={{ margin: 0 }}>Connected to <b>{d.account_email ?? 'Google Drive'}</b>{d.folder_url && <> · <a href={d.folder_url} target="_blank" rel="noreferrer">Open the backup folder</a></>}</p>
+        <p className="small muted" style={{ margin: '6px 0 0' }}>{d.backed_up.files} files backed up ({mb(d.backed_up.bytes)}). {d.waiting ? `${d.waiting} waiting for the next run${d.retrying ? ` (${d.retrying} failed before and will be tried again later)` : ''}.` : 'Nothing waiting.'} Last good backup: {d.last_ok_at ? fmtDateTime(d.last_ok_at) : 'not yet'}.</p>
+        {d.last_error && <p className="small" style={{ margin: '6px 0 0', color: 'var(--bad)' }}>{d.last_error}</p>}
+        <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+          <button className="btn sm primary" disabled={busy} onClick={() => void act(async () => { const r = (await api.post('/api/platform/backup/run', {})).data; return `Copied ${r.copied} file${r.copied === 1 ? '' : 's'} (${mb(r.bytes)}).${r.failed ? ` ${r.failed} could not be copied and will be tried again.` : ''}${r.left ? ` ${r.left} still waiting: press again or leave it for tonight.` : ' Everything is backed up.'}`; })}>{busy ? 'Working…' : 'Back up now'}</button>
+          <button className="btn sm" disabled={busy} onClick={() => { if (confirm('Stop backing up to Google Drive? The files already in Drive stay there.')) void act(async () => { await api.post('/api/platform/backup/disconnect', {}); return 'Disconnected. Files already in Drive are kept.'; }); }}>Disconnect</button>
+        </div>
+      </>}
+      {msg && <p className="small" style={{ margin: '8px 0 0', color: msg.bad ? 'var(--bad)' : 'var(--ok)' }}>{msg.text}</p>}
+    </>}</Async>
   </div>;
 }

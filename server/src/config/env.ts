@@ -99,6 +99,11 @@ const schema = z.object({
   // (or <id>.eu.… / <id>.fedramp.… for a bucket created in that jurisdiction). Region stays 'auto'.
   STORAGE_R2_ACCOUNT_ID: z.preprocess(blank, z.string().regex(/^[0-9a-f]{32}$/, 'must be the 32-character Cloudflare account ID').optional()),
   STORAGE_R2_JURISDICTION: z.enum(['default', 'eu', 'fedramp']).default('default'),
+  // Phase 47: nightly backup of uploaded files to Google Drive. An OAuth client (type "Web application") from Google Cloud Console with
+  // the redirect URI <APP_URL>/api/platform/backup/google/callback. Only the drive.file scope is used: the app can see and change only
+  // the files it created itself, nothing else in the Drive. Backend only.
+  GOOGLE_DRIVE_CLIENT_ID: z.preprocess(blank, z.string().regex(/\.apps\.googleusercontent\.com$/, 'must end with .apps.googleusercontent.com').optional()),
+  GOOGLE_DRIVE_CLIENT_SECRET: z.preprocess(blank, z.string().min(10).optional()),
   VIDEO_MAX_MB: z.coerce.number().int().min(5).max(1024).default(200),
   // Zoom (Server-to-Server OAuth app): creates meetings and receives join/leave/recording webhooks. Backend only.
   ZOOM_ACCOUNT_ID: z.preprocess(blank, z.string().optional()),

@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { Router } from 'express';
+import { driveRouter } from './drive-backup.js';
 import { env } from '../../config/env.js';
 import { exec, query, queryOne } from '../../db/pool.js';
 import { ok, wrap } from '../../lib/http.js';
@@ -121,6 +122,8 @@ opsRouter.get('/health', wrap(async (_req, res) => {
   });
 }));
 opsRouter.post('/health/check', wrap(async (_req, res) => ok(res, await runAlertsOnce())));
+// Phase 47: nightly backup of uploaded files to Google Drive (connect, status, run now, disconnect)
+opsRouter.use('/backup', driveRouter);
 // Phase 46: check the file storage bucket end to end (write, read, signed links, CORS). Touches only its own test files.
 opsRouter.post('/storage/check', wrap(async (_req, res) => ok(res, await (await import('./storage-check.js')).storageCheck())));
 // Phase 46: copy files kept in the database to the bucket from inside the running app (for hosts like Hostinger's Node.js apps,
