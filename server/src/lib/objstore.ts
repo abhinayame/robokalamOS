@@ -67,7 +67,7 @@ function target(c: StoreConfig, key: string) {
   return { host: `${c.bucket}.${u.host}`, path: `${u.pathname.replace(/\/$/, '')}/${encKey}`, base: `${u.protocol}//${c.bucket}.${u.host}` };
 }
 
-async function call(method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', key: string, body?: Buffer, extra: Record<string, string> = {}) {
+async function call(method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', key: string, body?: Buffer, extra: Record<string, string> = {}, unsigned: Record<string, string> = {}) {
   const c = storeConfig(); if (!c) throw new Error('Object storage is not configured.');
   const t = target(c, key); const date = new Date();
   const payloadHash = body ? sha256hex(body) : sha256hex('');
@@ -75,7 +75,7 @@ async function call(method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', key: string, body
   const s = sign({ method, path: t.path, query: {}, headers, payloadHash, date, region: c.region, accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey });
   const { host: _h, ...send } = headers;
   const res = await fetch(`${t.base}${t.path}`, { method, body: body ? new Uint8Array(body) : undefined, signal: AbortSignal.timeout(method === 'PUT' || method === 'GET' ? 120_000 : 20_000),
-    headers: { ...send, authorization: `AWS4-HMAC-SHA256 Credential=${c.accessKeyId}/${s.scope}, SignedHeaders=${s.signedHeaders}, Signature=${s.signature}` } });
+    headers: { ...unsigned, ...send, authorization: `AWS4-HMAC-SHA256 Credential=${c.accessKeyId}/${s.scope}, SignedHeaders=${s.signedHeaders}, Signature=${s.signature}` } });
   return res;
 }
 
@@ -90,11 +90,25 @@ export async function getObject(key: string, range?: string): Promise<Buffer> {
   if (!r.ok) throw await fail('download', r);
   return Buffer.from(await r.arrayBuffer());
 }
+/**
+ * Size and type of an object, or null when it is not there. Asks for the reply uncompressed (not signed, so nothing on the way can
+ * break the signature); if the size is still missing (Cloudflare can drop Content-Length when it compresses a reply), it reads the
+ * total from a one-byte ranged read instead.
+ */
 export async function headObject(key: string): Promise<{ size: number; type: string | null } | null> {
-  const r = await call('HEAD', key);
+  const r = await call('HEAD', key, undefined, {}, { 'accept-encoding': 'identity' });
   if (r.status === 404) return null;
   if (!r.ok) throw await fail('check', r);
-  return { size: Number(r.headers.get('content-length') ?? 0), type: r.headers.get('content-type') };
+  const type = r.headers.get('content-type'); const cl = r.headers.get('content-length');
+  if (cl !== null && /^\d+$/.test(cl)) return { size: Number(cl), type };
+  const g = await call('GET', key, undefined, { range: 'bytes=0-0' }, { 'accept-encoding': 'identity' });
+  await g.arrayBuffer().catch(() => null);
+  if (g.status === 404) return null;
+  if (g.status === 416) return { size: 0, type };                                       // empty object: no byte 0 to read
+  const total = /\/(\d+)\s*$/.exec(g.headers.get('content-range') ?? '');
+  if (g.status === 206 && total) return { size: Number(total[1]), type };
+  if (g.ok) { const len = g.headers.get('content-length'); if (len !== null && /^\d+$/.test(len)) return { size: Number(len), type }; }
+  throw new Error(`Storage check failed: the bucket did not say how big ${key} is (HEAD ${r.status}, ranged read ${g.status}).`);
 }
 export async function deleteObject(key: string): Promise<void> {
   const r = await call('DELETE', key);
