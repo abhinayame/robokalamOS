@@ -4,6 +4,7 @@ import { exec } from '../../db/pool.js';
 import { logger } from '../../lib/logger.js';
 import { sweepBucket } from './storage-move.js';
 import { syllabusAlerts } from '../attendance/classlog.js';
+import { runDriveBackup } from './drive-backup.js';
 
 /**
  * Housekeeping. Only removes things that have no business value: expired sign-in sessions, uploads nobody attached,
@@ -25,6 +26,8 @@ export async function runMaintenance() {
     unfinished_uploads: (await exec(`UPDATE files SET deleted_at = NOW(3) WHERE upload_status = 'pending' AND deleted_at IS NULL AND created_at < DATE_SUB(NOW(3), INTERVAL 1 DAY)`)).affectedRows,
     syllabus_alerts: await syllabusAlerts().catch((e) => { logger.warn({ err: e }, 'syllabus alerts failed'); return 0; }),
     bucket_objects_removed: await sweepBucket().catch((e) => { logger.warn({ err: e }, 'bucket clean-up failed'); return 0; }),
+    // Phase 47: copy new files to Google Drive once a day (skipped when not connected or the last good run was under 20 hours ago)
+    drive_backup: await runDriveBackup().then((x) => (x ? x.copied : 0)).catch(() => 0),
   };
   logger.info(r, 'maintenance finished');
   return r;
