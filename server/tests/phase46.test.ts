@@ -467,12 +467,16 @@ describe('Phase 46: reminder e-mails when a plan payment cannot be collected', (
     prevEnv = { ...(env as any) };
     Object.assign(env as any, { SAAS_RAZORPAY_WEBHOOK_SECRET: HOOK, SMTP_HOST: 'smtp.test.local', SMTP_FROM: 'billing@robokalam.test' });
     subId = `sub_dun${uniq()}`.slice(0, 30);
-    await exec(`UPDATE saas_plans SET rzp_plan_monthly = 'plan_dun_m' WHERE code = 'growth'`);
-    await exec(`UPDATE org_subscriptions SET plan_code = 'growth', status = 'active', rzp_subscription_id = $2, rzp_status = 'active', billing_email = 'accounts@school.test', manual = FALSE WHERE org_id = $1`, [w.orgId, subId]);
+    // Its own hidden plan (a copy of growth). Plans are shared by every test file running at the same time, so the real
+    // growth plan must not change here: phase44 checks that growth cannot be bought before it has a Razorpay plan id.
+    await exec(`INSERT INTO saas_plans (code, name, description, sort, price_monthly, price_yearly, rzp_plan_monthly, rzp_plan_yearly, max_staff_users, max_wa_numbers, max_contacts, max_campaign_messages, max_ai_answers, max_workflows, max_api_keys, public, active)
+      SELECT 'dun_test', 'Dunning test', description, 99, price_monthly, price_yearly, 'plan_dun_m', NULL, max_staff_users, max_wa_numbers, max_contacts, max_campaign_messages, max_ai_answers, max_workflows, max_api_keys, FALSE, TRUE FROM saas_plans WHERE code = 'growth'`);
+    await exec(`UPDATE org_subscriptions SET plan_code = 'dun_test', status = 'active', rzp_subscription_id = $2, rzp_status = 'active', billing_email = 'accounts@school.test', manual = FALSE WHERE org_id = $1`, [w.orgId, subId]);
   });
   afterAll(async () => {
     Object.assign(env as any, { SAAS_RAZORPAY_WEBHOOK_SECRET: prevEnv.SAAS_RAZORPAY_WEBHOOK_SECRET, SMTP_HOST: prevEnv.SMTP_HOST, SMTP_FROM: prevEnv.SMTP_FROM });
     await exec(`UPDATE org_subscriptions SET plan_code = 'enterprise', status = 'active', rzp_subscription_id = NULL, manual = FALSE WHERE org_id = $1`, [w.orgId]);
+    await exec(`DELETE FROM saas_plans WHERE code = 'dun_test'`);
   });
 
   it('e-mails the billing contact and owners once when Razorpay reports the payment pending, then a reminder after 3 days', async () => {
