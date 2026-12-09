@@ -126,7 +126,8 @@ export function PlatformHealth() {
           {h.storage && <div className="card card-pad"><h3 style={{ marginTop: 0 }}>File storage</h3>
             <p className="small" style={{ margin: 0 }}>{h.storage.bucket_configured ? <>Bucket set up{h.storage.provider ? <> on <b>{h.storage.provider}</b></> : null}. New uploads go to the bucket.</> : <>No bucket set up: files are kept in the database (set the STORAGE_R2_* / STORAGE_S3_* settings to use Cloudflare R2).</>}</p>
             <p className="small muted" style={{ margin: '6px 0 0' }}>In the database: {h.storage.files_in_database} files and {h.storage.media_in_database} WhatsApp media ({(h.storage.bytes_in_database / 1048576).toFixed(1)} MB). In the bucket: {h.storage.files_in_bucket} files, {h.storage.media_in_bucket} media.
-              {h.storage.bucket_configured && (h.storage.files_in_database + h.storage.media_in_database) > 0 && <> Run <code>npm run storage:move:prod</code> on the server to copy the rest (each copy is checked before the database copy is cleared).</>}</p>
+              </p>
+            {h.storage.bucket_configured && (h.storage.files_in_database + h.storage.media_in_database) > 0 && <MoveToBucket count={h.storage.files_in_database + h.storage.media_in_database} onDone={() => q.reload()} />}
             <StorageCheck /></div>}
           {h.auth_cache && <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Sign-in cache</h3>
             <p className="small" style={{ margin: 0 }}>{h.auth_cache.ttl_seconds ? <>Each signed-in caller is remembered for {h.auth_cache.ttl_seconds} seconds on this server ({h.auth_cache.entries} now). Sign-out, password and role changes drop it at once.</> : <>Off: every request checks the database (AUTH_CACHE_SECONDS=0).</>}</p>
@@ -148,5 +149,25 @@ function StorageCheck() {
       <p className="small" style={{ margin: '0 0 6px' }}><Badge tone={r.ok ? 'ok' : 'bad'}>{r.ok ? 'All checks passed' : 'Needs attention'}</Badge>{r.bucket && <> bucket <code>{r.bucket}</code></>}{r.endpoint_host && <> at <code>{r.endpoint_host}</code></>}</p>
       <table className="t"><tbody>{r.steps.map((s: any) => <tr key={s.step}><td style={{ width: 24 }}>{s.ok ? '✓' : '✗'}</td><td className="small"><b>{s.step}</b><div className="muted">{s.detail}</div></td><td className="right small muted">{s.ms ? `${s.ms} ms` : ''}</td></tr>)}</tbody></table>
     </div>}
+  </div>;
+}
+
+/** Phase 46: copy files kept in the database to the bucket, from inside the running app. Each copy is read back and checked first. */
+function MoveToBucket({ count, onDone }: { count: number; onDone: () => void }) {
+  const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(''); const [bad, setBad] = useState(false);
+  const go = async () => {
+    setBusy(true); setMsg(''); setBad(false);
+    try {
+      const r = (await api.post('/api/platform/storage/move', { max: 200 })).data;
+      const left = r.left.files_in_database + r.left.media_in_database;
+      setBad(r.failed > 0);
+      setMsg(`Moved ${r.moved} file${r.moved === 1 ? '' : 's'} (${(r.bytes / 1048576).toFixed(1)} MB).${r.failed ? ` ${r.failed} could not be moved and stay safely in the database; press again to retry.` : ''}${left ? ` ${left} still in the database: press again to continue.` : ' Everything is in the bucket now.'}`);
+      onDone();
+    } catch (e: any) { setBad(true); setMsg(e?.message ?? 'The move failed. Nothing was cleared.'); } finally { setBusy(false); }
+  };
+  return <div style={{ marginTop: 10 }}>
+    <button className="btn sm primary" disabled={busy} onClick={() => void go()}>{busy ? 'Moving…' : `Move ${count} file${count === 1 ? '' : 's'} to the bucket`}</button>
+    <span className="small muted" style={{ marginLeft: 8 }}>Each copy is read back and checked before the database copy is cleared. Up to 200 per press.</span>
+    {msg && <p className="small" style={{ margin: '6px 0 0', color: bad ? 'var(--bad)' : 'var(--ok)' }}>{msg}</p>}
   </div>;
 }
