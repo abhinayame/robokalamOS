@@ -23,7 +23,7 @@ import { coverage, syllabusAlerts } from '../src/modules/attendance/classlog.js'
  */
 const ACCESS = 'AKIDTESTSTORE0001'; const SECRET = 'test-secret-key-for-the-fake-bucket-0001';
 const objects = new Map<string, { body: Buffer; type: string }>(); const seen: string[] = [];
-let bucketUrl = ''; let server: http.Server; let corsAllow: string | null = null;
+let bucketUrl = ''; let server: http.Server; let corsAllow: string | null = null; let headNoLength = false;
 function verify(req: http.IncomingMessage, body: Buffer): boolean {
   const u = new URL(req.url!, 'http://x'); const q: Record<string, string> = {}; u.searchParams.forEach((v, k) => { q[k] = v; });
   const path = u.pathname.split('/').map((s) => encodeURIComponent(decodeURIComponent(s)).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
@@ -67,10 +67,10 @@ beforeAll(async () => {
       if (req.method === 'PUT') { objects.set(key, { body, type: String(req.headers['content-type'] ?? '') }); res.writeHead(200); return res.end(); }
       if (req.method === 'DELETE') { objects.delete(key); res.writeHead(204); return res.end(); }
       if (!o) { res.writeHead(404); return res.end(); }
-      if (req.method === 'HEAD') { res.writeHead(200, { 'content-length': o.body.length, 'content-type': o.type }); return res.end(); }
+      if (req.method === 'HEAD') { res.writeHead(200, headNoLength ? { 'content-type': o.type, 'content-encoding': 'gzip' } : { 'content-length': o.body.length, 'content-type': o.type }); return res.end(); }
       const r = /bytes=(\d+)-(\d+)/.exec(String(req.headers.range ?? ''));
       const part = r ? o.body.subarray(+r[1], +r[2] + 1) : o.body;
-      res.writeHead(r ? 206 : 200, { 'content-type': o.type }); res.end(part);
+      res.writeHead(r ? 206 : 200, { 'content-type': o.type, ...(r ? { 'content-range': `bytes ${r[1]}-${Math.min(+r[2], o.body.length - 1)}/${o.body.length}` } : {}) }); res.end(part);
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -175,7 +175,7 @@ describe('Phase 46: file storage in an S3-compatible bucket', () => {
     // The dashboard shows the S3 API address with the bucket on the end; pasting it as the endpoint must still work.
     Object.assign(env as any, { STORAGE_R2_ACCOUNT_ID: undefined, STORAGE_R2_JURISDICTION: 'default', STORAGE_S3_ENDPOINT: `https://${acct}.r2.cloudflarestorage.com/robokalam-files/` });
     expect(storeConfig()?.endpoint).toBe(`https://${acct}.r2.cloudflarestorage.com`);
-    const link = new URL((presignFor('GET', 'org/files/x')));
+    const link = new URL((presignFor('GET', 'org/files/x', 60)));
     expect(link.host).toBe(`${acct}.r2.cloudflarestorage.com`); expect(link.pathname).toBe('/robokalam-files/org/files/x');
     expect(link.searchParams.get('X-Amz-Credential')).toContain('/auto/s3/aws4_request');
     useBucket(false); expect(storeConfig()).toBeNull();
@@ -193,6 +193,9 @@ describe('Phase 46: file storage in an S3-compatible bucket', () => {
     // Super admin only, over HTTP too.
     const sa = await client(w.superToken).post('/api/platform/storage/check').send({}); expect(sa.status).toBe(200); expect(sa.body.data.ok).toBe(true);
     expect((await request(app).post('/api/platform/storage/check').set('Authorization', `Bearer ${token}`).send({})).status).toBe(403);
+    // Cloudflare can leave the size out of a compressed reply; the size then comes from a one-byte ranged read, and the check still passes.
+    headNoLength = true; r = await storageCheck(); headNoLength = false;
+    expect(r.ok).toBe(true); expect(objects.size).toBe(before);
     (env as any).STORAGE_S3_SECRET_ACCESS_KEY = 'not-the-right-secret-key-000000000';
     r = await storageCheck(); expect(r.ok).toBe(false); expect(r.steps[0].detail).toMatch(/access key or secret is wrong/);
     useBucket(false); r = await storageCheck(); expect(r.steps[0].step).toBe('Settings'); expect(r.ok).toBe(false);

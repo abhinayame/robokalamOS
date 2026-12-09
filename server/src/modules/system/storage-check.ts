@@ -38,7 +38,9 @@ export async function storageCheck() {
   await step('Signed upload link', async () => {
     const r = await fetch(presign('PUT', viaLink, 60, { contentType: 'text/plain' }), { method: 'PUT', body: new Uint8Array(body), headers: { 'content-type': 'text/plain' }, signal: AbortSignal.timeout(20_000) });
     if (!r.ok) throw new Error(`Storage signed upload failed (${r.status}) ${(await r.text().catch(() => '')).slice(0, 200)}`);
-    const h = await headObject(viaLink); if (!h || h.size !== body.length) throw new Error('The upload said it worked but the file is not there.');
+    const h = await headObject(viaLink);
+    if (!h) throw new Error('The upload said it worked, but the bucket says the file is not there.');
+    if (h.size !== body.length) throw new Error(`The upload said it worked, but the bucket reports ${h.size} bytes instead of ${body.length}.`);
     return 'Browsers can upload videos straight to the bucket.';
   });
   await step(`Uploads allowed from ${origin} (CORS)`, async () => {
@@ -61,7 +63,8 @@ export async function storageCheck() {
 
 /** Turn the bucket's error into a next step. */
 function hint(m: string): string {
-  if (/\(403\)|SignatureDoesNotMatch|InvalidAccessKeyId|AccessDenied|Unauthorized/i.test(m)) return `${m.slice(0, 200)} → The access key or secret is wrong, or the token cannot use this bucket. Make an R2 API token with "Object Read & Write" for this bucket and copy both keys again.`;
+  if (/AccessDenied/i.test(m)) return `${m.slice(0, 200)} → The keys work, but this token is not allowed to use the bucket. Give the R2 API token "Object Read & Write" and make sure this bucket is in its list (and that STORAGE_S3_BUCKET is the exact bucket name).`;
+  if (/\(403\)|SignatureDoesNotMatch|InvalidAccessKeyId|Unauthorized/i.test(m)) return `${m.slice(0, 200)} → The access key or secret is wrong, or the token cannot use this bucket. Make an R2 API token with "Object Read & Write" for this bucket and copy both keys again.`;
   if (/NoSuchBucket|\(404\)/i.test(m)) return `${m.slice(0, 200)} → No bucket with that name here. Check STORAGE_S3_BUCKET and that the account ID / jurisdiction match the bucket.`;
   if (/ENOTFOUND|EAI_AGAIN|fetch failed|timeout|aborted/i.test(m)) return `${m.slice(0, 200)} → The server cannot reach the bucket address. Check the account ID or endpoint, and that the server can make outgoing HTTPS requests.`;
   return m.slice(0, 300);
