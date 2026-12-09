@@ -6,6 +6,9 @@ import request from 'supertest';
 import { env } from '../src/config/env.js';
 import { exec, query, queryOne } from '../src/db/pool.js';
 import { readFileSync } from 'node:fs';
+import crypto from 'node:crypto';
+import { authCacheStats } from '../src/lib/auth-cache.js';
+import { runDunningOnce } from '../src/modules/billing/dunning.js';
 import { schoolYear } from '../src/modules/learners/grades.js';
 import { amzDate, sign } from '../src/lib/objstore.js';
 import { moveToBucket, storageStatus, sweepBucket } from '../src/modules/system/storage-move.js';
@@ -358,5 +361,86 @@ describe('Phase 46: class log — what was taught in each class', () => {
     const staff = (await w.admin.get(`/api/class-log/learners/${kidIn.id}`)).body.data;
     expect(staff.find((x: any) => x.session_id === s3)).toMatchObject({ my_status: 'present', topics: ['Obstacle robot'] });
     expect(staff.some((x: any) => x.staff_note === 'Two kits short of gears.')).toBe(true);
+  });
+});
+
+describe('Phase 46: a short cache for signing in each request', () => {
+  it('reuses the caller for a few seconds, and drops it at once on sign-out, password change, disabling and role changes', async () => {
+    const t = await login(w.teachers.t2.email); const c = client(t);
+    expect((await c.get('/api/auth/me')).status).toBe(200);
+    const before = authCacheStats().hits;
+    expect((await c.get('/api/auth/me')).status).toBe(200);
+    expect(authCacheStats().hits).toBe(before + 1);
+    // Disabled by an admin: the next request is refused, even though it was cached a moment ago.
+    expect((await w.admin.patch(`/api/users/${w.teachers.t2.id}`, { status: 'disabled' })).status).toBe(200);
+    expect((await c.get('/api/auth/me')).status).toBe(401);
+    await w.admin.patch(`/api/users/${w.teachers.t2.id}`, { status: 'active' });
+    // Role change: a fresh sign-in, then roles change and the cached permissions are dropped.
+    const c2 = client(await login(w.teachers.t2.email));
+    expect((await c2.get('/api/learners?page_size=1')).status).toBe(200);
+    await w.admin.put(`/api/users/${w.teachers.t2.id}/roles`, { roles: [{ role: 'accountant' }] });
+    const me = (await c2.get('/api/auth/me')).body.data;
+    expect(JSON.stringify(me)).toMatch(/accountant/);
+    await w.admin.put(`/api/users/${w.teachers.t2.id}/roles`, { roles: [{ role: 'teacher' }] });
+    // Sign-out with the access token: the same token stops working at once.
+    const c3token = await login(w.teachers.t2.email); const c3 = client(c3token);
+    expect((await c3.get('/api/auth/me')).status).toBe(200);
+    await c3.post('/api/auth/logout');
+    expect((await c3.get('/api/auth/me')).status).toBe(401);
+  });
+
+  it('can be turned off', async () => {
+    const prev = (env as any).AUTH_CACHE_SECONDS; (env as any).AUTH_CACHE_SECONDS = 0;
+    try {
+      const c = client(await login(w.adminEmail)); const h = authCacheStats().hits;
+      await c.get('/api/auth/me'); await c.get('/api/auth/me');
+      expect(authCacheStats().hits).toBe(h);
+    } finally { (env as any).AUTH_CACHE_SECONDS = prev; }
+  });
+});
+
+describe('Phase 46: reminder e-mails when a plan payment cannot be collected', () => {
+  const HOOK = 'dunning-hook-secret-0001'; let subId = ''; let prevEnv: any;
+  const hook = (event: string, status: string) => { const raw = JSON.stringify({ event, payload: { subscription: { entity: { id: subId, status, plan_id: 'plan_dun_m', current_end: Math.floor(Date.now() / 1000) + 86400 * 20 } } } });
+    return request(app).post('/api/webhooks/billing/razorpay').set('Content-Type', 'application/json').set('x-razorpay-signature', crypto.createHmac('sha256', HOOK).update(raw).digest('hex')).send(raw); };
+  const mails = () => query(`SELECT subject, to_email FROM email_outbox WHERE org_id = $1 AND subject IN ('We could not collect your plan payment','Reminder: your plan payment is still due','Your plan is paused: payment could not be collected','Last reminder: your plan is still paused','Your plan payment went through') ORDER BY created_at, subject`, [w.orgId]);
+  beforeAll(async () => {
+    prevEnv = { ...(env as any) };
+    Object.assign(env as any, { SAAS_RAZORPAY_WEBHOOK_SECRET: HOOK, SMTP_HOST: 'smtp.test.local', SMTP_FROM: 'billing@robokalam.test' });
+    subId = `sub_dun${uniq()}`.slice(0, 30);
+    await exec(`UPDATE saas_plans SET rzp_plan_monthly = 'plan_dun_m' WHERE code = 'growth'`);
+    await exec(`UPDATE org_subscriptions SET plan_code = 'growth', status = 'active', rzp_subscription_id = $2, rzp_status = 'active', billing_email = 'accounts@school.test', manual = FALSE WHERE org_id = $1`, [w.orgId, subId]);
+  });
+  afterAll(async () => {
+    Object.assign(env as any, { SAAS_RAZORPAY_WEBHOOK_SECRET: prevEnv.SAAS_RAZORPAY_WEBHOOK_SECRET, SMTP_HOST: prevEnv.SMTP_HOST, SMTP_FROM: prevEnv.SMTP_FROM });
+    await exec(`UPDATE org_subscriptions SET plan_code = 'enterprise', status = 'active', rzp_subscription_id = NULL, manual = FALSE WHERE org_id = $1`, [w.orgId]);
+  });
+
+  it('e-mails the billing contact and owners once when Razorpay reports the payment pending, then a reminder after 3 days', async () => {
+    expect((await hook('subscription.pending', 'pending')).body.data).toBe('past_due');
+    let m = await mails();
+    expect(m.filter((x: any) => x.subject === 'We could not collect your plan payment').map((x: any) => x.to_email).sort()).toEqual(expect.arrayContaining(['accounts@school.test', w.adminEmail.toLowerCase()]));
+    const n = m.length;
+    await hook('subscription.pending', 'pending'); await runDunningOnce(w.orgId);
+    expect((await mails()).length).toBe(n);                                 // never twice
+    await exec(`UPDATE org_subscriptions SET dunning_started_at = DATE_SUB(dunning_started_at, INTERVAL 4 DAY) WHERE org_id = $1`, [w.orgId]);
+    await exec(`UPDATE saas_dunning SET episode = DATE_SUB(episode, INTERVAL 4 DAY) WHERE org_id = $1`, [w.orgId]);
+    await runDunningOnce(w.orgId);
+    m = await mails();
+    expect(m.some((x: any) => x.subject === 'Reminder: your plan payment is still due')).toBe(true);
+  });
+
+  it('tells them when the plan is paused, once more a week later, and when Razorpay confirms payment again', async () => {
+    expect((await hook('subscription.halted', 'halted')).body.data).toBe('halted');
+    expect((await mails()).some((x: any) => x.subject === 'Your plan is paused: payment could not be collected')).toBe(true);
+    await exec(`UPDATE org_subscriptions SET halted_at = DATE_SUB(halted_at, INTERVAL 8 DAY) WHERE org_id = $1`, [w.orgId]);
+    await runDunningOnce(w.orgId);
+    expect((await mails()).some((x: any) => x.subject === 'Last reminder: your plan is still paused')).toBe(true);
+    // A plain status change from our side never says "payment went through"; only Razorpay's active status does.
+    expect((await mails()).some((x: any) => x.subject === 'Your plan payment went through')).toBe(false);
+    expect((await hook('subscription.activated', 'active')).body.data).toBe('active');
+    expect((await mails()).some((x: any) => x.subject === 'Your plan payment went through')).toBe(true);
+    expect(await queryOne(`SELECT dunning_started_at, halted_at FROM org_subscriptions WHERE org_id = $1`, [w.orgId])).toMatchObject({ dunning_started_at: null, halted_at: null });
+    expect((await query(`SELECT step FROM saas_dunning WHERE org_id = $1 ORDER BY sent_at`, [w.orgId])).map((r: any) => r.step)).toEqual(['failed', 'reminder', 'halted', 'final', 'recovered']);
   });
 });

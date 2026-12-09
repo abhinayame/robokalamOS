@@ -115,6 +115,7 @@ opsRouter.get('/health', wrap(async (_req, res) => {
     prometheus: { enabled: !!env.METRICS_TOKEN, path: '/metrics' },
     process: { uptime_s: Math.round(process.uptime()), rss_mb: Math.round(process.memoryUsage().rss / 1048576), node: process.version },
     storage: await (await import('./storage-move.js')).storageStatus(),                     // Phase 46: files in the database vs the bucket
+    auth_cache: (await import('../../lib/auth-cache.js')).authCacheStats(),                    // Phase 46: sign-in cache hits on this server
   });
 }));
 opsRouter.post('/health/check', wrap(async (_req, res) => ok(res, await runAlertsOnce())));

@@ -4,6 +4,7 @@ import { query, queryOne } from '../db/pool.js';
 import { forbidden, unauthorized, badRequest } from '../lib/errors.js';
 import { verifyAccess } from '../lib/security.js';
 import { uuid } from '../lib/http.js';
+import { authCacheGet, authCacheSet } from '../lib/auth-cache.js';
 
 export interface Access {
   orgWide: boolean;      // sees everything in the organization
@@ -47,6 +48,15 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     if (!t) throw unauthorized();
     const claims = verifyAccess(t.token);
     if (!claims) throw unauthorized('Your session has expired. Please sign in again.');
+
+    // Phase 46: the caller is remembered for a few seconds (see lib/auth-cache.ts for what drops it at once).
+    const cached = authCacheGet<AuthUser>(claims.sid, claims.sub);
+    if (cached) {
+      req.user = cached;
+      if (cached.userOrgId) req.orgId = cached.userOrgId;
+      else await pickOrg(req);
+      return next();
+    }
 
     const session = await queryOne(
       `SELECT 1 FROM auth_sessions WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > NOW(3)`,
@@ -107,19 +117,23 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
       permissions: new Set(permRows.map((p) => p.code)), access, sessionId: claims.sid,
     };
 
+    authCacheSet(claims.sid, u.id, u.org_id, req.user);
+
     // Resolve tenant: normal users are pinned to their own org; super admins pick one explicitly.
     if (u.org_id) req.orgId = u.org_id;
-    else {
-      const hdr = req.get('x-org-id');
-      if (hdr) {
-        if (!uuid.safeParse(hdr).success) throw badRequest('Invalid organization id.');
-        const org = await queryOne(`SELECT id FROM organizations WHERE id = $1 AND deleted_at IS NULL`, [hdr]);
-        if (!org) throw badRequest('Unknown organization.');
-        req.orgId = hdr;
-      }
-    }
+    else await pickOrg(req);
     next();
   } catch (e) { next(e); }
+}
+
+/** A super admin works inside the organization named by the X-Org-Id header (checked on every request; never cached). */
+async function pickOrg(req: Request) {
+  const hdr = req.get('x-org-id');
+  if (!hdr) return;
+  if (!uuid.safeParse(hdr).success) throw badRequest('Invalid organization id.');
+  const org = await queryOne(`SELECT id FROM organizations WHERE id = $1 AND deleted_at IS NULL`, [hdr]);
+  if (!org) throw badRequest('Unknown organization.');
+  req.orgId = hdr;
 }
 
 export const requirePerm = (...perms: string[]) => (req: Request, _res: Response, next: NextFunction) => {

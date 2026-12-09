@@ -127,6 +127,9 @@ export function PlatformHealth() {
             <p className="small" style={{ margin: 0 }}>{h.storage.bucket_configured ? <>Bucket connected. New uploads go to the bucket.</> : <>No bucket set up: files are kept in the database (set the STORAGE_S3_* settings to move them).</>}</p>
             <p className="small muted" style={{ margin: '6px 0 0' }}>In the database: {h.storage.files_in_database} files and {h.storage.media_in_database} WhatsApp media ({(h.storage.bytes_in_database / 1048576).toFixed(1)} MB). In the bucket: {h.storage.files_in_bucket} files, {h.storage.media_in_bucket} media.
               {h.storage.bucket_configured && (h.storage.files_in_database + h.storage.media_in_database) > 0 && <> Run <code>npm run storage:move:prod</code> on the server to copy the rest (each copy is checked before the database copy is cleared).</>}</p></div>}
+          {h.auth_cache && <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Sign-in cache</h3>
+            <p className="small" style={{ margin: 0 }}>{h.auth_cache.ttl_seconds ? <>Each signed-in caller is remembered for {h.auth_cache.ttl_seconds} seconds on this server ({h.auth_cache.entries} now). Sign-out, password and role changes drop it at once.</> : <>Off: every request checks the database (AUTH_CACHE_SECONDS=0).</>}</p>
+            <p className="small muted" style={{ margin: '6px 0 0' }}>Since start: {h.auth_cache.hits} requests served from the cache, {h.auth_cache.misses} looked up.</p></div>}
       </div>
     </>}</Async>
   </>;

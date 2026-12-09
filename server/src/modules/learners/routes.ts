@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { Params, exec, newId, query, queryOne, tx, type Db } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
+import { forgetAllAuth } from '../../lib/auth-cache.js';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors.js';
 import { ok, paging, parse, uuid, wrap } from '../../lib/http.js';
 import { nextLearnerCode } from '../../lib/codes.js';
@@ -358,6 +359,7 @@ router.delete('/:id/parents/:parentId', requirePerm('parent:manage'), wrap(async
     await recordActivity(db, { orgId, learnerId: id, type: 'parent.unlinked', title: 'Parent unlinked', actorUserId: req.user!.id });
     await audit({ orgId, actor: req.user, action: 'learner.parent_unlinked', entityType: 'learner', entityId: id, previous: { parent_id: parentId }, req }, db);
   });
+  forgetAllAuth();                                       // that parent's login must stop seeing this child at once
   ok(res, await getLearner360(req, id));
 }));
 
