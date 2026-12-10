@@ -210,7 +210,7 @@ describe('F4 sign in with a WhatsApp code', () => {
   });
   afterAll(() => setProvider(null));
   const ask = (m: string) => request(app).post('/api/auth/wa-code/request').send({ mobile: m });
-  const verify = (m: string, code: string) => request(app).post('/api/auth/wa-code/verify').send({ mobile: m, code });
+  const verify = (m: string, code: string) => request(app).post('/api/auth/wa-code/verify').set('X-Token-Delivery', 'body').send({ mobile: m, code });
   it('is off until an admin names the AUTHENTICATION template', async () => {
     expect((await ask(`+91${pm}`)).body.data.sent).toBe(true);           // same answer, but nothing is sent
     expect(tpl).toHaveLength(0);

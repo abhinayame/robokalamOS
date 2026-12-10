@@ -2,6 +2,7 @@ import json
 # Generates the Postman collection + environment (kept as a script so the JSON stays reviewable/regenerable).
 def req(name, method, path, body=None, tests=None, pre=None, auth=True, org=True, desc=None, token_var='AUTH_TOKEN'):
     headers = [{"key": "Content-Type", "value": "application/json"}]
+    if path == "/api/auth/login": headers.append({"key": "X-Token-Delivery", "value": "body", "description": "Return the access token in the JSON body (the browser app uses cookies instead)"})
     if org: headers.append({"key": "X-Org-Id", "value": "{{ORG_ID}}", "disabled": True, "description": "Only needed when signed in as the platform super admin"})
     item = {"name": name, "request": {"method": method, "header": headers, "url": {"raw": "{{BASE_URL}}" + path, "host": ["{{BASE_URL}}"], "path": [p for p in path.split("?")[0].split("/") if p], "query": [{"key": k, "value": v} for k, v in (kv.split("=", 1) for kv in path.split("?")[1].split("&"))] if "?" in path else []}}}
     if desc: item["request"]["description"] = desc
