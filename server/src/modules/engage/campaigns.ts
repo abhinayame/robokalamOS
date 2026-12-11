@@ -16,6 +16,7 @@ import { toE164 } from './contacts.js';
 import { sendRaw, type Result } from './providers.js';
 import { beat } from '../system/ops.js';
 import { assertWithin } from '../billing/plans.js';
+import { countryOf, CURRENCIES, loadMarkets, PricingError, pricingPageUrl, rateSource, syncMetaRates } from './pricing.js';
 
 /**
  * Phase 40: campaigns v2. Any contact (wa_contacts), chosen by a saved segment or rules, is sent an approved template from one of the
@@ -170,8 +171,8 @@ campaignsRouter.delete('/segments/:id', manage, wrap(async (req, res) => {
 }));
 
 // ------------------------------------------------------------------ rate card and cost estimates
-const MARKETS: [string, string][] = [['971', 'AE'], ['966', 'SA'], ['965', 'KW'], ['974', 'QA'], ['968', 'OM'], ['973', 'BH'], ['880', 'BD'], ['977', 'NP'], ['94', 'LK'], ['92', 'PK'], ['91', 'IN'], ['65', 'SG'], ['60', 'MY'], ['62', 'ID'], ['44', 'GB'], ['61', 'AU'], ['27', 'ZA'], ['55', 'BR'], ['52', 'MX'], ['49', 'DE'], ['33', 'FR'], ['1', 'US']];
-export const marketOf = (phone: string) => MARKETS.find(([p]) => phone.replace(/^\+/, '').startsWith(p))?.[1] ?? '*';
+/** The country of a number, from Meta's calling-code table once its rate card has been read (Phase 50), else a built-in list. */
+export const marketOf = countryOf;
 const CATS = ['MARKETING', 'UTILITY', 'AUTHENTICATION'] as const;
 /** The rate in force today for each market and category. */
 async function ratesNow(orgId: string) {
@@ -183,7 +184,7 @@ async function ratesNow(orgId: string) {
 export async function estimateCost(orgId: string, phones: string[], category: string | null) {
   const cat = String(category ?? '').toUpperCase();
   if (!(CATS as readonly string[]).includes(cat)) return { amount: null, currency: null, by_market: [], missing: [], category: null, note: 'The template has no category from Meta yet. Sync templates first.' };
-  const rates = await ratesNow(orgId); const by = new Map<string, number>(); for (const p of phones) { const mk = marketOf(p); by.set(mk, (by.get(mk) ?? 0) + 1); }
+  await loadMarkets(); const rates = await ratesNow(orgId); const by = new Map<string, number>(); for (const p of phones) { const mk = marketOf(p); by.set(mk, (by.get(mk) ?? 0) + 1); }
   const out: { market: string; people: number; rate: number | null; currency: string | null; amount: number | null }[] = []; const missing: string[] = []; const currencies = new Set<string>();
   for (const [mk, n] of by) {
     const r = rates.get(`${mk}|${cat}`) ?? rates.get(`*|${cat}`);
@@ -192,10 +193,39 @@ export async function estimateCost(orgId: string, phones: string[], category: st
   }
   const single = currencies.size === 1 ? [...currencies][0] : null;
   return { amount: missing.length || !single ? null : Math.round(out.reduce((a, x) => a + (x.amount ?? 0), 0) * 100) / 100, currency: single, by_market: out.sort((a, b) => b.people - a.people), missing, category: cat,
-    note: missing.length ? `No rate entered for ${missing.join(', ')} (${cat}). Add it in Rate card.` : currencies.size > 1 ? 'Rates are in more than one currency; see the breakdown.' : 'An estimate from your rate card. Meta bills you directly for delivered messages.' };
+    note: missing.length ? `No rate entered for ${missing.join(', ')} (${cat}). Add it in Rate card.` : currencies.size > 1 ? 'Rates are in more than one currency; see the breakdown.' : 'An estimate from your rate card (Meta\'s list rates). Meta bills you directly, only for delivered messages.' };
 }
+// Phase 50: Meta's published rate card. The page link is shown wherever costs are; an update reads the rate card from it.
+campaignsRouter.get('/pricing', read, wrap(async (req, res) => {
+  const orgId = orgIdOf(req); await loadMarkets();
+  const today = (await queryOne(`SELECT COUNT(*) AS n, SUM(source = 'meta') AS meta FROM wa_rate_cards WHERE org_id = $1`, [orgId]))!;
+  const manualNewer = await query(`SELECT m.market, m.category, m.price, m.currency, m.effective_from FROM wa_rate_cards m WHERE m.org_id = $1 AND m.source = 'manual' AND m.effective_from <= CURDATE()
+      AND m.effective_from >= COALESCE((SELECT MAX(x.effective_from) FROM wa_rate_cards x WHERE x.org_id = m.org_id AND x.market = m.market AND x.category = m.category AND x.source = 'meta' AND x.effective_from <= CURDATE()), '1000-01-01')
+      AND EXISTS (SELECT 1 FROM wa_rate_cards y WHERE y.org_id = m.org_id AND y.source = 'meta') ORDER BY m.market, m.category`, [orgId]);
+  const countries = await query(`SELECT country, country_name AS name, meta_market FROM wa_pricing_markets ORDER BY country_name`);
+  ok(res, { page_url: pricingPageUrl(), currencies: CURRENCIES, source: await rateSource(orgId), rates: Number(today.n), from_meta: Number(today.meta ?? 0), manual_overrides: manualNewer, countries });
+}));
+campaignsRouter.post('/pricing/sync', admin, limit('meta rate card', 10), wrap(async (req, res) => {
+  const b = parse(z.object({ currency: z.enum(CURRENCIES).default('INR'), auto_update: z.boolean().optional() }), req.body); const orgId = orgIdOf(req);
+  let out; try { out = await syncMetaRates(orgId, b.currency, req.user!.id); } catch (e) { if (e instanceof PricingError) throw badRequest(e.message, 'META_PRICING'); throw e; }
+  if (b.auto_update != null) await exec(`UPDATE wa_rate_sources SET auto_update = $2 WHERE org_id = $1`, [orgId, b.auto_update ? 1 : 0]);
+  await audit({ orgId, actor: req.user, action: 'engage.rate_card_synced', entityType: 'wa_rate_source', entityId: orgId, next: { currency: out.currency, effective_from: out.effective_from, next_effective_from: out.next_effective_from, rows: out.rows }, req });
+  ok(res, out);
+}));
+campaignsRouter.put('/pricing/settings', admin, wrap(async (req, res) => {
+  const b = parse(z.object({ auto_update: z.boolean() }), req.body); const orgId = orgIdOf(req);
+  await exec(`INSERT INTO wa_rate_sources (org_id, auto_update, updated_by) VALUES ($1,$2,$3) ON DUPLICATE KEY UPDATE auto_update = VALUES(auto_update)`, [orgId, b.auto_update ? 1 : 0, req.user!.id]);
+  ok(res, await rateSource(orgId));
+}));
+/** Cost calculator: how much a template message to this many people in a country costs at today's rate. */
+campaignsRouter.get('/pricing/calc', read, wrap(async (req, res) => {
+  const q = parse(z.object({ country: z.string().trim().toUpperCase().regex(/^([A-Z]{2}|\*)$/).default('IN'), category: z.enum(CATS).default('MARKETING'), people: z.coerce.number().int().min(1).max(10_000_000).default(1000) }), req.query);
+  const rates = await ratesNow(orgIdOf(req)); const r = rates.get(`${q.country}|${q.category}`) ?? rates.get(`*|${q.category}`);
+  const row: any = r ? await queryOne(`SELECT effective_from, note, source FROM wa_rate_cards WHERE org_id = $1 AND market IN ($2, '*') AND category = $3 AND price = $4 AND effective_from <= CURDATE() ORDER BY market = '*', effective_from DESC LIMIT 1`, [orgIdOf(req), q.country, q.category, r.price]) : null;
+  ok(res, { ...q, rate: r?.price ?? null, currency: r?.currency ?? null, amount: r ? Math.round(r.price * q.people * 100) / 100 : null, effective_from: row?.effective_from ?? null, source: row?.source ?? null, note: row?.note ?? null });
+}));
 campaignsRouter.get('/rate-cards', read, wrap(async (req, res) => {
-  ok(res, await query(`SELECT r.id, r.market, r.category, r.price, r.currency, r.effective_from, r.note, r.updated_at, u.full_name AS updated_by_name FROM wa_rate_cards r LEFT JOIN users u ON u.id = r.updated_by WHERE r.org_id = $1 ORDER BY r.market = '*', r.market, r.category, r.effective_from DESC`, [orgIdOf(req)]));
+  ok(res, await query(`SELECT r.id, r.market, r.category, r.price, r.currency, r.effective_from, r.note, r.source, r.updated_at, u.full_name AS updated_by_name FROM wa_rate_cards r LEFT JOIN users u ON u.id = r.updated_by WHERE r.org_id = $1 ORDER BY r.market = '*', r.market, r.category, r.effective_from DESC`, [orgIdOf(req)]));
 }));
 const rateBody = z.object({ market: z.string().trim().toUpperCase().regex(/^([A-Z]{2}|\*)$/, 'Use a two-letter country code, or * for all other countries.'), category: z.enum(CATS),
   price: z.number().min(0).max(1000), currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Use a currency code like INR or USD.'), effective_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().trim().max(200).nullish() });
