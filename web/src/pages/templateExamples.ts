@@ -5,7 +5,7 @@
  * Values in {{n}} (names, dates, amounts) are filled in from real records when a message is sent; the samples are only for Meta's review.
  */
 export type ExampleButton = { type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER'; text: string; url?: string; phone_number?: string };
-export type ExampleGroup = 'admissions' | 'classes' | 'fees' | 'events' | 'growth' | 'security';
+export type ExampleGroup = 'admissions' | 'classes' | 'fees' | 'events' | 'growth' | 'schools' | 'security';
 export interface TemplateExample {
   key: string; title: string; when: string;
   name: string; language: string; category: 'UTILITY' | 'MARKETING' | 'AUTHENTICATION';
@@ -210,6 +210,38 @@ export const TEMPLATE_EXAMPLES: TemplateExample[] = [
     body: 'Hi {{1}}, come and see the robots our students have built at the Robokalam open house on {{2}}.\n\nEntry is free and friends are welcome. Reply to tell us how many will come.',
     examples: ['Ravi', 'Sunday, 22 June, 11 AM to 2 PM'], footer: 'Reply STOP to stop these messages', buttons: [{ type: 'QUICK_REPLY', text: 'We will come' }, { type: 'QUICK_REPLY', text: 'Stop' }] },
 
+  // schools: workshops in schools, for principals and school heads
+  { key: 'school_workshop_invite', title: 'Invite a school to the robotics workshop', when: 'First message to a principal or school head (add your workshop poster as the photo)', group: 'schools',
+    name: 'school_workshop_invite', language: 'en', category: 'MARKETING', header: { kind: 'IMAGE' },
+    body: 'Dear {{1}},\n\nGreetings from Robokalam Technologies. We would like to conduct a one-day, hands-on School Robotics Workshop for the students of {{2}}.\n\nStudents learn the basics of robot electronics, motors and sensors, build a working robot model with their own hands, and take part in a robot competition at the end of the day. Every participant gets a certificate and the winners get certificates of merit.\n\nWould you like the full details for your school?',
+    examples: ['Mrs. Lakshmi Reddy', 'Abhyas High School'], footer: 'Reply STOP to opt out',
+    buttons: [{ type: 'QUICK_REPLY', text: 'Interested' }, { type: 'QUICK_REPLY', text: 'Send workshop details' }, { type: 'QUICK_REPLY', text: 'Not now' }] },
+  { key: 'school_workshop_followup', title: 'Follow up with a school', when: 'A few days later, to principals who read the invite but did not reply (campaign report → Follow up)', group: 'schools',
+    name: 'school_workshop_followup', language: 'en', category: 'MARKETING', header: { kind: 'NONE' },
+    body: 'Dear {{1}}, a gentle follow-up on our one-day School Robotics Workshop for the students of {{2}}.\n\nSchools are now choosing dates for {{3}}, and we would be glad to keep a date for your school. Shall we send the details or call you?',
+    examples: ['Mrs. Lakshmi Reddy', 'Abhyas High School', 'January and February'], footer: 'Reply STOP to opt out',
+    buttons: [{ type: 'QUICK_REPLY', text: 'Send workshop details' }, { type: 'QUICK_REPLY', text: 'Please call me' }, { type: 'QUICK_REPLY', text: 'Not now' }] },
+  { key: 'edueve_school_invite', title: 'EDUEVE festival: invite a school', when: 'Inviting schools and colleges to the EDUEVE Festival of Education through Innovation', group: 'schools',
+    name: 'edueve_school_invite', language: 'en', category: 'MARKETING', header: { kind: 'TEXT', text: 'EDUEVE Festival of Education' },
+    body: 'Dear {{1}},\n\nThank you for your support for the EDUEVE Festival of Education through Innovation, organised by the Samaritans Organisation with TITA, WTITC and a group of startups. It will be held on {{2}} at {{3}}.\n\nStudents can take part in competitions, showcase their ideas, meet industry experts, and join a month-long internship as volunteers and organisers.\n\nWould you like your students to be part of it?',
+    examples: ['Principal', '23 February', 'SRIT Engineering College, Warangal'], footer: 'Reply STOP to opt out',
+    buttons: [{ type: 'QUICK_REPLY', text: 'Yes, tell me more' }, { type: 'QUICK_REPLY', text: 'Volunteer details' }, { type: 'QUICK_REPLY', text: 'Not now' }] },
+  { key: 'school_workshop_confirmed', title: 'School workshop confirmed', when: 'After the school agrees a date', group: 'schools',
+    name: 'school_workshop_confirmed', language: 'en', category: 'UTILITY', header: { kind: 'TEXT', text: 'Workshop confirmed ✅' },
+    body: 'Dear {{1}}, thank you for confirming the Robokalam School Robotics Workshop at {{2}} on {{3}}.\n\nOur trainers will arrive by {{4}}. Please keep an auditorium with a projector and sound system ready, and an open space for the robot competition. Our coordinator will call you to finalise the list of students.',
+    examples: ['Mrs. Lakshmi Reddy', 'Abhyas High School', 'Friday, 16 January', '8:30 AM'], footer: 'Robokalam Technologies',
+    buttons: [{ type: 'QUICK_REPLY', text: 'All set' }, { type: 'QUICK_REPLY', text: 'Need to change the date' }] },
+  { key: 'school_workshop_reminder', title: 'School workshop: day before', when: 'The day before the workshop at the school', group: 'schools',
+    name: 'school_workshop_reminder', language: 'en', category: 'UTILITY', header: { kind: 'NONE' },
+    body: 'Dear {{1}}, a reminder that the School Robotics Workshop at {{2}} is tomorrow, starting at {{3}}.\n\nPlease share the final number of students, and keep the auditorium, projector, sound system and an open space ready. Reply here if anything has changed.',
+    examples: ['Mrs. Lakshmi Reddy', 'Abhyas High School', '9:00 AM'], footer: 'Robokalam Technologies',
+    buttons: [{ type: 'QUICK_REPLY', text: 'All set' }, { type: 'QUICK_REPLY', text: 'Something changed' }] },
+  { key: 'school_workshop_thanks', title: 'After the school workshop', when: 'The day after the workshop', group: 'schools',
+    name: 'school_workshop_thanks', language: 'en', category: 'UTILITY', header: { kind: 'NONE' },
+    body: 'Dear {{1}}, thank you for hosting the Robokalam School Robotics Workshop at {{2}}.\n\nThe certificates and the competition results will reach the school by {{3}}. How did the day go for your students? Tap a button below to tell us.',
+    examples: ['Mrs. Lakshmi Reddy', 'Abhyas High School', 'Monday, 19 January'], footer: 'Robokalam Technologies',
+    buttons: [{ type: 'QUICK_REPLY', text: 'It went well' }, { type: 'QUICK_REPLY', text: 'We have feedback' }] },
+
   // security
   { key: 'login_code', title: 'Sign-in code (OTP)', when: 'Parents signing in to the parent app with WhatsApp', group: 'security', usedBy: 'Sign in with WhatsApp',
     name: 'parent_login_code', language: 'en', category: 'AUTHENTICATION', header: { kind: 'NONE' },
@@ -229,5 +261,6 @@ export const GROUPS: { id: ExampleGroup; label: string; icon: string; blurb: str
   { id: 'fees', label: 'Fees', icon: '💳', blurb: 'Reminders, autopay, receipts and invoices' },
   { id: 'events', label: 'Events', icon: '🏆', blurb: 'Competitions, camps and workshops' },
   { id: 'growth', label: 'Growth', icon: '🌱', blurb: 'Referrals, renewals, reviews and offers' },
+  { id: 'schools', label: 'Schools', icon: '🏫', blurb: 'Workshops in schools and festivals, for principals and school heads' },
   { id: 'security', label: 'Sign-in', icon: '🔐', blurb: 'One-time codes for the parent app' },
 ];

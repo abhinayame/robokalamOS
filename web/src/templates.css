@@ -40,7 +40,7 @@
 .tp-group > span:last-child { min-width: 0; } .tp-group b { display: block; font-size: 14px; } .tp-group small { display: block; color: var(--ink-2); font-size: 12px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tp-gi { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; font-size: 19px; background: var(--p-slate); }
 .g-admissions .tp-gi { background: var(--p-violet); } .g-classes .tp-gi { background: var(--p-sky); } .g-fees .tp-gi { background: var(--p-mint); }
-.g-events .tp-gi { background: var(--p-butter); } .g-growth .tp-gi { background: var(--p-peach); } .g-security .tp-gi { background: var(--p-rose); }
+.g-events .tp-gi { background: var(--p-butter); } .g-growth .tp-gi { background: var(--p-peach); } .g-security .tp-gi { background: var(--p-rose); } .g-schools .tp-gi { background: var(--p-sky); }
 
 /* cards */
 .tp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
@@ -51,7 +51,7 @@
 .tp-card::before { content: ""; position: absolute; left: 14px; right: 14px; top: 0; height: 3px; border-radius: 0 0 4px 4px; background: var(--line); }
 .tp-card.s-approved::before { background: var(--ok, #1a7f4b); } .tp-card.s-pending::before { background: var(--warn, #b26a00); } .tp-card.s-rejected::before { background: var(--bad, #c0392b); }
 .tp-card.ex.g-admissions::before { background: var(--p-violet-ink); } .tp-card.ex.g-classes::before { background: var(--p-sky-ink); } .tp-card.ex.g-fees::before { background: var(--p-mint-ink); }
-.tp-card.ex.g-events::before { background: var(--p-butter-ink); } .tp-card.ex.g-growth::before { background: var(--p-peach-ink); } .tp-card.ex.g-security::before { background: var(--p-rose-ink); }
+.tp-card.ex.g-events::before { background: var(--p-butter-ink); } .tp-card.ex.g-growth::before { background: var(--p-peach-ink); } .tp-card.ex.g-security::before { background: var(--p-rose-ink); } .tp-card.ex.g-schools::before { background: var(--p-sky-ink); }
 .tp-grid > .tp-card:nth-child(2) { animation-delay: .03s; } .tp-grid > .tp-card:nth-child(3) { animation-delay: .06s; } .tp-grid > .tp-card:nth-child(4) { animation-delay: .09s; } .tp-grid > .tp-card:nth-child(n+5) { animation-delay: .12s; }
 @keyframes tp-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .tp-card, .tp-group, .tp-hero-phone { animation: none; transition: none; } }

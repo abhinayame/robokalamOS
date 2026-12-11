@@ -132,6 +132,45 @@ export const TEMPLATES: BotTemplate[] = [
       { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'A counsellor will reply here shortly. 🙂', next: null },
     ] },
   },
+  // ---------------------------------------------------------------- school outreach: replies to the school workshop and EDUEVE templates (principals and school heads)
+  {
+    key: 'school_workshop', icon: '🏫', name: 'School workshop: principals and school heads', priority: 25,
+    description: 'Answers schools that tap "Interested" or "Send workshop details" on the school workshop templates: what students learn, the day plan, certificates, fee, what the school provides, the EDUEVE festival, and a booking form. Your team is alerted with the school\'s details.',
+    trigger_type: 'keyword', keywords: ['interested', 'send workshop details', 'workshop details', 'school workshop', 'school robotics workshop', 'yes, tell me more', 'volunteer details', 'edueve'], match_mode: 'exact',
+    definition: { steps: [
+      { id: 'hi', type: 'buttons', name: 'Welcome', text: 'Thank you for your interest! 🤖 Robokalam conducts a one-day, hands-on School Robotics Workshop at your school: students learn robot electronics, motors and sensors, build a robot with their own hands, and finish the day with a robot competition and certificates.\n\nWhat would you like to do?',
+        options: [{ label: 'Workshop details', next: 'details' }, { label: 'Book for my school', next: 'book' }, { label: 'Talk to our team', next: 'human' }] },
+      { id: 'details', type: 'list', name: 'Details menu', text: 'Here is everything about the workshop. Pick a topic:', button: 'Topics',
+        options: [{ label: 'What students learn', next: 'learn' }, { label: 'Plan for the day', next: 'day' }, { label: 'Certificates & benefits', next: 'benefits' }, { label: 'Fee', next: 'fee' }, { label: 'What the school provides', next: 'needs' }, { label: 'EDUEVE festival', next: 'edueve' }, { label: 'Book for my school', next: 'book' }] },
+      { id: 'learn', type: 'message', name: 'What students learn', text: '🔧 What students learn\n• Introduction to robotics and how robots move: locomotion, actuators and speed control\n• Robot electronics: resistors, capacitors, diodes and transistors\n• Motors: DC and geared motors and how to control them\n• Sensors: IR and sound sensors and how robots use them\n• Wireless control: how a transmitter and receiver talk (encoder and decoder)\n• Robot algorithms: line following, wall following, sound and light seeking\n• Hands-on assembly of their own robot model', next: 'more' },
+      { id: 'day', type: 'message', name: 'Plan for the day', text: '🗓️ Plan for the day [Edit: your timings]\n• Session 1, morning (auditorium): introduction to robotics, electronics, motors and sensors\n• Session 2, after lunch: hands-on robot assembly and wireless control\n• Session 3 (open space): robot competition, then certificates', next: 'more' },
+      { id: 'benefits', type: 'message', name: 'Certificates & benefits', text: '🏅 For your school and students\n• Certificate of participation for every student\n• Certificate of merit for the winners\n• Coordinator certificate for the teacher who coordinates\n• Free project guidance for your students afterwards\n• Ongoing support for robotics and embedded systems\n[Edit: if there is a national round this year, add how students qualify.]', next: 'more' },
+      { id: 'fee', type: 'message', name: 'Fee', text: '💰 [Edit: the fee per student for the one-day workshop and what it includes.] Our team will also send a written proposal for your school.', next: 'more' },
+      { id: 'needs', type: 'message', name: 'What the school provides', text: '🏫 What the school provides\n• An auditorium for 100 or more students, with a projector and sound system\n• An open space (ground or hall) for the robot competition\n• The list of participating students (name and class)\n• A teacher to coordinate\n[Edit: travel and stay for the trainers, if the school arranges it.]', next: 'more' },
+      { id: 'edueve', type: 'message', name: 'EDUEVE festival', text: '🎉 EDUEVE Festival of Education through Innovation\nOrganised by the Samaritans Organisation with TITA, WTITC and a group of startups (earlier held at T-Hub). Students can compete, showcase their ideas, meet industry experts, and join a month-long internship as volunteers and organisers.\n📅 [Edit: date]  📍 [Edit: venue]', next: 'more' },
+      { id: 'more', type: 'buttons', name: 'Anything else?', text: 'Would you like to book the workshop for your school?', options: [{ label: 'Book for my school', next: 'book' }, { label: 'Another topic', next: 'details' }, { label: 'Talk to our team', next: 'human' }] },
+      { id: 'book', type: 'form', name: 'School details', text: 'Great! Please share a few details and our team will call you to fix a date.', button: 'Fill in',
+        fields: [
+          { key: 'school', label: 'School name', kind: 'text', options: [], required: true },
+          { key: 'contact_name', label: 'Your name', kind: 'name', options: [], required: true },
+          { key: 'role', label: 'Your role', kind: 'choice', options: ['Principal', 'Correspondent', 'Coordinator', 'Teacher', 'Other'], required: true },
+          { key: 'city', label: 'City or town', kind: 'text', options: [], required: true },
+          { key: 'students', label: 'Number of students', kind: 'number', options: [], required: true },
+          { key: 'classes', label: 'Classes (e.g. 6 to 9)', kind: 'text', options: [], required: false },
+          { key: 'preferred_date', label: 'Preferred date', kind: 'date', options: [], required: false },
+        ], next: 'booked' },
+      { id: 'booked', type: 'action', name: 'Alert the team', action: 'handoff', text: 'Thank you, {contact_name}! ✅ Our team will call you within one working day to fix a date for {school}. You can also write to team@robokalam.com.', next: null },
+      { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'Sure! Someone from our team will reply here shortly. You can also write to team@robokalam.com.', next: null },
+    ] },
+  },
+  {
+    key: 'school_not_now', icon: '🙏', name: 'School workshop: "Not now"', priority: 25,
+    description: 'A polite reply when a school taps "Not now" on a school workshop or EDUEVE template.',
+    trigger_type: 'keyword', keywords: ['not now'], match_mode: 'exact',
+    definition: { steps: [
+      { id: 'ok', type: 'end', name: 'Thank you', text: 'No problem, thank you for your time. 🙏 Whenever your school would like the robotics workshop, just reply "school workshop". Reply STOP if you would rather not get messages from us.' },
+    ] },
+  },
   // ---------------------------------------------------------------- Phase 37: Telugu and Hindi. Same keywords as the English bots: the person's language picks the bot.
   {
     key: 'welcome_menu_te', icon: '👋', name: 'Welcome menu (తెలుగు)', priority: 10, lang: 'te',
