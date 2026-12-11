@@ -48,6 +48,7 @@ function CampaignList({ manage }: { manage: boolean }) {
           <td className="right">{money(c.est_cost, c.est_currency)}</td>
         </tr>; })}</tbody></table></div>}</Async></div>
     <p className="muted small">Delivered and read are WhatsApp's own reports. *Clicks are an estimate from tracked links. Costs are estimates from your rate card; Meta bills you directly.</p>
+    <MetaPricingNote />
   </>;
 }
 
@@ -124,18 +125,85 @@ function describe(r: Rules) {
   return r.conditions.map((c) => `${c.field.replace('custom.', '').replace('_', ' ')} ${c.op.replace(/_/g, ' ')}${c.value != null && c.value !== '' ? ` ${String(c.value).length > 30 ? 'a list' : c.value}` : ''}`).join(r.match === 'any' ? ' or ' : ' and ');
 }
 
+/** Phase 50: the link to Meta's own pricing page and what the rates in use are based on. Shown wherever costs are. */
+export function MetaPricingNote({ compact = false }: { compact?: boolean }) {
+  const q = useFetch(() => api.get('/api/engage/pricing').then((r) => r.data as any), []);
+  const d = q.data; if (!d) return null; const src = d.source;
+  return <div className={compact ? 'small muted' : 'card card-pad small'} style={compact ? { marginTop: 8 } : { marginTop: 12 }}>
+    💱 {src?.last_ok_at ? <>Prices are from <b>Meta's {src.currency} rate card</b>, in force from {fmtDate(src.effective_from)}{src.next_effective_from ? <> (Meta has announced new rates from {fmtDate(src.next_effective_from)}; they are used from that day)</> : null}. Last checked with Meta {fmtDateTime(src.last_ok_at)}.</>
+      : <>Prices have not been read from Meta yet{d.rates ? '; the rates entered by hand are used' : ''}. Use <b>Rate card → Update from Meta</b>.</>}
+    {' '}<a href={d.page_url} target="_blank" rel="noopener noreferrer"><b>Meta's current WhatsApp pricing ↗</b></a>
+    <span className="muted"> · Meta charges only for delivered messages and bills you directly; these are estimates.</span>
+  </div>;
+}
+
+const CAT_LABEL: Record<string, string> = { MARKETING: 'Marketing', UTILITY: 'Utility', AUTHENTICATION: 'Authentication' };
 function RateCard({ admin }: { admin: boolean }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const info = useFetch(() => api.get('/api/engage/pricing').then((r) => r.data as any), []);
   const q = useFetch(() => api.get('/api/engage/rate-cards').then((r) => r.data as any[]), []);
-  const [edit, setEdit] = useState<any>(null); const { busy, run } = useAction();
+  const [edit, setEdit] = useState<any>(null); const { busy, run } = useAction(); const toast = useToast();
+  const [currency, setCurrency] = useState(''); const [find, setFind] = useState('IN'); const [upcoming, setUpcoming] = useState(false);
+  const [calc, setCalc] = useState({ country: 'IN', category: 'MARKETING', people: '1000' });
+  const cq = useFetch(() => (Number(calc.people) >= 1 ? api.get(`/api/engage/pricing/calc${qs({ country: calc.country, category: calc.category, people: Math.floor(Number(calc.people)) })}`).then((r) => r.data as any) : Promise.resolve(null)), [calc.country, calc.category, calc.people]);
+  const src = info.data?.source; const cur = currency || src?.currency || 'INR';
+  const names = useMemo(() => new Map<string, string>((info.data?.countries ?? []).map((c: any) => [c.country, c.name])), [info.data]);
+  const label = (m: string) => (m === '*' ? 'All other countries' : names.get(m) ? `${names.get(m)} (${m})` : m);
+  const sync = () => void run(async () => {
+    const r = await api.post('/api/engage/pricing/sync', { currency: cur }); const x = r.data as any; const ind = x.examples?.India;
+    toast(`Read Meta's ${x.currency} rate card (in force from ${fmtDate(x.effective_from)}): ${fmtNum(x.rows)} rates saved.${ind ? ` India marketing ${x.currency} ${ind.MARKETING}, utility ${ind.UTILITY} per message.` : ''}`);
+    info.reload(); q.reload(); cq.reload();
+  });
+  const matchesFind = (m: string) => {
+    const f = find.trim(); if (!f) return true; if (f === '*') return m === '*';
+    if (/^[a-z]{2}$/i.test(f) && (names.has(f.toUpperCase()) || (q.data ?? []).some((r) => r.market === f.toUpperCase()))) return m === f.toUpperCase();
+    return label(m).toLowerCase().includes(f.toLowerCase());
+  };
+  const rows = (q.data ?? []).filter((r) => (upcoming || r.effective_from <= today || r.source === 'manual') && matchesFind(r.market));
   return <>
-    <div className="banner warn" style={{ marginBottom: 12 }}>Meta changes its prices from time to time and charges per delivered template message, by the person's country and the template's category. Enter the rates from Meta's current price list here; estimates use the rate in force on the day. Nothing is built in.</div>
-    <div className="card"><div className="card-pad row" style={{ justifyContent: 'space-between', paddingBottom: 0 }}><h3 style={{ margin: 0 }}>Rates</h3>{admin && <button className="btn primary sm" onClick={() => setEdit({ market: 'IN', category: 'MARKETING', price: '', currency: 'INR', effective_from: new Date().toISOString().slice(0, 10), note: '' })}>＋ Add rate</button>}</div>
-      <Async q={q}>{(d) => !d.length ? <Empty compact icon="💱" title="No rates yet">Cost estimates show "add a rate" until you enter one.</Empty> :
-        <div className="table-wrap"><table className="t"><thead><tr><th>Country</th><th>Category</th><th className="right">Per message</th><th>From</th><th>Note</th><th /></tr></thead>
-          <tbody>{d.map((r) => <tr key={r.id}><td>{r.market === '*' ? 'All other countries' : r.market}</td><td>{r.category.toLowerCase()}</td><td className="right">{r.currency} {Number(r.price).toFixed(4)}</td><td className="small">{fmtDate(r.effective_from)}{r.effective_from > new Date().toISOString().slice(0, 10) && <> <Badge tone="info">upcoming</Badge></>}</td><td className="small muted">{r.note ?? ''}</td>
-            <td className="right">{admin && <button className="btn sm danger" disabled={busy} onClick={() => { if (confirm('Delete this rate?')) void run(async () => { await api.del(`/api/engage/rate-cards/${r.id}`); q.reload(); }, 'Deleted.'); }}>Delete</button>}</td></tr>)}</tbody></table></div>}</Async></div>
-    {edit && <Modal title="Add a rate" onClose={() => setEdit(null)} footer={<><button className="btn" onClick={() => setEdit(null)}>Cancel</button><button className="btn primary" disabled={busy || edit.price === ''} onClick={() => void run(async () => { await api.post('/api/engage/rate-cards', { ...edit, price: Number(edit.price), note: edit.note || null }); setEdit(null); q.reload(); }, 'Saved.')}>Save</button></>}>
+    <div className="card card-pad" style={{ marginBottom: 12, display: 'grid', gap: 10 }}>
+      <div className="row wrap" style={{ justifyContent: 'space-between', gap: 8 }}>
+        <div><h3 style={{ margin: 0 }}>Meta's official rates</h3>
+          <div className="small muted">Meta publishes its per-message prices as a rate card on its pricing page. Robokalam reads that rate card: no prices are typed into the app.</div></div>
+        {admin && <div className="row wrap" style={{ gap: 6 }}>
+          <select className="input" style={{ width: 100 }} aria-label="Billing currency" value={cur} onChange={(e) => setCurrency(e.target.value)}>{(info.data?.currencies ?? ['INR']).map((c: string) => <option key={c} value={c}>{c}</option>)}</select>
+          <button className="btn primary" disabled={busy} onClick={sync}>⟳ Update from Meta now</button></div>}
+      </div>
+      {src?.last_error && <div className="banner bad">The last check with Meta ({fmtDateTime(src.last_checked_at)}) failed: {src.last_error} The rates already saved are still used.</div>}
+      {src?.last_ok_at ? <div className="small">Using Meta's <b>{src.currency}</b> rate card <b>in force from {fmtDate(src.effective_from)}</b>{src.next_effective_from && <> · Meta has announced new rates from <b>{fmtDate(src.next_effective_from)}</b> (saved, and used automatically from that day)</>} · last read {fmtDateTime(src.last_ok_at)}{src.updated_by_name ? ` by ${src.updated_by_name}` : ' (automatic)'}.</div>
+        : <div className="small">Not read from Meta yet. {admin ? 'Pick the currency your WhatsApp account is billed in (see Meta Business Suite → Billing) and click Update from Meta now.' : 'Ask an admin to update it.'}</div>}
+      {admin && src && <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={!!src.auto_update} onChange={(e) => void run(async () => { await api.put('/api/engage/pricing/settings', { auto_update: e.target.checked }); info.reload(); }, 'Saved.')} /> Check Meta's rate card every day and save any change</label>}
+      {(info.data?.manual_overrides ?? []).length > 0 && <div className="banner warn">These rates were typed in by hand and are newer than Meta's, so they are used instead of Meta's: {info.data.manual_overrides.map((m: any) => `${label(m.market)} ${m.category.toLowerCase()} ${m.currency} ${Number(m.price)}`).join(', ')}. Delete them below to use Meta's rates.</div>}
+      <div className="small"><a href={info.data?.page_url} target="_blank" rel="noopener noreferrer"><b>Open Meta's current WhatsApp pricing page ↗</b></a> <span className="muted">· Meta charges per delivered template message, by the person's country and the template's category. These are Meta's list rates; at very high monthly volumes Meta lowers utility and authentication rates (volume tiers).</span></div>
+    </div>
+
+    <div className="card card-pad" style={{ marginBottom: 12 }}>
+      <h3 style={{ marginTop: 0 }}>What will it cost?</h3>
+      <div className="row wrap" style={{ gap: 8, alignItems: 'flex-end' }}>
+        <Field label="People"><input className="input" type="number" min="1" style={{ width: 130 }} value={calc.people} onChange={(e) => setCalc({ ...calc, people: e.target.value })} /></Field>
+        <Field label="Their country"><select className="input" style={{ width: 230 }} value={calc.country} onChange={(e) => setCalc({ ...calc, country: e.target.value })}>
+          {!names.has('IN') && <option value="IN">India (IN)</option>}{(info.data?.countries ?? []).map((c: any) => <option key={c.country} value={c.country}>{c.name} ({c.country})</option>)}<option value="*">Any other country</option></select></Field>
+        <Field label="Template category"><select className="input" style={{ width: 160 }} value={calc.category} onChange={(e) => setCalc({ ...calc, category: e.target.value })}>{Object.entries(CAT_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <div style={{ paddingBottom: 6 }}>{cq.data?.rate != null ? <div><div style={{ fontSize: 24, fontWeight: 800 }}>{money(cq.data.amount, cq.data.currency)}</div>
+          <div className="small muted">{fmtNum(cq.data.people)} × {cq.data.currency} {cq.data.rate} per delivered message{cq.data.effective_from ? ` · rate in force from ${fmtDate(cq.data.effective_from)}` : ''}{cq.data.source === 'manual' ? ' · typed in by hand' : cq.data.source === 'meta' ? " · Meta's rate card" : ''}</div></div>
+          : cq.data ? <span className="muted small">No rate yet for that country and category.</span> : null}</div>
+      </div>
+    </div>
+
+    <div className="card"><div className="card-pad row wrap" style={{ justifyContent: 'space-between', gap: 8, paddingBottom: 0 }}><h3 style={{ margin: 0 }}>Rates</h3>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <input className="input" style={{ width: 200 }} placeholder="Country or code (IN, AE…)" aria-label="Find a country" value={find} onChange={(e) => setFind(e.target.value)} />
+        <label className="row small" style={{ gap: 4 }}><input type="checkbox" checked={upcoming} onChange={(e) => setUpcoming(e.target.checked)} /> Show older and upcoming</label>
+        {admin && <button className="btn sm" onClick={() => setEdit({ market: 'IN', category: 'MARKETING', price: '', currency: cur, effective_from: today, note: '' })}>＋ Add a rate by hand</button>}</div></div>
+      <Async q={q}>{() => !rows.length ? <Empty compact icon="💱" title={q.data?.length ? 'No rates match' : 'No rates yet'}>{q.data?.length ? 'Clear the search to see every country.' : 'Click "Update from Meta now" to read Meta\'s rate card.'}</Empty> :
+        <div className="table-wrap"><table className="t"><thead><tr><th>Country</th><th>Category</th><th className="right">Per delivered message</th><th>In force from</th><th>Source</th><th /></tr></thead>
+          <tbody>{rows.slice(0, 150).map((r) => <tr key={r.id}><td>{label(r.market)}</td><td>{CAT_LABEL[r.category] ?? r.category.toLowerCase()}</td><td className="right">{r.currency} {Number(r.price).toFixed(4)}</td><td className="small">{fmtDate(r.effective_from)}{r.effective_from > today && <> <Badge tone="info">upcoming</Badge></>}</td>
+            <td className="small muted">{r.source === 'meta' ? <Badge tone="ok">Meta</Badge> : <Badge>typed in</Badge>} {r.note ?? ''}</td>
+            <td className="right">{admin && r.source !== 'meta' && <button className="btn sm danger" disabled={busy} onClick={() => { if (confirm('Delete this rate?')) void run(async () => { await api.del(`/api/engage/rate-cards/${r.id}`); q.reload(); info.reload(); }, 'Deleted.'); }}>Delete</button>}</td></tr>)}</tbody></table>
+          {rows.length > 150 && <p className="small muted card-pad">Showing 150 of {fmtNum(rows.length)}. Search for a country to narrow it down.</p>}</div>}</Async></div>
+    {edit && <Modal title="Add a rate by hand" onClose={() => setEdit(null)} footer={<><button className="btn" onClick={() => setEdit(null)}>Cancel</button><button className="btn primary" disabled={busy || edit.price === ''} onClick={() => void run(async () => { await api.post('/api/engage/rate-cards', { ...edit, price: Number(edit.price), note: edit.note || null }); setEdit(null); q.reload(); info.reload(); }, 'Saved.')}>Save</button></>}>
       <div style={{ display: 'grid', gap: 10 }}>
+        <div className="banner warn small">Only for a price Meta agreed with you separately, or a provider's price. A rate typed in here is used instead of Meta's from its date on.</div>
         <Field label="Country" hint="Two-letter code (IN, AE, US…), or * for every other country."><input className="input" value={edit.market} onChange={(e) => setEdit({ ...edit, market: e.target.value.toUpperCase() })} maxLength={2} /></Field>
         <Field label="Category"><select className="input" value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })}><option value="MARKETING">Marketing</option><option value="UTILITY">Utility</option><option value="AUTHENTICATION">Authentication</option></select></Field>
         <div className="row" style={{ gap: 8 }}><Field label="Price per delivered message"><input className="input" type="number" step="0.0001" min="0" value={edit.price} onChange={(e) => setEdit({ ...edit, price: e.target.value })} /></Field>
@@ -274,7 +342,8 @@ function ReviewPanel({ rev }: { rev: any }) {
       <Stat label="Daily limit" value={rev.limit?.daily_limit ? fmtNum(rev.limit.daily_limit) : rev.limit ? 'Unlimited' : '—'} sub={rev.limit ? `${fmtNum(rev.limit.used_last_24h)} used in 24 h${rev.limit.assumed ? ' · assumed until Meta reports it' : ''}` : undefined} icon="clock" />
     </div>
     <div className="muted small">{rev.cost.note}</div>
-    {rev.cost.by_market.length > 1 && <div className="table-wrap"><table className="t"><thead><tr><th>Country</th><th className="right">People</th><th className="right">Rate</th><th className="right">Cost</th></tr></thead><tbody>{rev.cost.by_market.map((m: any) => <tr key={m.market}><td>{m.market === '*' ? 'Other' : m.market}</td><td className="right">{fmtNum(m.people)}</td><td className="right">{m.rate == null ? 'no rate' : `${m.currency} ${m.rate}`}</td><td className="right">{m.amount == null ? '—' : `${m.currency} ${m.amount}`}</td></tr>)}</tbody></table></div>}
+    <MetaPricingNote compact />
+    {rev.cost.by_market.length > 0 && <div className="table-wrap"><table className="t"><thead><tr><th>Country</th><th className="right">People</th><th className="right">Rate</th><th className="right">Cost</th></tr></thead><tbody>{rev.cost.by_market.map((m: any) => <tr key={m.market}><td>{m.market === '*' ? 'Other countries' : m.market}</td><td className="right">{fmtNum(m.people)}</td><td className="right">{m.rate == null ? 'no rate' : `${m.currency} ${m.rate} each`}</td><td className="right">{m.amount == null ? '—' : `${m.currency} ${m.amount}`}</td></tr>)}</tbody></table></div>}
     {rev.sample.length > 0 && <div><div className="small muted">How it reads for the first few people</div>{rev.sample.map((x: any) => <div key={x.phone} className="small">• {x.name ?? 'Unnamed'} ({x.phone}): {x.params.join(' · ') || '(no values)'}</div>)}</div>}
   </div>;
 }
@@ -319,6 +388,7 @@ export function CampaignReport() {
         <Stat label="Estimated cost" value={money(c.cost.delivered_estimate ?? c.cost.estimated_at_launch, c.cost.delivered_currency ?? c.cost.currency)} sub={c.cost.delivered_estimate != null ? 'for delivered messages' : 'at launch'} icon="wallet" />
       </div>
       <p className="muted small">{c.engagement.note} {c.cost.note}</p>
+      <MetaPricingNote compact />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12, margin: '12px 0' }}>
         {c.delivery.errors.length > 0 && <div className="card card-pad"><b>Why messages were not delivered</b>{c.delivery.errors.map((e: any) => <div key={e.error} className="small row" style={{ justifyContent: 'space-between', gap: 8 }}><span>{e.error}</span><b>{fmtNum(e.count)}</b></div>)}</div>}
         {c.engagement.links.length > 0 && <div className="card card-pad"><b>Links</b>{c.engagement.links.map((l: any) => <div key={l.code} className="small row" style={{ justifyContent: 'space-between', gap: 8 }}><span style={{ wordBreak: 'break-all' }}>{l.url}</span><b>{fmtNum(l.clicks)} clicks</b></div>)}</div>}
