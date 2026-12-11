@@ -222,7 +222,7 @@ describe('web security behaviour', () => {
     expect((await request(app).post('/api/auth/refresh').send({ refresh_token: refreshCookie })).status).toBe(200);
     expect((await request(app).post('/api/auth/refresh').send({ refresh_token: refreshCookie })).status).toBe(401);           // already used
     void csrf;
-    const t = (await request(app).post('/api/auth/login').send({ email: ravi.email, password: PASSWORD })).body.data.access_token;
+    const t = (await request(app).post('/api/auth/login').set('X-Token-Delivery', 'body').send({ email: ravi.email, password: PASSWORD })).body.data.access_token;
     expect((await request(app).get('/api/dashboard').set('Authorization', `Bearer ${t}`)).status).toBe(200);
     expect((await request(app).post('/api/auth/logout').set('Authorization', `Bearer ${t}`).send({})).status).toBe(200);
     expect((await request(app).get('/api/dashboard').set('Authorization', `Bearer ${t}`)).status).toBe(401);                    // token dies with the session

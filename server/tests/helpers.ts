@@ -24,7 +24,7 @@ export async function createSuperAdmin(email = 'owner@robokalam.test') {
 }
 
 export async function login(email: string, password = PASSWORD) {
-  const r = await request(app).post('/api/auth/login').send({ email, password });
+  const r = await request(app).post('/api/auth/login').set('X-Token-Delivery', 'body').send({ email, password });
   if (r.status !== 200) throw new Error(`login failed for ${email}: ${r.status} ${JSON.stringify(r.body)}`);
   return r.body.data.access_token as string;
 }
