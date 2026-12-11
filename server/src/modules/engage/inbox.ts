@@ -29,7 +29,7 @@ inboxRouter.get('/stream', requireAnyPerm('crm:read', 'engage:read'), (req, res)
 
 // ------------------------------------------------------------------ status, priority, team
 inboxRouter.put('/inbox/:phone/state', manage, wrap(async (req, res) => {
-  const orgId = orgIdOf(req); const phone = phoneOf(req.params.phone); await chat(orgId, phone);
+  const orgId = orgIdOf(req); const phone = phoneOf(req.params.phone); const before = await chat(orgId, phone);
   const b = parse(z.object({ status: z.enum(['open', 'pending', 'resolved']).optional(), priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(), team_id: uuid.nullable().optional() }), req.body);
   if (b.team_id && !(await queryOne(`SELECT 1 AS x FROM inbox_teams WHERE id = $1 AND org_id = $2`, [b.team_id, orgId]))) throw badRequest('Unknown team.');
   const sets: string[] = []; const p: unknown[] = [orgId, phone];
@@ -41,7 +41,10 @@ inboxRouter.put('/inbox/:phone/state', manage, wrap(async (req, res) => {
   if (b.status === 'resolved') await audit({ orgId, actor: req.user, action: 'inbox.resolved', entityType: 'wa_contact', entityId: phone, req });
   publish(orgId, { type: 'chat', phone, by: req.user!.id, detail: b.status ?? b.priority ?? 'team' });
   if (b.status) await emit(orgId, 'conversation.status_changed', phone, { status: b.status });
-  ok(res, { saved: true });
+  // Phase 51: "How did we do?" when the chat is resolved (only if switched on and the 24-hour window is open)
+  let survey: { asked: boolean; reason?: string } | null = null;
+  if (b.status === 'resolved' && before.conv_status !== 'resolved') survey = await (await import('./sendrules.js')).askCsat(orgId, phone, req.user!.id).catch(() => ({ asked: false, reason: 'error' }));
+  ok(res, { saved: true, survey });
 }));
 
 // ------------------------------------------------------------------ collision lock: "Ravi is replying"
