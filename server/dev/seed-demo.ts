@@ -34,6 +34,8 @@ async function main() {
   const owner = call(await tok('owner@robokalam.test'));
   const org = await owner('post', '/api/organizations', { name: 'Robokalam Demo', slug: 'robokalam-demo', code_prefix: 'RK', admin: { full_name: 'Demo Admin', email: 'admin@demo.robokalam.test', password: PW } });
   if (org.status !== 201) throw new Error(JSON.stringify(org.body));
+  // New organizations start on the limited trial (Phase 44); the demo needs more logins than the trial allows.
+  await exec(`UPDATE org_subscriptions SET plan_code = 'enterprise', status = 'active', trial_ends_at = NULL WHERE org_id = $1`, [org.body.data.organization.id]);
   const A = call(await tok('admin@demo.robokalam.test'));
   const mk = async (url: string, body: object) => { const r = await A('post', url, body); if (r.status !== 201) throw new Error(`${url} ${JSON.stringify(r.body)}`); return r.body.data; };
 
