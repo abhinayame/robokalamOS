@@ -30,9 +30,13 @@ export async function recordForm(orgId: string, phone: string, replyId: string, 
     const name = found ? `${found.flow} · ${found.step.name || 'Form'}` : 'Form';
     // choice fields come back as the option's index: keep the option text as well
     if (found) for (const f of found.step.fields ?? []) if (f.kind === 'choice' && data[f.key] != null && f.options?.[Number(data[f.key])] != null) data[f.key] = f.options[Number(data[f.key])];
-    await exec(`INSERT INTO wa_form_responses (org_id, phone, flow_id, step_id, form_name, data) VALUES ($1,$2,$3,$4,$5,$6)`, [orgId, phone, found?.flowId ?? null, stepId, name.slice(0, 120), JSON.stringify(data).slice(0, 16000)]);
-    await emit(orgId, 'form.submitted', phone, { form: name, step_id: stepId, ...Object.fromEntries(Object.entries(data).slice(0, 30).map(([k, v]) => [k, String(v).slice(0, 300)])) });
+    await saveForm(orgId, phone, found?.flowId ?? null, stepId, name, data);
   } catch (e) { logger.warn({ err: e }, 'form response not recorded'); }
+}
+/** Keep one set of answers (from a native form, or a bot form answered field by field in the chat) and raise "form.submitted". */
+export async function saveForm(orgId: string, phone: string, flowId: string | null, stepId: string, name: string, data: Record<string, unknown>) {
+  await exec(`INSERT INTO wa_form_responses (org_id, phone, flow_id, step_id, form_name, data) VALUES ($1,$2,$3,$4,$5,$6)`, [orgId, phone, flowId, stepId.slice(0, 40), name.slice(0, 120), JSON.stringify(data).slice(0, 16000)]);
+  await emit(orgId, 'form.submitted', phone, { form: name, step_id: stepId, ...Object.fromEntries(Object.entries(data).slice(0, 30).map(([k, v]) => [k, String(v).slice(0, 300)])) });
 }
 
 /** The forms that have answers, with counts. */
