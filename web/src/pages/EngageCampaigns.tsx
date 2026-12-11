@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, friendly, qs } from '../api';
 import { useAuth } from '../auth';
 import { Async, Badge, Empty, Field, Modal, PageHead, Pager, Stat, Tabs, useAction, useFetch, useToast } from '../components/ui';
@@ -18,10 +18,10 @@ const money = (v: number | null | undefined, cur: string | null | undefined) => 
 
 export function CampaignsTab() {
   const { can } = useAuth();
-  const [tab, setTab] = useState<'list' | 'segments' | 'rates'>('list');
+  const [tab, setTab] = useState<'list' | 'segments' | 'rates' | 'rules'>('list');
   return <>
-    <Tabs tabs={[{ id: 'list' as const, label: 'Campaigns' }, { id: 'segments' as const, label: 'Segments' }, { id: 'rates' as const, label: 'Rate card' }]} value={tab} onChange={setTab} />
-    <div style={{ marginTop: 12 }}>{tab === 'list' && <CampaignList manage={can('comms:campaign')} />}{tab === 'segments' && <Segments manage={can('comms:campaign')} />}{tab === 'rates' && <RateCard admin={can('engage:manage')} />}</div>
+    <Tabs tabs={[{ id: 'list' as const, label: 'Campaigns' }, { id: 'segments' as const, label: 'Segments' }, { id: 'rates' as const, label: 'Rate card' }, { id: 'rules' as const, label: 'Sending rules' }]} value={tab} onChange={setTab} />
+    <div style={{ marginTop: 12 }}>{tab === 'list' && <CampaignList manage={can('comms:campaign')} />}{tab === 'segments' && <Segments manage={can('comms:campaign')} />}{tab === 'rates' && <RateCard admin={can('engage:manage')} />}{tab === 'rules' && <SendingRules admin={can('engage:manage')} />}</div>
   </>;
 }
 
@@ -53,12 +53,13 @@ function CampaignList({ manage }: { manage: boolean }) {
 }
 
 // ------------------------------------------------------------------ rules editor (segments and the wizard)
-const FIELD_OPTS: [string, string][] = [['label', 'Label'], ['list', 'List'], ['city', 'City'], ['email', 'Email'], ['source', 'Source'], ['channel', 'Channel'], ['consent', 'Consent'], ['last_message', 'Last message from them'], ['added', 'Added']];
+const FIELD_OPTS: [string, string][] = [['label', 'Label'], ['list', 'List'], ['city', 'City'], ['email', 'Email'], ['source', 'Source'], ['channel', 'Channel'], ['consent', 'Consent'], ['last_message', 'Last message from them'], ['added', 'Added'], ['campaign', 'An earlier campaign']];
 const OPS: Record<string, [string, string][]> = {
   label: [['has', 'has'], ['not_has', 'does not have']], list: [['in', 'is in'], ['not_in', 'is not in']],
   text: [['is', 'is'], ['is_not', 'is not'], ['contains', 'contains'], ['is_set', 'is filled in'], ['not_set', 'is empty']],
   consent: [['is', 'is']], last_message: [['within_days', 'within the last … days'], ['older_than_days', 'more than … days ago'], ['never', 'never']],
   added: [['within_days', 'within the last … days'], ['older_than_days', 'more than … days ago']],
+  campaign: [['got', 'received it'], ['not_read', 'received but did not read it'], ['read_no_reply', 'read but did not reply'], ['replied', 'replied to it*'], ['clicked', 'clicked a link in it*']],
   number: [['is', 'is'], ['gt', 'is more than'], ['lt', 'is less than'], ['is_set', 'is filled in'], ['not_set', 'is empty']],
 };
 const opsFor = (field: string, fields: any[]) => {
@@ -69,6 +70,7 @@ function RulesEditor({ value, onChange }: { value: Rules; onChange: (r: Rules) =
   const lists = useFetch(() => api.get('/api/engage/lists').then((r) => r.data as any[]), []);
   const fields = useFetch(() => api.get('/api/engage/contact-fields').then((r) => r.data as any[]), []);
   const fs = fields.data ?? [];
+  const camps = useFetch(() => api.get('/api/engage/campaigns').then((r) => (r.data as any[]).filter((c) => !['draft', 'scheduled'].includes(c.status))), []);
   const set = (i: number, c: Partial<Cond>) => onChange({ ...value, conditions: value.conditions.map((x, k) => (k === i ? { ...x, ...c } : x)) });
   const noValue = (op: string) => ['is_set', 'not_set', 'never'].includes(op);
   return <div style={{ display: 'grid', gap: 8 }}>
@@ -79,12 +81,14 @@ function RulesEditor({ value, onChange }: { value: Rules; onChange: (r: Rules) =
       <select className="input" style={{ width: 180 }} aria-label="Field" value={c.field} onChange={(e) => { const o = opsFor(e.target.value, fs); set(i, { field: e.target.value, op: o[0][0], value: e.target.value === 'consent' ? 'opted_in' : '' }); }}>
         {FIELD_OPTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}{fs.map((f) => <option key={f.id} value={`custom.${f.field_key}`}>{f.label}</option>)}</select>
       <select className="input" style={{ width: 200 }} aria-label="Condition" value={c.op} onChange={(e) => set(i, { op: e.target.value })}>{ops.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-      {!noValue(c.op) && (c.field === 'list' ? <select className="input" style={{ width: 200 }} aria-label="List" value={String(c.value ?? '')} onChange={(e) => set(i, { value: e.target.value })}><option value="">Choose a list</option>{(lists.data ?? []).map((l) => <option key={l.id} value={l.id}>{l.name} ({l.members})</option>)}</select>
+      {!noValue(c.op) && (c.field === 'campaign' ? <select className="input" style={{ width: 240 }} aria-label="Campaign" value={String(c.value ?? '')} onChange={(e) => set(i, { value: e.target.value })}><option value="">Choose a campaign</option>{(camps.data ?? []).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</select>
+        : c.field === 'list' ? <select className="input" style={{ width: 200 }} aria-label="List" value={String(c.value ?? '')} onChange={(e) => set(i, { value: e.target.value })}><option value="">Choose a list</option>{(lists.data ?? []).map((l) => <option key={l.id} value={l.id}>{l.name} ({l.members})</option>)}</select>
         : c.field === 'consent' ? <select className="input" style={{ width: 200 }} aria-label="Consent" value={String(c.value ?? 'opted_in')} onChange={(e) => set(i, { value: e.target.value })}><option value="opted_in">opted in</option><option value="not_opted_out">not opted out</option><option value="opted_out">opted out</option></select>
         : c.field === 'channel' ? <select className="input" style={{ width: 160 }} aria-label="Channel" value={String(c.value ?? '')} onChange={(e) => set(i, { value: e.target.value })}><option value="">Choose</option><option value="whatsapp">WhatsApp</option></select>
         : <input className="input" style={{ width: 180 }} aria-label="Value" type={['within_days', 'older_than_days', 'gt', 'lt'].includes(c.op) ? 'number' : 'text'} value={String(c.value ?? '')} onChange={(e) => set(i, { value: ['within_days', 'older_than_days', 'gt', 'lt'].includes(c.op) ? Number(e.target.value) : e.target.value })} />)}
       <button className="btn sm" aria-label="Remove condition" onClick={() => onChange({ ...value, conditions: value.conditions.filter((_, k) => k !== i) })}>✕</button>
     </div>; })}
+    {value.conditions.some((c) => c.field === 'campaign') && <div className="muted small">Received and read are WhatsApp's own reports. *Replies (within 3 days) and clicks are estimates.</div>}
     {value.conditions.length < 20 && <div><button className="btn sm" onClick={() => onChange({ ...value, conditions: [...value.conditions, { field: 'label', op: 'has', value: '' }] })}>＋ Add condition</button></div>}
   </div>;
 }
@@ -122,7 +126,7 @@ function Segments({ manage }: { manage: boolean }) {
 }
 function describe(r: Rules) {
   if (!r?.conditions?.length) return 'Every WhatsApp contact';
-  return r.conditions.map((c) => `${c.field.replace('custom.', '').replace('_', ' ')} ${c.op.replace(/_/g, ' ')}${c.value != null && c.value !== '' ? ` ${String(c.value).length > 30 ? 'a list' : c.value}` : ''}`).join(r.match === 'any' ? ' or ' : ' and ');
+  return r.conditions.map((c) => c.field === 'campaign' ? `${(OPS.campaign.find(([k]) => k === c.op)?.[1] ?? c.op).replace('*', '')} a campaign` : `${c.field.replace('custom.', '').replace('_', ' ')} ${c.op.replace(/_/g, ' ')}${c.value != null && c.value !== '' ? ` ${String(c.value).length > 30 ? 'a list' : c.value}` : ''}`).join(r.match === 'any' ? ' or ' : ' and ');
 }
 
 /** Phase 50: the link to Meta's own pricing page and what the rates in use are based on. Shown wherever costs are. */
@@ -227,7 +231,9 @@ const FIELD_CHOICES: [string, string][] = [['first_name', 'First name'], ['name'
 export function CampaignWizard() {
   const { id } = useParams(); const nav = useNavigate(); const toast = useToast(); const { me } = useAuth();
   const [step, setStep] = useState(0); const [cid, setCid] = useState<string | null>(id ?? null);
-  const [s, setS] = useState<any>({ name: '', connection_id: '', template_id: '', params: [], extra: {}, audience: { mode: 'rules', segment_id: '', rules: { match: 'all', conditions: [{ field: 'consent', op: 'is', value: 'opted_in' }] }, require_opt_in: true },
+  // Phase 51: "Follow up" on a report opens the wizard with the audience already set (e.g. read but did not reply)
+  const [sp] = useSearchParams(); const rt = !id && /^[0-9a-f-]{36}$/.test(sp.get('retarget') ?? '') && OPS.campaign.some(([k]) => k === sp.get('who')) ? { id: sp.get('retarget')!, who: sp.get('who')! } : null;
+  const [s, setS] = useState<any>({ name: rt ? `Follow-up: ${(sp.get('name') ?? '').slice(0, 100)}`.replace(/: $/, '') : '', connection_id: '', template_id: '', params: [], extra: {}, audience: { mode: 'rules', segment_id: '', rules: { match: 'all', conditions: [...(rt ? [{ field: 'campaign', op: rt.who, value: rt.id }] : []), { field: 'consent', op: 'is', value: 'opted_in' }] }, require_opt_in: true },
     when: 'now', send_at_local: '', timezone: (me as any)?.org?.timezone ?? 'Asia/Kolkata', recurrence: 'none', repeat_until_local: '', rate_per_minute: 60, track_links: true });
   const conns = useFetch(() => api.get('/api/engage/connections').then((r) => (r.data.connections as any[]).filter((c) => c.status !== 'disconnected')), []);
   const tpls = useFetch(() => api.get('/api/engage/templates').then((r) => r.data as any[]), []);
@@ -341,6 +347,8 @@ function ReviewPanel({ rev }: { rev: any }) {
       <Stat label="Estimated cost" value={money(rev.cost.amount, rev.cost.currency)} sub={rev.cost.category ? rev.cost.category.toLowerCase() : undefined} icon="wallet" />
       <Stat label="Daily limit" value={rev.limit?.daily_limit ? fmtNum(rev.limit.daily_limit) : rev.limit ? 'Unlimited' : '—'} sub={rev.limit ? `${fmtNum(rev.limit.used_last_24h)} used in 24 h${rev.limit.assumed ? ' · assumed until Meta reports it' : ''}` : undefined} icon="clock" />
     </div>
+    {rev.send_rules && (rev.send_rules.frequency_cap > 0 || rev.send_rules.meta_limited > 0) && <div className="small">
+      <b>{fmtNum(rev.send_rules.will_send)}</b> will actually be sent: {[rev.send_rules.frequency_cap && `${fmtNum(rev.send_rules.frequency_cap)} at your limit of ${rev.send_rules.cap} marketing message(s) in ${rev.send_rules.cap_days} days`, rev.send_rules.meta_limited && `${fmtNum(rev.send_rules.meta_limited)} recently limited by Meta`].filter(Boolean).join(' · ')} are left out. The cost estimate covers only those sent.</div>}
     <div className="muted small">{rev.cost.note}</div>
     <MetaPricingNote compact />
     {rev.cost.by_market.length > 0 && <div className="table-wrap"><table className="t"><thead><tr><th>Country</th><th className="right">People</th><th className="right">Rate</th><th className="right">Cost</th></tr></thead><tbody>{rev.cost.by_market.map((m: any) => <tr key={m.market}><td>{m.market === '*' ? 'Other countries' : m.market}</td><td className="right">{fmtNum(m.people)}</td><td className="right">{m.rate == null ? 'no rate' : `${m.currency} ${m.rate} each`}</td><td className="right">{m.amount == null ? '—' : `${m.currency} ${m.amount}`}</td></tr>)}</tbody></table></div>}
@@ -348,6 +356,7 @@ function ReviewPanel({ rev }: { rev: any }) {
   </div>;
 }
 
+const SKIP_LABEL: Record<string, string> = { opted_out: 'opted out', frequency_cap: 'frequency cap reached', meta_limited: 'limited by Meta (marketing)' };
 // ------------------------------------------------------------------ the report
 export function CampaignReport() {
   const { id } = useParams(); const nav = useNavigate(); const { can } = useAuth(); const manage = can('comms:campaign');
@@ -389,6 +398,12 @@ export function CampaignReport() {
       </div>
       <p className="muted small">{c.engagement.note} {c.cost.note}</p>
       <MetaPricingNote compact />
+      {manage && c.follow_up && Object.keys(c.follow_up.counts).length > 0 && <div className="card card-pad" style={{ marginTop: 12 }}>
+        <b>Follow up</b> <span className="muted small">Send a new campaign to people based on what they did with this one{c.runs.length ? ' (all its runs)' : ''}.</span>
+        <div className="row wrap" style={{ gap: 8, marginTop: 8 }}>{OPS.campaign.map(([op, label]) => { const n = c.follow_up.counts[op] ?? 0;
+          return <button key={op} className="btn sm" disabled={!n} onClick={() => nav(`/engage/campaigns/new${qs({ retarget: c.follow_up.campaign_id, who: op, name: c.name })}`)}>{label.charAt(0).toUpperCase() + label.slice(1)} <b>({fmtNum(n)})</b></button>; })}</div>
+        <div className="muted small" style={{ marginTop: 6 }}>{c.follow_up.note}</div>
+      </div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12, margin: '12px 0' }}>
         {c.delivery.errors.length > 0 && <div className="card card-pad"><b>Why messages were not delivered</b>{c.delivery.errors.map((e: any) => <div key={e.error} className="small row" style={{ justifyContent: 'space-between', gap: 8 }}><span>{e.error}</span><b>{fmtNum(e.count)}</b></div>)}</div>}
         {c.engagement.links.length > 0 && <div className="card card-pad"><b>Links</b>{c.engagement.links.map((l: any) => <div key={l.code} className="small row" style={{ justifyContent: 'space-between', gap: 8 }}><span style={{ wordBreak: 'break-all' }}>{l.url}</span><b>{fmtNum(l.clicks)} clicks</b></div>)}</div>}
@@ -400,8 +415,59 @@ export function CampaignReport() {
           <select className="input" style={{ width: 170 }} aria-label="Filter" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(1); }}><option value="">Everyone</option>{['pending', 'sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled', 'clicked'].map((x) => <option key={x} value={x}>{x}</option>)}</select></div>
         <Async q={rec}>{(r: any) => !r.data.length ? <Empty compact icon="👥" title="Nobody here" /> : <Fragment><div className="table-wrap"><table className="t"><thead><tr><th>Person</th><th>Status</th><th>Sent</th><th>Delivered</th><th>Read</th><th>Clicked*</th></tr></thead>
           <tbody>{r.data.map((x: any) => <tr key={x.id}><td><Link to={`/bots/inbox?c=${encodeURIComponent(x.phone)}`}>{x.name ?? x.phone}</Link><div className="muted small">{x.phone}</div></td>
-            <td><Badge tone={x.status === 'failed' ? 'bad' : x.status === 'read' || x.status === 'delivered' ? 'ok' : x.status === 'skipped' || x.status === 'cancelled' ? '' : 'info'}>{x.status}</Badge>{x.skip_reason && <div className="muted small">{x.skip_reason.replace(/_/g, ' ')}</div>}{x.error && <div className="small" style={{ color: 'var(--danger, #b91c1c)' }}>{x.error}</div>}</td>
+            <td><Badge tone={x.status === 'failed' ? 'bad' : x.status === 'read' || x.status === 'delivered' ? 'ok' : x.status === 'skipped' || x.status === 'cancelled' ? '' : 'info'}>{x.status}</Badge>{x.skip_reason && <div className="muted small">{SKIP_LABEL[x.skip_reason] ?? x.skip_reason.replace(/_/g, ' ')}</div>}{x.error && <div className="small" style={{ color: 'var(--danger, #b91c1c)' }}>{x.error}</div>}</td>
             <td className="small">{x.sent_at ? fmtDateTime(x.sent_at) : '—'}</td><td className="small">{x.delivered_at ? fmtDateTime(x.delivered_at) : '—'}</td><td className="small">{x.read_at ? fmtDateTime(x.read_at) : '—'}</td><td className="small">{x.clicked_at ? `${fmtDateTime(x.clicked_at)}${x.clicks > 1 ? ` (${x.clicks}×)` : ''}` : '—'}</td></tr>)}</tbody></table></div>
           <Pager meta={r.meta} onPage={setPage} /></Fragment>}</Async></div>}
     </>; }}</Async>;
+}
+
+// ------------------------------------------------------------------ Phase 51: sending rules and satisfaction survey
+function SendingRules({ admin }: { admin: boolean }) {
+  const q = useFetch(() => api.get('/api/engage/send-settings').then((r) => r.data as any), []);
+  const csat = useFetch(() => api.get('/api/engage/csat').then((r) => r.data as any), []);
+  const [f, setF] = useState<any>(null); const { busy, run } = useAction();
+  useEffect(() => { if (q.data) setF({ ...q.data }); }, [q.data]);
+  if (!f) return <Async q={q}>{() => null}</Async>;
+  const set = (p: any) => setF({ ...f, ...p }); const dis = !admin;
+  const save = () => void run(async () => { const { default_csat_question: _x, ...body } = f; await api.put('/api/engage/send-settings', { ...body, csat_question: body.csat_question || null }); q.reload(); }, 'Saved.');
+  const t = csat.data?.total;
+  return <div style={{ display: 'grid', gap: 12 }}>
+    {!admin && <div className="banner">Only someone who manages Engage can change these.</div>}
+    <div className="card card-pad" style={{ display: 'grid', gap: 8 }}>
+      <b>🌙 Quiet hours</b><span className="muted small">Marketing campaigns do not send during these hours; sending waits and continues by itself afterwards. Utility messages (reminders, receipts) are not affected.</span>
+      <label className="row" style={{ gap: 6 }}><input type="checkbox" disabled={dis} checked={f.quiet_on} onChange={(e) => set({ quiet_on: e.target.checked })} />Do not send marketing between</label>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <input className="input" style={{ width: 120 }} type="time" aria-label="Quiet from" disabled={dis || !f.quiet_on} value={f.quiet_from} onChange={(e) => set({ quiet_from: e.target.value })} /><span className="small">and</span>
+        <input className="input" style={{ width: 120 }} type="time" aria-label="Quiet until" disabled={dis || !f.quiet_on} value={f.quiet_to} onChange={(e) => set({ quiet_to: e.target.value })} />
+        <input className="input" style={{ width: 200 }} aria-label="Time zone" disabled={dis || !f.quiet_on} value={f.quiet_tz} onChange={(e) => set({ quiet_tz: e.target.value })} />
+      </div>
+    </div>
+    <div className="card card-pad" style={{ display: 'grid', gap: 8 }}>
+      <b>📉 How often one person gets marketing</b>
+      <label className="row wrap" style={{ gap: 6 }}><input type="checkbox" disabled={dis} checked={f.freq_cap != null} onChange={(e) => set({ freq_cap: e.target.checked ? 2 : null })} />At most
+        <input className="input" style={{ width: 70 }} type="number" min={1} max={50} aria-label="Messages" disabled={dis || f.freq_cap == null} value={f.freq_cap ?? ''} onChange={(e) => set({ freq_cap: Math.max(1, Number(e.target.value) || 1) })} />marketing campaign message(s) in
+        <input className="input" style={{ width: 70 }} type="number" min={1} max={60} aria-label="Days" disabled={dis || f.freq_cap == null} value={f.freq_days} onChange={(e) => set({ freq_days: Math.max(1, Number(e.target.value) || 1) })} />days</label>
+      <div className="row wrap" style={{ gap: 6 }}><span className="small">When Meta does not deliver a marketing message to someone because of its own limit (error 131049), leave them out of marketing for</span>
+        <input className="input" style={{ width: 70 }} type="number" min={1} max={60} aria-label="Rest days" disabled={dis} value={f.meta_rest_days} onChange={(e) => set({ meta_rest_days: Math.max(1, Number(e.target.value) || 1) })} /><span className="small">days.</span></div>
+      <span className="muted small">Meta limits how many marketing messages one person receives from all businesses. Messages it holds back are not charged. We never resend around that limit; people over your own cap are skipped and shown as skipped in the report.</span>
+    </div>
+    <div className="card card-pad" style={{ display: 'grid', gap: 8 }}>
+      <b>⭐ Satisfaction survey</b><span className="muted small">When a chat is marked resolved, ask the person “How did we do?” with three buttons. Only sent while WhatsApp's 24-hour reply window is open, never to opted-out numbers, at most once a day per person. A “Not good” answer reopens the chat.</span>
+      <label className="row" style={{ gap: 6 }}><input type="checkbox" disabled={dis} checked={f.csat_on} onChange={(e) => set({ csat_on: e.target.checked })} />Ask when a chat is resolved</label>
+      <Field label="Question"><input className="input" maxLength={300} disabled={dis || !f.csat_on} placeholder={f.default_csat_question} value={f.csat_question ?? ''} onChange={(e) => set({ csat_question: e.target.value })} /></Field>
+    </div>
+    {admin && <div><button className="btn primary" disabled={busy} onClick={save}>Save</button></div>}
+    <div className="card card-pad">
+      <b>Survey results</b> <span className="muted small">last 30 days</span>
+      {!t || !t.asked ? <div className="muted small" style={{ marginTop: 6 }}>No surveys sent yet.</div> : <>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10, marginTop: 8 }}>
+          <Stat label="Asked" value={fmtNum(t.asked)} icon="chat" /><Stat label="Answered" value={fmtNum(t.answered)} sub={pct(t.answered, t.asked)} icon="check" />
+          <Stat label="Satisfied" value={t.satisfied_pct == null ? '—' : `${t.satisfied_pct}%`} sub={`${t.great} great · ${t.okay} okay · ${t.poor} not good`} icon="star" />
+        </div>
+        <div className="table-wrap" style={{ marginTop: 8 }}><table className="t"><thead><tr><th>Team member</th><th className="right">Asked</th><th className="right">Answered</th><th className="right">😀</th><th className="right">🙂</th><th className="right">🙁</th><th className="right">Satisfied</th></tr></thead>
+          <tbody>{csat.data.by_agent.map((a: any) => <tr key={a.agent_id ?? 'none'}><td>{a.name}</td><td className="right">{a.asked}</td><td className="right">{a.answered}</td><td className="right">{a.great}</td><td className="right">{a.okay}</td><td className="right">{a.poor}</td><td className="right">{a.satisfied_pct == null ? '—' : `${a.satisfied_pct}%`}</td></tr>)}</tbody></table></div>
+        <div className="muted small">{csat.data.note}</div>
+      </>}
+    </div>
+  </div>;
 }

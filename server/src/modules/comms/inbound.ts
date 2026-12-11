@@ -51,6 +51,8 @@ export async function processInbound(messages: InboundMessage[]) {
     const mediaOnly = !!m.media && !prepared?.transcript && !m.media.caption?.trim();      // a photo with no words: for the team, not the bots
     // Phase 29: button taps ("We'll be there" / "Can't make it"), booking inside WhatsApp and AI answers. STOP / START always keep their meaning.
     if (intent !== 'stop' && intent !== 'start') {
+      // Phase 51: a tap on the satisfaction survey buttons is recorded, not answered by the bots
+      if (m.replyId?.startsWith('csat:') && await (await import('../engage/sendrules.js')).answerCsat(e164, m.replyId, m.orgId ?? null)) { out.replied++; return; }
       const demo = await (await import('../demo/chat.js')).handleDemoInbound({ phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null, media: prepared, mediaOnly, orgId: m.orgId ?? null });
       if (demo.replied) out.replied++;
       if (demo.handled) {

@@ -16,6 +16,7 @@ import { toE164 } from './contacts.js';
 import { sendRaw, type Result } from './providers.js';
 import { beat } from '../system/ops.js';
 import { assertWithin } from '../billing/plans.js';
+import { inQuietHours, isMarketing, restingPhones } from './sendrules.js';
 import { countryOf, CURRENCIES, loadMarkets, PricingError, pricingPageUrl, rateSource, syncMetaRates } from './pricing.js';
 
 /**
@@ -58,13 +59,16 @@ const validTz = (tz: string) => { try { new Intl.DateTimeFormat('en-US', { timeZ
 // ------------------------------------------------------------------ segments
 const keyRe = /^[a-z][a-z0-9_]{0,39}$/;
 const cond = z.object({
-  field: z.string().regex(/^(label|list|city|email|source|channel|consent|last_message|added|custom\.[a-z][a-z0-9_]{0,39})$/, 'Unknown field.'),
-  op: z.enum(['has', 'not_has', 'in', 'not_in', 'is', 'is_not', 'contains', 'is_set', 'not_set', 'within_days', 'older_than_days', 'never', 'gt', 'lt']),
+  field: z.string().regex(/^(label|list|city|email|source|channel|consent|last_message|added|campaign|custom\.[a-z][a-z0-9_]{0,39})$/, 'Unknown field.'),
+  op: z.enum(['has', 'not_has', 'in', 'not_in', 'is', 'is_not', 'contains', 'is_set', 'not_set', 'within_days', 'older_than_days', 'never', 'gt', 'lt',
+    'got', 'not_read', 'read_no_reply', 'replied', 'clicked']),   // Phase 51: retargeting by what people did with an earlier campaign
   value: z.union([z.string().trim().max(120), z.number()]).nullish(),
 });
 export const rulesSchema = z.object({ match: z.enum(['all', 'any']).default('all'), conditions: z.array(cond).max(20).default([]) });
 type Rules = z.infer<typeof rulesSchema>;
 
+const REPLY_DAYS = 3;   // a reply within this many days of a campaign message is attributed to it (an estimate)
+export const RETARGET_OPS = ['got', 'not_read', 'read_no_reply', 'replied', 'clicked'] as const;
 /** Rules as SQL over wa_contacts c (WhatsApp contacts only, linked duplicates excluded). */
 function compile(orgId: string, rules: Rules) {
   const p: unknown[] = [orgId]; const add = (v: unknown) => { p.push(v); return `$${p.length}`; };
@@ -98,6 +102,17 @@ function compile(orgId: string, rules: Rules) {
       else if (c.op === 'within_days') s = `c.last_in_at >= DATE_SUB(NOW(3), INTERVAL ${days()} DAY)`;
       else if (c.op === 'older_than_days') s = `(c.last_in_at IS NULL OR c.last_in_at < DATE_SUB(NOW(3), INTERVAL ${days()} DAY))`;
       else throw badRequest('Use "within", "more than … ago" or "never" for the last message.');
+    } else if (c.field === 'campaign') {
+      // Phase 51: retargeting. The campaign and its repeat runs; statuses are WhatsApp's own, replies and clicks are estimates.
+      if (!z.string().uuid().safeParse(v).success) throw badRequest('Choose a campaign.');
+      const id = add(v);
+      const of = (cond: string) => `EXISTS (SELECT 1 FROM wa_campaign_recipients r WHERE r.org_id = c.org_id AND r.phone = c.phone AND r.campaign_id IN (SELECT k.id FROM wa_campaigns k WHERE k.org_id = c.org_id AND (k.id = ${id} OR k.parent_id = ${id})) AND ${cond})`;
+      const got = of(`r.status IN ('sent','delivered','read')`); const read = of(`r.status = 'read'`);
+      const replied = of(`r.sent_at IS NOT NULL AND EXISTS (SELECT 1 FROM wa_conversation v WHERE v.org_id = r.org_id AND v.phone = r.phone AND v.direction = 'in' AND v.created_at BETWEEN r.sent_at AND DATE_ADD(r.sent_at, INTERVAL ${REPLY_DAYS} DAY))`);
+      if (c.op === 'got') s = got; else if (c.op === 'not_read') s = `${got} AND NOT ${read}`;
+      else if (c.op === 'read_no_reply') s = `${read} AND NOT ${replied}`; else if (c.op === 'replied') s = replied;
+      else if (c.op === 'clicked') s = of('r.clicked_at IS NOT NULL');
+      else throw badRequest('For a campaign, use: received it, did not read it, read but did not reply, replied, or clicked a link.');
     } else if (c.field === 'added') {
       if (c.op === 'within_days') s = `c.first_seen_at >= DATE_SUB(NOW(3), INTERVAL ${days()} DAY)`;
       else if (c.op === 'older_than_days') s = `c.first_seen_at < DATE_SUB(NOW(3), INTERVAL ${days()} DAY)`;
@@ -345,7 +360,16 @@ async function review(c: any) {
   const { problems, conn, t } = await readyToSend(c);
   const aud = c.audience ? await resolveAudience(c.org_id, audienceSchema.parse(j(c.audience, {}))) : null;
   const phones = aud?.eligible.map((x) => x.phone) ?? [];
-  const cost = await estimateCost(c.org_id, phones, t?.category ?? null);
+  // Phase 51: marketing only: people at the frequency cap or recently limited by Meta are left out when sending
+  let rules: any = null; let toSend = phones;
+  if (isMarketing(t?.category)) {
+    const rest = await restingPhones(c.org_id);
+    const cap = phones.filter((p) => rest.cap.has(p) && !rest.meta.has(p)).length; const meta = phones.filter((p) => rest.meta.has(p)).length;
+    toSend = phones.filter((p) => !rest.cap.has(p) && !rest.meta.has(p));
+    rules = { frequency_cap: cap, meta_limited: meta, will_send: toSend.length, cap: rest.settings.freq_cap, cap_days: rest.settings.freq_days, meta_rest_days: rest.settings.meta_rest_days,
+      quiet_hours: rest.settings.quiet_on ? { from: rest.settings.quiet_from, to: rest.settings.quiet_to, tz: rest.settings.quiet_tz, now: inQuietHours(rest.settings) } : null };
+  }
+  const cost = await estimateCost(c.org_id, toSend, t?.category ?? null);
   let limitInfo: any = null;
   if (conn) {
     const lim = dailyLimit(conn.messaging_tier); const used = await usedToday(conn.id);
@@ -356,9 +380,12 @@ async function review(c: any) {
   if (aud?.skipped.no_opt_in) warnings.push(`${aud.skipped.no_opt_in} contact(s) have no recorded opt-in and are skipped.`);
   if (aud?.skipped.opted_out) warnings.push(`${aud.skipped.opted_out} contact(s) opted out and are skipped.`);
   if (limitInfo && limitInfo.days_needed > 1) warnings.push(`This number can start conversations with ${limitInfo.daily_limit} people a day, so sending takes about ${limitInfo.days_needed} days.`);
+  if (rules?.frequency_cap) warnings.push(`${rules.frequency_cap} contact(s) already got ${rules.cap} marketing message(s) in the last ${rules.cap_days} days and will be skipped (your frequency cap).`);
+  if (rules?.meta_limited) warnings.push(`${rules.meta_limited} contact(s) were recently not sent a marketing message by Meta (Meta limits how much marketing one person gets) and will be skipped for ${rules.meta_rest_days} days.`);
+  if (rules?.quiet_hours?.now) warnings.push(`It is quiet hours now (${rules.quiet_hours.from}–${rules.quiet_hours.to}). Sending will start at ${rules.quiet_hours.to}.`);
   if (limitInfo?.quality === 'RED') warnings.push('This number\'s quality rating is low (red). Sending marketing now can get the number restricted.');
   if (!aud?.eligible.length && c.audience) problems.push('Nobody in this audience can be messaged.');
-  return { problems, warnings, matched: aud?.matched ?? 0, recipients: phones.length, skipped: aud?.skipped ?? null, cost, limit: limitInfo,
+  return { problems, warnings, matched: aud?.matched ?? 0, recipients: phones.length, skipped: aud?.skipped ?? null, send_rules: rules, cost, limit: limitInfo,
     template: t ? { id: t.id, name: t.name, category: t.category, language: t.language, body: t.body_preview, needs: templateNeeds(t) } : null,
     sample: aud?.eligible.slice(0, 3).map((x) => ({ name: x.name, phone: mask(x.phone), params: bodyParams(j(c.params, []), x, null, null) })) ?? [] };
 }
@@ -473,10 +500,11 @@ campaignsRouter.post('/campaigns/:id/cancel', manage, wrap(async (req, res) => {
 campaignsRouter.post('/campaigns/:id/retry-failed', manage, wrap(async (req, res) => {
   const c = await own(req, parse(uuid, req.params.id)); if (!['completed', 'failed'].includes(c.status)) throw conflict('Only a finished campaign can be retried.', 'BAD_STATE');
   const { problems } = await readyToSend({ ...c, send_at: null }); if (problems.length) throw badRequest(problems[0]);
-  // opted-out numbers, and errors WhatsApp says will not change (not on WhatsApp, blocked marketing, re-engagement), are never retried
+  // opted-out numbers, and errors WhatsApp says will not change (not on WhatsApp, blocked marketing, re-engagement), are never retried.
+  // Phase 51: nor Meta's marketing limit (131049): retrying it would work around Meta's limit, which we never do.
   const r: any = await exec(`UPDATE wa_campaign_recipients r SET status = 'pending', attempts = 0, next_attempt_at = NULL, error = NULL, claim_token = NULL
       WHERE r.campaign_id = $1 AND r.status = 'failed' AND NOT EXISTS (SELECT 1 FROM whatsapp_optouts o WHERE o.org_id = r.org_id AND o.phone = r.phone)
-        AND (r.error IS NULL OR (r.error NOT LIKE 'META_131026%' AND r.error NOT LIKE 'META_131050%' AND r.error NOT LIKE '%131026%' AND r.error NOT LIKE '%131050%'))`, [c.id]);
+        AND (r.error IS NULL OR (r.error NOT LIKE 'META_131026%' AND r.error NOT LIKE 'META_131050%' AND r.error NOT LIKE '%131026%' AND r.error NOT LIKE '%131050%' AND r.error NOT LIKE '%131049%'))`, [c.id]);
   if (r.affectedRows) await exec(`UPDATE wa_campaigns SET status = 'running', finished_at = NULL WHERE id = $1`, [c.id]);
   await audit({ orgId: c.org_id, actor: req.user, action: 'engage.campaign_retried', entityType: 'wa_campaign', entityId: c.id, next: { requeued: r.affectedRows }, req });
   if (r.affectedRows) kick(c.id);
@@ -525,6 +553,16 @@ export async function runCampaignsOnce(opts: { only?: string } = {}) {
     const { problems, conn, t } = await readyToSend({ ...c, send_at: null, recurrence: 'none' });
     if (problems.length) { await exec(`UPDATE wa_campaigns SET status = 'paused', paused_at = NOW(3), waiting_reason = $2 WHERE id = $1 AND status = 'running'`, [c.id, `Paused: ${problems[0]}`.slice(0, 200)]); continue; }
     const creds = credsOf(conn!)!;
+    // Phase 51: marketing waits during quiet hours, and leaves out people at the frequency cap or limited by Meta
+    let rest: Awaited<ReturnType<typeof restingPhones>> | null = null;
+    if (isMarketing(t!.category)) {
+      rest = await restingPhones(c.org_id);
+      if (inQuietHours(rest.settings)) {
+        stats.waiting++;
+        await exec(`UPDATE wa_campaigns SET waiting_reason = $2 WHERE id = $1`, [c.id, `Waiting: quiet hours (${rest.settings.quiet_from}–${rest.settings.quiet_to}). Sending continues automatically at ${rest.settings.quiet_to}.`]);
+        continue;
+      }
+    }
     if (!budgets.has(conn!.id)) { const lim = dailyLimit(conn!.messaging_tier); budgets.set(conn!.id, { minute: Math.max(0, 6000 - (await sentLastMinute(conn!.id))), day: Number.isFinite(lim) ? Math.max(0, lim - (await usedToday(conn!.id))) : Number.POSITIVE_INFINITY }); }
     const bud = budgets.get(conn!.id)!;
     const mine = Math.max(0, c.rate_per_minute - Number((await queryOne(`SELECT COUNT(*) AS n FROM wa_campaign_recipients WHERE campaign_id = $1 AND sent_at > DATE_SUB(NOW(3), INTERVAL 60 SECOND)`, [c.id]))!.n));
@@ -545,6 +583,8 @@ export async function runCampaignsOnce(opts: { only?: string } = {}) {
           if (await queryOne(`SELECT 1 AS x FROM whatsapp_optouts WHERE org_id = $1 AND phone = $2`, [r.org_id, r.phone])) {
             await exec(`UPDATE wa_campaign_recipients SET status = 'skipped', skip_reason = 'opted_out', claim_token = NULL WHERE id = $1`, [r.id]); continue;
           }
+          const resting = rest?.meta.has(r.phone) ? 'meta_limited' : rest?.cap.has(r.phone) ? 'frequency_cap' : null;
+          if (resting) { await exec(`UPDATE wa_campaign_recipients SET status = 'skipped', skip_reason = $2, claim_token = NULL WHERE id = $1`, [r.id, resting]); continue; }
           const frozen = j<any>(r.params, {}).values as string[] ?? [];
           // tracked links are filled in now (the token needs this row's id); everything else is what was frozen at the start
           const values = c.track_links && links.size ? params.map((p, i) => p.type === 'link' && links.get(p.value) ? `${appUrl()}/r/${links.get(p.value)}/${linkToken(Number(r.id), links.get(p.value)!)}` : frozen[i] ?? '') : frozen;
@@ -648,10 +688,16 @@ campaignsRouter.get('/campaigns/:id', read, wrap(async (req, res) => {
   const delivered = co ? co.delivered + co.read : 0;
   const actualEst = tpl && co ? await estimateCost(c.org_id, (await query(`SELECT phone FROM wa_campaign_recipients WHERE campaign_id = $1 AND status IN ('delivered','read')`, [c.id])).map((r: any) => r.phone), tpl.category) : null;
   const skips = await query(`SELECT skip_reason, COUNT(*) AS n FROM wa_campaign_recipients WHERE campaign_id = $1 AND status = 'skipped' GROUP BY skip_reason`, [c.id]);
+  // Phase 51: how many people each follow-up audience has (before opt-out and opt-in checks, which the new campaign applies)
+  const followUp: Record<string, number> = {};
+  if (!['draft', 'scheduled'].includes(c.status)) for (const op of RETARGET_OPS) {
+    const { where, params } = compile(c.org_id, { match: 'all', conditions: [{ field: 'campaign', op, value: c.parent_id ?? c.id }] });
+    followUp[op] = Number((await queryOne(`SELECT COUNT(*) AS n FROM wa_contacts c WHERE ${where}`, params))!.n);
+  }
   ok(res, {
     ...c, params: j(c.params, []), extra: j(c.extra, null), audience: j(c.audience, null), est_cost: c.est_cost == null ? null : Number(c.est_cost), track_links: !!c.track_links,
     waiting_reason: String(c.waiting_reason ?? '').startsWith('was:') ? null : c.waiting_reason,
-    template: tpl, number: conn, counts: co, runs,
+    template: tpl, number: conn, counts: co, runs, follow_up: { campaign_id: c.parent_id ?? c.id, counts: followUp, note: 'Received and read are WhatsApp\'s statuses; replied and clicked are estimates. A follow-up campaign still skips opted-out people.' },
     engagement: { clicked: co?.clicked ?? 0, replied: Number(replied?.n ?? 0), links: links.map((l: any) => ({ ...l, clicks: Number(l.clicks) })), note: 'Clicks and replies are engagement estimates: link previews are not counted, and a reply within 3 days is attributed to the campaign.' },
     delivery: { note: 'Sent, delivered, read and failed are WhatsApp\'s own status reports.', delivered, errors: errors.map((e: any) => ({ error: e.error, count: Number(e.n) })), skipped_while_sending: skips.map((s: any) => ({ reason: s.skip_reason, count: Number(s.n) })), timeline: timeline.map((t: any) => ({ hour: t.hour, sent: Number(t.n) })) },
     cost: { estimated_at_launch: c.est_cost == null ? null : Number(c.est_cost), currency: c.est_currency, delivered_estimate: actualEst?.amount ?? null, delivered_currency: actualEst?.currency ?? null, note: 'Estimates from your rate card. Meta bills you directly.' },

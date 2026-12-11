@@ -138,6 +138,8 @@ describe('sending', () => {
     d = (await w.admin.get(`/api/engage/campaigns/${c}`)).body.data;
     expect(d.counts).toMatchObject({ read: 1, sent: 1, failed: 1, accepted: 2 });
     expect(d.delivery.errors[0].error).toContain('131049');
+    // Phase 51: someone Meta limited (131049) is left out of marketing for 7 days; let that time pass so the later tests reach everyone
+    await exec(`UPDATE wa_campaign_recipients SET sent_at = DATE_SUB(NOW(3), INTERVAL 8 DAY), claimed_at = DATE_SUB(NOW(3), INTERVAL 8 DAY) WHERE id = $1`, [rs[1].id]);
     // clicks: counted once per person, link previews and forged tokens are not counted
     const link = String(mine.find((s) => `+${s.to}` === rs[0].phone)!.body.template.components[0].parameters[1].text); const path = new URL(link).pathname;
     expect((await request(app).get(path).set('User-Agent', 'WhatsApp/2.23 A')).status).toBe(302);

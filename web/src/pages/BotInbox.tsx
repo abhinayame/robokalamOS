@@ -56,7 +56,7 @@ export default function BotInbox() {
   useEffect(() => { lockAt.current = 0; setLockedErr(false); }, [phone]);
   const fileRef = useRef<HTMLInputElement>(null);
   const sendFile = (f: File) => { if (!c) return; void act(async () => { await api.upload2(`/api/engage/inbox/${enc(c.phone)}/media?${new URLSearchParams({ name: f.name, caption: text.trim(), ...(lockedErr ? { force: '1' } : {}) })}`, f); setText(''); toast('Sent.'); }); };
-  const setState = (b: Record<string, unknown>) => { if (c) void act(async () => { await api.put(`/api/engage/inbox/${enc(c.phone)}/state`, b); }); };
+  const setState = (b: Record<string, unknown>) => { if (c) void act(async () => { const r = await api.put(`/api/engage/inbox/${enc(c.phone)}/state`, b); if (r.data?.survey?.asked) toast('Resolved. The satisfaction survey was sent.'); }); };
   const act = async (fn: () => Promise<void>) => { setBusy(true); setErr(''); try { await fn(); thread.reload(); list.reload(); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
   const c = thread.data?.contact;
   const here = ai && c && ai.phone === c.phone ? ai : null;
