@@ -48,6 +48,8 @@ const schema = z.object({
   META_APP_SECRET: z.preprocess(blank, z.string().min(8).optional()),    // signs webhook calls (X-Hub-Signature-256)
   META_VERIFY_TOKEN: z.preprocess(blank, z.string().min(8).optional()),  // you choose it; Meta echoes it when you save the webhook
   META_API_BASE: z.preprocess(blank, z.string().url().default('https://graph.facebook.com')),   // tests point this at a stand-in
+  // Phase 50: Meta's WhatsApp pricing page. Rate cards are read from the links on it (Rate card → Update from Meta, and once a day).
+  META_PRICING_URL: z.preprocess(blank, z.string().url().default('https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing')),
   META_API_VERSION: z.preprocess(blank, z.string().regex(/^v\d+\.\d+$/).default('v21.0')),
   META_APP_ID: z.preprocess(blank, z.string().regex(/^\d{5,25}$/, 'digits only').optional()),   // Phase 38: needed to upload sample files for photo / video / document template headers
   META_WABA_ID: z.preprocess(blank, z.string().regex(/^\d{5,25}$/, 'digits only').optional()),   // WhatsApp Business Account id (Click-to-WhatsApp ad conversions)

@@ -16,6 +16,7 @@ import { preflight } from './lib/preflight.js';
 import { startEngageMonitor, stopEngageMonitor } from './modules/engage/connections.js';
 import { startTemplateSync, stopTemplateSync } from './modules/engage/templates.js';
 import { startCampaignSender, stopCampaignSender } from './modules/engage/campaigns.js';
+import { startRateSync, stopRateSync } from './modules/engage/pricing.js';
 import { startWorkflowWorker, stopWorkflowWorker } from './modules/engage/workflows.js';
 import { startDeliveryWorker, stopDeliveryWorker } from './modules/engage/developers.js';
 import { startReportWorker, stopReportWorker } from './modules/engage/reports.js';
@@ -42,6 +43,7 @@ async function main() {
   startEngageMonitor();
   startTemplateSync();                   // Meta template approvals, if a webhook is missed
   startCampaignSender();
+  startRateSync();                       // Phase 50: Meta's published rate card, once a day
   startWorkflowWorker();
   startDeliveryWorker();                 // Phase 43: outgoing webhooks
   startReportWorker();                   // Phase 43: scheduled reports
@@ -60,7 +62,7 @@ async function main() {
     logger.info(`${sig} received, shutting down`);
     stopCommsWorker(); stopBirthdayWorker();
     stopEngageMonitor(); stopTemplateSync();
-    stopCampaignSender();
+    stopCampaignSender(); stopRateSync();
     stopWorkflowWorker();
     stopDeliveryWorker();
     stopReportWorker(); stopBillingWorker(); stopOpsMonitor();

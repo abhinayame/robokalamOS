@@ -22,6 +22,15 @@ import { CSRF_COOKIE } from '../../middleware/csrf.js';
 const REFRESH_COOKIE = 'rk_rt';
 const router = Router();
 
+/**
+ * The browser app signs in with httpOnly cookies and never needs the access token itself, so it is returned in the JSON body only to clients
+ * that ask for it (scripts, Postman, a future mobile app: header `X-Token-Delivery: body`). A script injected into the page therefore cannot
+ * lift a reusable bearer token out of a sign-in answer.
+ */
+const wantsToken = (req: Request) => (req.get('x-token-delivery') ?? '').toLowerCase() === 'body';
+/** Two tabs refreshing with the same cookie at once is normal; the same old token minutes later means it was copied. */
+const REUSE_GRACE_SECONDS = 30;
+
 // Constant-time-ish defence against user enumeration by response timing.
 const DUMMY_HASH = await hashPassword('not-a-real-password');
 
@@ -115,29 +124,45 @@ router.post('/login', loginLimiter, wrap(async (req, res) => {
   const csrf = randomToken(24);
   setAuthCookies(res, access, refresh, csrf);
   await audit({ orgId: u.org_id, actor: { id: u.id, email: u.email }, action: 'auth.login', entityType: 'user', entityId: u.id, req });
-  ok(res, { user: await profile(u.id), access_token: access, csrf_token: csrf });
+  ok(res, { user: await profile(u.id), ...(wantsToken(req) ? { access_token: access } : {}), csrf_token: csrf });
 }));
 
 router.post('/refresh', limit('refresh', 60), wrap(async (req, res) => {
-  const token = req.cookies?.[REFRESH_COOKIE] ?? (typeof req.body?.refresh_token === 'string' ? req.body.refresh_token : null);
+  const fromBody = typeof req.body?.refresh_token === 'string' && !req.cookies?.[REFRESH_COOKIE];
+  const token = req.cookies?.[REFRESH_COOKIE] ?? (fromBody ? req.body.refresh_token : null);
   if (!token) throw unauthorized();
   const next = randomToken(48);
-  // Rotate atomically: a refresh token can only be used once.
+  // Rotate atomically: a refresh token can only be used once. The one it replaces is kept to recognise a copy used later.
   const rotated = await exec(
-    `UPDATE auth_sessions SET refresh_token_hash = $2
+    `UPDATE auth_sessions SET prev_refresh_hash = refresh_token_hash, rotated_at = NOW(3), refresh_token_hash = $2
       WHERE refresh_token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW(3)`,
     [sha256(token), sha256(next)],
   );
   const s = rotated.affectedRows === 1
     ? await queryOne(`SELECT id, user_id FROM auth_sessions WHERE refresh_token_hash = $1`, [sha256(next)])
     : null;
-  if (!s) { clearAuthCookies(res); throw unauthorized('Your session has expired. Please sign in again.'); }
+  if (!s) {
+    // An already-used refresh token. Within a few seconds of its rotation it is a second tab racing the first: just ask it to retry.
+    // Later, someone else has a copy (stolen cookie or token): sign the whole session out, for the thief and the owner alike.
+    const old = await queryOne(
+      `SELECT s.id, s.user_id, u.org_id, u.email, s.revoked_at, TIMESTAMPDIFF(SECOND, s.rotated_at, NOW(3)) AS age
+         FROM auth_sessions s JOIN users u ON u.id = s.user_id WHERE s.prev_refresh_hash = $1`, [sha256(token)]);
+    if (old && !old.revoked_at && Number(old.age) > REUSE_GRACE_SECONDS) {
+      await exec(`UPDATE auth_sessions SET revoked_at = NOW(3) WHERE id = $1`, [old.id]);
+      forgetSession(old.id);
+      await audit({ orgId: old.org_id, actor: { id: old.user_id, email: old.email }, action: 'auth.refresh_reused', entityType: 'user', entityId: old.user_id, next: { session_id: old.id }, req });
+      logger.warn({ sessionId: old.id }, 'refresh token reused: session revoked');
+    }
+    if (!old || Number(old.age) > REUSE_GRACE_SECONDS) clearAuthCookies(res);   // in the grace window the other tab's new cookies must stay
+    throw unauthorized('Your session has expired. Please sign in again.');
+  }
   const u = await queryOne(`SELECT status FROM users WHERE id = $1 AND deleted_at IS NULL`, [s.user_id]);
   if (!u || u.status !== 'active') { clearAuthCookies(res); throw unauthorized(); }
   const access = signAccess({ sub: s.user_id, sid: s.id });
   const csrf = randomToken(24);
   setAuthCookies(res, access, next, csrf);
-  ok(res, { access_token: access, refresh_token: undefined, csrf_token: csrf });
+  // A cookie client gets new cookies only; the access token in the body is for clients that sent their refresh token in the body.
+  ok(res, { ...(fromBody ? { access_token: access } : {}), csrf_token: csrf });
 }));
 
 router.post('/logout', wrap(async (req, res) => {
@@ -228,7 +253,7 @@ router.post('/wa-code/verify', loginLimiter, wrap(async (req, res) => {
   const csrf = randomToken(24);
   setAuthCookies(res, access, refresh, csrf);
   await audit({ orgId: u.org_id, actor: { id: u.id, email: u.email }, action: 'auth.login', entityType: 'user', entityId: u.id, next: { method: 'whatsapp_code' }, req });
-  ok(res, { user: await profile(u.id), access_token: access, csrf_token: csrf });
+  ok(res, { user: await profile(u.id), ...(wantsToken(req) ? { access_token: access } : {}), csrf_token: csrf });
 }));
 
 // ---- Password reset by e-mail (only when e-mail is configured) ----

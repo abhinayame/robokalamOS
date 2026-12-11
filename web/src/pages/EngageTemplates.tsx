@@ -196,6 +196,15 @@ function TemplateModal({ conns, initial, close, done }: { conns: any[]; initial?
   };
   useEffect(() => { if (initial) applyExample(initial); }, [initial]);   // eslint-disable-line react-hooks/exhaustive-deps
   const chosen = TEMPLATE_EXAMPLES.find((x) => x.key === exKey);
+  // Phase 51: a first draft written by AI (prices, dates and offers stay as {{n}} for you to fill in)
+  const [ai, setAi] = useState<{ open: boolean; goal: string; facts: string; tone: string; busy: boolean; err: string; checks: { problems: string[]; warnings: string[] } | null }>({ open: false, goal: '', facts: '', tone: 'friendly', busy: false, err: '', checks: null });
+  const writeWithAi = async () => { setAi((a) => ({ ...a, busy: true, err: '' })); try {
+    const r = await api.post('/api/engage/templates/ai-draft', { goal: ai.goal, facts: ai.facts || null, tone: ai.tone, category: f.category === 'UTILITY' ? 'UTILITY' : 'MARKETING', language: f.language });
+    const d = r.data.draft; setExKey('');
+    setF((cur) => ({ ...cur, name: d.name, category: d.category, hkind: 'NONE', header: '', body: d.body, footer: d.footer ?? '' }));
+    setEx(d.variables.map((v: any) => v.example)); setBtns((d.quick_replies ?? []).map((t: string) => ({ type: 'QUICK_REPLY' as const, text: t }))); setMedia(null);
+    setAi((a) => ({ ...a, open: false, busy: false, checks: { problems: r.data.problems, warnings: r.data.warnings } }));
+  } catch (e: any) { setAi((a) => ({ ...a, busy: false, err: e?.message ?? 'The AI writer could not write a draft.' })); } };
   const filled = (s: string) => s.replace(/\{\{\s*(\d+)\s*\}\}/g, (_, i) => ex[Number(i) - 1] || `{{${i}}}`);
   const authBody = `{{1}} is your verification code.${auth.security_note ? ' For your security, do not share this code.' : ''}`;
   const save = async () => { setBusy(true); setErr(''); try {
@@ -215,6 +224,25 @@ function TemplateModal({ conns, initial, close, done }: { conns: any[]; initial?
             {GROUPS.map((g) => <optgroup key={g.id} label={`${g.icon} ${g.label}`}>
               {TEMPLATE_EXAMPLES.filter((x) => groupOf(x) === g.id).map((x) => <option key={x.key} value={x.key}>{x.title}{x.category === 'MARKETING' ? ' · marketing' : ''}</option>)}</optgroup>)}
           </select></Field>
+        {!isAuth && <div className="card card-pad" style={{ background: 'var(--surface-2, #f7f7fb)' }}>
+          {!ai.open ? <div className="row wrap" style={{ gap: 8, justifyContent: 'space-between' }}><span className="small">Not sure what to write? Describe the message and get a first draft.</span><button type="button" className="btn sm" onClick={() => setAi({ ...ai, open: true })}>✨ Write with AI</button></div>
+            : <div style={{ display: 'grid', gap: 8 }}>
+              <Field label="What is the message for?"><textarea className="input" rows={2} maxLength={600} value={ai.goal} onChange={(e) => setAi({ ...ai, goal: e.target.value })} placeholder="e.g. Invite parents of grade 5–8 students to a weekend robotics workshop" /></Field>
+              <Field label="Facts it may use (optional)" hint="Only what you write here is used. Prices, dates and offers you leave out become {{n}} placeholders. The draft uses the category and language chosen below."><textarea className="input" rows={2} maxLength={1500} value={ai.facts} onChange={(e) => setAi({ ...ai, facts: e.target.value })} placeholder="e.g. Saturday and Sunday, 10 am–1 pm, at our Kukatpally centre" /></Field>
+              <div className="row wrap" style={{ gap: 8 }}>
+                <select className="input" style={{ width: 150 }} aria-label="Tone" value={ai.tone} onChange={(e) => setAi({ ...ai, tone: e.target.value })}><option value="friendly">Friendly</option><option value="formal">Formal</option><option value="short">Short</option></select>
+                <span style={{ flex: 1 }} />
+                <button type="button" className="btn" onClick={() => setAi({ ...ai, open: false })}>Close</button>
+                <button type="button" className="btn primary" disabled={ai.busy || ai.goal.trim().length < 10} onClick={() => void writeWithAi()}>{ai.busy ? 'Writing…' : 'Write draft'}</button>
+              </div>
+              {ai.err && <div className="err small">{ai.err}</div>}
+            </div>}
+          {ai.checks && <div style={{ display: 'grid', gap: 4, marginTop: 8 }}>
+            <div className="small muted">A first draft written by AI. Read it and change anything that is not right before submitting.</div>
+            {ai.checks.problems.map((p) => <div key={p} className="err small">⚠ {p}</div>)}
+            {ai.checks.warnings.map((p) => <div key={p} className="banner warn small">{p}</div>)}
+          </div>}
+        </div>}
         {conns.length > 1 && <Field label="Number"><select className="input" value={f.connection_id} onChange={(e) => set({ connection_id: e.target.value })}>{conns.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></Field>}
         <Field label="Name" hint="Lowercase, digits and _ (e.g. fee_reminder). Cannot be changed later."><input className="input" value={f.name} onChange={(e) => set({ name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} /></Field>
         <div className="row" style={{ gap: 8 }}>

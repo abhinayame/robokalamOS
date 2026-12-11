@@ -10,7 +10,7 @@ if (!password) { console.error('Set PERF_PASSWORD.'); process.exit(1); }
 let token = '';
 async function call(method: string, path: string, body?: unknown) {
   const t = performance.now();
-  const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-token-delivery': 'body', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const text = await r.text(); const ms = performance.now() - t;
   let json: any = null; try { json = JSON.parse(text); } catch { /* csv etc. */ }
   return { status: r.status, ms, json, bytes: text.length };

@@ -16,6 +16,8 @@ import { toE164 } from './contacts.js';
 import { sendRaw, type Result } from './providers.js';
 import { beat } from '../system/ops.js';
 import { assertWithin } from '../billing/plans.js';
+import { inQuietHours, isMarketing, restingPhones } from './sendrules.js';
+import { countryOf, CURRENCIES, loadMarkets, PricingError, pricingPageUrl, rateSource, syncMetaRates } from './pricing.js';
 
 /**
  * Phase 40: campaigns v2. Any contact (wa_contacts), chosen by a saved segment or rules, is sent an approved template from one of the
@@ -57,13 +59,16 @@ const validTz = (tz: string) => { try { new Intl.DateTimeFormat('en-US', { timeZ
 // ------------------------------------------------------------------ segments
 const keyRe = /^[a-z][a-z0-9_]{0,39}$/;
 const cond = z.object({
-  field: z.string().regex(/^(label|list|city|email|source|channel|consent|last_message|added|custom\.[a-z][a-z0-9_]{0,39})$/, 'Unknown field.'),
-  op: z.enum(['has', 'not_has', 'in', 'not_in', 'is', 'is_not', 'contains', 'is_set', 'not_set', 'within_days', 'older_than_days', 'never', 'gt', 'lt']),
+  field: z.string().regex(/^(label|list|city|email|source|channel|consent|last_message|added|campaign|custom\.[a-z][a-z0-9_]{0,39})$/, 'Unknown field.'),
+  op: z.enum(['has', 'not_has', 'in', 'not_in', 'is', 'is_not', 'contains', 'is_set', 'not_set', 'within_days', 'older_than_days', 'never', 'gt', 'lt',
+    'got', 'not_read', 'read_no_reply', 'replied', 'clicked']),   // Phase 51: retargeting by what people did with an earlier campaign
   value: z.union([z.string().trim().max(120), z.number()]).nullish(),
 });
 export const rulesSchema = z.object({ match: z.enum(['all', 'any']).default('all'), conditions: z.array(cond).max(20).default([]) });
 type Rules = z.infer<typeof rulesSchema>;
 
+const REPLY_DAYS = 3;   // a reply within this many days of a campaign message is attributed to it (an estimate)
+export const RETARGET_OPS = ['got', 'not_read', 'read_no_reply', 'replied', 'clicked'] as const;
 /** Rules as SQL over wa_contacts c (WhatsApp contacts only, linked duplicates excluded). */
 function compile(orgId: string, rules: Rules) {
   const p: unknown[] = [orgId]; const add = (v: unknown) => { p.push(v); return `$${p.length}`; };
@@ -97,6 +102,17 @@ function compile(orgId: string, rules: Rules) {
       else if (c.op === 'within_days') s = `c.last_in_at >= DATE_SUB(NOW(3), INTERVAL ${days()} DAY)`;
       else if (c.op === 'older_than_days') s = `(c.last_in_at IS NULL OR c.last_in_at < DATE_SUB(NOW(3), INTERVAL ${days()} DAY))`;
       else throw badRequest('Use "within", "more than … ago" or "never" for the last message.');
+    } else if (c.field === 'campaign') {
+      // Phase 51: retargeting. The campaign and its repeat runs; statuses are WhatsApp's own, replies and clicks are estimates.
+      if (!z.string().uuid().safeParse(v).success) throw badRequest('Choose a campaign.');
+      const id = add(v);
+      const of = (cond: string) => `EXISTS (SELECT 1 FROM wa_campaign_recipients r WHERE r.org_id = c.org_id AND r.phone = c.phone AND r.campaign_id IN (SELECT k.id FROM wa_campaigns k WHERE k.org_id = c.org_id AND (k.id = ${id} OR k.parent_id = ${id})) AND ${cond})`;
+      const got = of(`r.status IN ('sent','delivered','read')`); const read = of(`r.status = 'read'`);
+      const replied = of(`r.sent_at IS NOT NULL AND EXISTS (SELECT 1 FROM wa_conversation v WHERE v.org_id = r.org_id AND v.phone = r.phone AND v.direction = 'in' AND v.created_at BETWEEN r.sent_at AND DATE_ADD(r.sent_at, INTERVAL ${REPLY_DAYS} DAY))`);
+      if (c.op === 'got') s = got; else if (c.op === 'not_read') s = `${got} AND NOT ${read}`;
+      else if (c.op === 'read_no_reply') s = `${read} AND NOT ${replied}`; else if (c.op === 'replied') s = replied;
+      else if (c.op === 'clicked') s = of('r.clicked_at IS NOT NULL');
+      else throw badRequest('For a campaign, use: received it, did not read it, read but did not reply, replied, or clicked a link.');
     } else if (c.field === 'added') {
       if (c.op === 'within_days') s = `c.first_seen_at >= DATE_SUB(NOW(3), INTERVAL ${days()} DAY)`;
       else if (c.op === 'older_than_days') s = `c.first_seen_at < DATE_SUB(NOW(3), INTERVAL ${days()} DAY)`;
@@ -170,8 +186,8 @@ campaignsRouter.delete('/segments/:id', manage, wrap(async (req, res) => {
 }));
 
 // ------------------------------------------------------------------ rate card and cost estimates
-const MARKETS: [string, string][] = [['971', 'AE'], ['966', 'SA'], ['965', 'KW'], ['974', 'QA'], ['968', 'OM'], ['973', 'BH'], ['880', 'BD'], ['977', 'NP'], ['94', 'LK'], ['92', 'PK'], ['91', 'IN'], ['65', 'SG'], ['60', 'MY'], ['62', 'ID'], ['44', 'GB'], ['61', 'AU'], ['27', 'ZA'], ['55', 'BR'], ['52', 'MX'], ['49', 'DE'], ['33', 'FR'], ['1', 'US']];
-export const marketOf = (phone: string) => MARKETS.find(([p]) => phone.replace(/^\+/, '').startsWith(p))?.[1] ?? '*';
+/** The country of a number, from Meta's calling-code table once its rate card has been read (Phase 50), else a built-in list. */
+export const marketOf = countryOf;
 const CATS = ['MARKETING', 'UTILITY', 'AUTHENTICATION'] as const;
 /** The rate in force today for each market and category. */
 async function ratesNow(orgId: string) {
@@ -183,7 +199,7 @@ async function ratesNow(orgId: string) {
 export async function estimateCost(orgId: string, phones: string[], category: string | null) {
   const cat = String(category ?? '').toUpperCase();
   if (!(CATS as readonly string[]).includes(cat)) return { amount: null, currency: null, by_market: [], missing: [], category: null, note: 'The template has no category from Meta yet. Sync templates first.' };
-  const rates = await ratesNow(orgId); const by = new Map<string, number>(); for (const p of phones) { const mk = marketOf(p); by.set(mk, (by.get(mk) ?? 0) + 1); }
+  await loadMarkets(); const rates = await ratesNow(orgId); const by = new Map<string, number>(); for (const p of phones) { const mk = marketOf(p); by.set(mk, (by.get(mk) ?? 0) + 1); }
   const out: { market: string; people: number; rate: number | null; currency: string | null; amount: number | null }[] = []; const missing: string[] = []; const currencies = new Set<string>();
   for (const [mk, n] of by) {
     const r = rates.get(`${mk}|${cat}`) ?? rates.get(`*|${cat}`);
@@ -192,10 +208,39 @@ export async function estimateCost(orgId: string, phones: string[], category: st
   }
   const single = currencies.size === 1 ? [...currencies][0] : null;
   return { amount: missing.length || !single ? null : Math.round(out.reduce((a, x) => a + (x.amount ?? 0), 0) * 100) / 100, currency: single, by_market: out.sort((a, b) => b.people - a.people), missing, category: cat,
-    note: missing.length ? `No rate entered for ${missing.join(', ')} (${cat}). Add it in Rate card.` : currencies.size > 1 ? 'Rates are in more than one currency; see the breakdown.' : 'An estimate from your rate card. Meta bills you directly for delivered messages.' };
+    note: missing.length ? `No rate entered for ${missing.join(', ')} (${cat}). Add it in Rate card.` : currencies.size > 1 ? 'Rates are in more than one currency; see the breakdown.' : 'An estimate from your rate card (Meta\'s list rates). Meta bills you directly, only for delivered messages.' };
 }
+// Phase 50: Meta's published rate card. The page link is shown wherever costs are; an update reads the rate card from it.
+campaignsRouter.get('/pricing', read, wrap(async (req, res) => {
+  const orgId = orgIdOf(req); await loadMarkets();
+  const today = (await queryOne(`SELECT COUNT(*) AS n, SUM(source = 'meta') AS meta FROM wa_rate_cards WHERE org_id = $1`, [orgId]))!;
+  const manualNewer = await query(`SELECT m.market, m.category, m.price, m.currency, m.effective_from FROM wa_rate_cards m WHERE m.org_id = $1 AND m.source = 'manual' AND m.effective_from <= CURDATE()
+      AND m.effective_from >= COALESCE((SELECT MAX(x.effective_from) FROM wa_rate_cards x WHERE x.org_id = m.org_id AND x.market = m.market AND x.category = m.category AND x.source = 'meta' AND x.effective_from <= CURDATE()), '1000-01-01')
+      AND EXISTS (SELECT 1 FROM wa_rate_cards y WHERE y.org_id = m.org_id AND y.source = 'meta') ORDER BY m.market, m.category`, [orgId]);
+  const countries = await query(`SELECT country, country_name AS name, meta_market FROM wa_pricing_markets ORDER BY country_name`);
+  ok(res, { page_url: pricingPageUrl(), currencies: CURRENCIES, source: await rateSource(orgId), rates: Number(today.n), from_meta: Number(today.meta ?? 0), manual_overrides: manualNewer, countries });
+}));
+campaignsRouter.post('/pricing/sync', admin, limit('meta rate card', 10), wrap(async (req, res) => {
+  const b = parse(z.object({ currency: z.enum(CURRENCIES).default('INR'), auto_update: z.boolean().optional() }), req.body); const orgId = orgIdOf(req);
+  let out; try { out = await syncMetaRates(orgId, b.currency, req.user!.id); } catch (e) { if (e instanceof PricingError) throw badRequest(e.message, 'META_PRICING'); throw e; }
+  if (b.auto_update != null) await exec(`UPDATE wa_rate_sources SET auto_update = $2 WHERE org_id = $1`, [orgId, b.auto_update ? 1 : 0]);
+  await audit({ orgId, actor: req.user, action: 'engage.rate_card_synced', entityType: 'wa_rate_source', entityId: orgId, next: { currency: out.currency, effective_from: out.effective_from, next_effective_from: out.next_effective_from, rows: out.rows }, req });
+  ok(res, out);
+}));
+campaignsRouter.put('/pricing/settings', admin, wrap(async (req, res) => {
+  const b = parse(z.object({ auto_update: z.boolean() }), req.body); const orgId = orgIdOf(req);
+  await exec(`INSERT INTO wa_rate_sources (org_id, auto_update, updated_by) VALUES ($1,$2,$3) ON DUPLICATE KEY UPDATE auto_update = VALUES(auto_update)`, [orgId, b.auto_update ? 1 : 0, req.user!.id]);
+  ok(res, await rateSource(orgId));
+}));
+/** Cost calculator: how much a template message to this many people in a country costs at today's rate. */
+campaignsRouter.get('/pricing/calc', read, wrap(async (req, res) => {
+  const q = parse(z.object({ country: z.string().trim().toUpperCase().regex(/^([A-Z]{2}|\*)$/).default('IN'), category: z.enum(CATS).default('MARKETING'), people: z.coerce.number().int().min(1).max(10_000_000).default(1000) }), req.query);
+  const rates = await ratesNow(orgIdOf(req)); const r = rates.get(`${q.country}|${q.category}`) ?? rates.get(`*|${q.category}`);
+  const row: any = r ? await queryOne(`SELECT effective_from, note, source FROM wa_rate_cards WHERE org_id = $1 AND market IN ($2, '*') AND category = $3 AND price = $4 AND effective_from <= CURDATE() ORDER BY market = '*', effective_from DESC LIMIT 1`, [orgIdOf(req), q.country, q.category, r.price]) : null;
+  ok(res, { ...q, rate: r?.price ?? null, currency: r?.currency ?? null, amount: r ? Math.round(r.price * q.people * 100) / 100 : null, effective_from: row?.effective_from ?? null, source: row?.source ?? null, note: row?.note ?? null });
+}));
 campaignsRouter.get('/rate-cards', read, wrap(async (req, res) => {
-  ok(res, await query(`SELECT r.id, r.market, r.category, r.price, r.currency, r.effective_from, r.note, r.updated_at, u.full_name AS updated_by_name FROM wa_rate_cards r LEFT JOIN users u ON u.id = r.updated_by WHERE r.org_id = $1 ORDER BY r.market = '*', r.market, r.category, r.effective_from DESC`, [orgIdOf(req)]));
+  ok(res, await query(`SELECT r.id, r.market, r.category, r.price, r.currency, r.effective_from, r.note, r.source, r.updated_at, u.full_name AS updated_by_name FROM wa_rate_cards r LEFT JOIN users u ON u.id = r.updated_by WHERE r.org_id = $1 ORDER BY r.market = '*', r.market, r.category, r.effective_from DESC`, [orgIdOf(req)]));
 }));
 const rateBody = z.object({ market: z.string().trim().toUpperCase().regex(/^([A-Z]{2}|\*)$/, 'Use a two-letter country code, or * for all other countries.'), category: z.enum(CATS),
   price: z.number().min(0).max(1000), currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Use a currency code like INR or USD.'), effective_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().trim().max(200).nullish() });
@@ -315,7 +360,16 @@ async function review(c: any) {
   const { problems, conn, t } = await readyToSend(c);
   const aud = c.audience ? await resolveAudience(c.org_id, audienceSchema.parse(j(c.audience, {}))) : null;
   const phones = aud?.eligible.map((x) => x.phone) ?? [];
-  const cost = await estimateCost(c.org_id, phones, t?.category ?? null);
+  // Phase 51: marketing only: people at the frequency cap or recently limited by Meta are left out when sending
+  let rules: any = null; let toSend = phones;
+  if (isMarketing(t?.category)) {
+    const rest = await restingPhones(c.org_id);
+    const cap = phones.filter((p) => rest.cap.has(p) && !rest.meta.has(p)).length; const meta = phones.filter((p) => rest.meta.has(p)).length;
+    toSend = phones.filter((p) => !rest.cap.has(p) && !rest.meta.has(p));
+    rules = { frequency_cap: cap, meta_limited: meta, will_send: toSend.length, cap: rest.settings.freq_cap, cap_days: rest.settings.freq_days, meta_rest_days: rest.settings.meta_rest_days,
+      quiet_hours: rest.settings.quiet_on ? { from: rest.settings.quiet_from, to: rest.settings.quiet_to, tz: rest.settings.quiet_tz, now: inQuietHours(rest.settings) } : null };
+  }
+  const cost = await estimateCost(c.org_id, toSend, t?.category ?? null);
   let limitInfo: any = null;
   if (conn) {
     const lim = dailyLimit(conn.messaging_tier); const used = await usedToday(conn.id);
@@ -326,9 +380,12 @@ async function review(c: any) {
   if (aud?.skipped.no_opt_in) warnings.push(`${aud.skipped.no_opt_in} contact(s) have no recorded opt-in and are skipped.`);
   if (aud?.skipped.opted_out) warnings.push(`${aud.skipped.opted_out} contact(s) opted out and are skipped.`);
   if (limitInfo && limitInfo.days_needed > 1) warnings.push(`This number can start conversations with ${limitInfo.daily_limit} people a day, so sending takes about ${limitInfo.days_needed} days.`);
+  if (rules?.frequency_cap) warnings.push(`${rules.frequency_cap} contact(s) already got ${rules.cap} marketing message(s) in the last ${rules.cap_days} days and will be skipped (your frequency cap).`);
+  if (rules?.meta_limited) warnings.push(`${rules.meta_limited} contact(s) were recently not sent a marketing message by Meta (Meta limits how much marketing one person gets) and will be skipped for ${rules.meta_rest_days} days.`);
+  if (rules?.quiet_hours?.now) warnings.push(`It is quiet hours now (${rules.quiet_hours.from}–${rules.quiet_hours.to}). Sending will start at ${rules.quiet_hours.to}.`);
   if (limitInfo?.quality === 'RED') warnings.push('This number\'s quality rating is low (red). Sending marketing now can get the number restricted.');
   if (!aud?.eligible.length && c.audience) problems.push('Nobody in this audience can be messaged.');
-  return { problems, warnings, matched: aud?.matched ?? 0, recipients: phones.length, skipped: aud?.skipped ?? null, cost, limit: limitInfo,
+  return { problems, warnings, matched: aud?.matched ?? 0, recipients: phones.length, skipped: aud?.skipped ?? null, send_rules: rules, cost, limit: limitInfo,
     template: t ? { id: t.id, name: t.name, category: t.category, language: t.language, body: t.body_preview, needs: templateNeeds(t) } : null,
     sample: aud?.eligible.slice(0, 3).map((x) => ({ name: x.name, phone: mask(x.phone), params: bodyParams(j(c.params, []), x, null, null) })) ?? [] };
 }
@@ -443,10 +500,11 @@ campaignsRouter.post('/campaigns/:id/cancel', manage, wrap(async (req, res) => {
 campaignsRouter.post('/campaigns/:id/retry-failed', manage, wrap(async (req, res) => {
   const c = await own(req, parse(uuid, req.params.id)); if (!['completed', 'failed'].includes(c.status)) throw conflict('Only a finished campaign can be retried.', 'BAD_STATE');
   const { problems } = await readyToSend({ ...c, send_at: null }); if (problems.length) throw badRequest(problems[0]);
-  // opted-out numbers, and errors WhatsApp says will not change (not on WhatsApp, blocked marketing, re-engagement), are never retried
+  // opted-out numbers, and errors WhatsApp says will not change (not on WhatsApp, blocked marketing, re-engagement), are never retried.
+  // Phase 51: nor Meta's marketing limit (131049): retrying it would work around Meta's limit, which we never do.
   const r: any = await exec(`UPDATE wa_campaign_recipients r SET status = 'pending', attempts = 0, next_attempt_at = NULL, error = NULL, claim_token = NULL
       WHERE r.campaign_id = $1 AND r.status = 'failed' AND NOT EXISTS (SELECT 1 FROM whatsapp_optouts o WHERE o.org_id = r.org_id AND o.phone = r.phone)
-        AND (r.error IS NULL OR (r.error NOT LIKE 'META_131026%' AND r.error NOT LIKE 'META_131050%' AND r.error NOT LIKE '%131026%' AND r.error NOT LIKE '%131050%'))`, [c.id]);
+        AND (r.error IS NULL OR (r.error NOT LIKE 'META_131026%' AND r.error NOT LIKE 'META_131050%' AND r.error NOT LIKE '%131026%' AND r.error NOT LIKE '%131050%' AND r.error NOT LIKE '%131049%'))`, [c.id]);
   if (r.affectedRows) await exec(`UPDATE wa_campaigns SET status = 'running', finished_at = NULL WHERE id = $1`, [c.id]);
   await audit({ orgId: c.org_id, actor: req.user, action: 'engage.campaign_retried', entityType: 'wa_campaign', entityId: c.id, next: { requeued: r.affectedRows }, req });
   if (r.affectedRows) kick(c.id);
@@ -495,6 +553,16 @@ export async function runCampaignsOnce(opts: { only?: string } = {}) {
     const { problems, conn, t } = await readyToSend({ ...c, send_at: null, recurrence: 'none' });
     if (problems.length) { await exec(`UPDATE wa_campaigns SET status = 'paused', paused_at = NOW(3), waiting_reason = $2 WHERE id = $1 AND status = 'running'`, [c.id, `Paused: ${problems[0]}`.slice(0, 200)]); continue; }
     const creds = credsOf(conn!)!;
+    // Phase 51: marketing waits during quiet hours, and leaves out people at the frequency cap or limited by Meta
+    let rest: Awaited<ReturnType<typeof restingPhones>> | null = null;
+    if (isMarketing(t!.category)) {
+      rest = await restingPhones(c.org_id);
+      if (inQuietHours(rest.settings)) {
+        stats.waiting++;
+        await exec(`UPDATE wa_campaigns SET waiting_reason = $2 WHERE id = $1`, [c.id, `Waiting: quiet hours (${rest.settings.quiet_from}–${rest.settings.quiet_to}). Sending continues automatically at ${rest.settings.quiet_to}.`]);
+        continue;
+      }
+    }
     if (!budgets.has(conn!.id)) { const lim = dailyLimit(conn!.messaging_tier); budgets.set(conn!.id, { minute: Math.max(0, 6000 - (await sentLastMinute(conn!.id))), day: Number.isFinite(lim) ? Math.max(0, lim - (await usedToday(conn!.id))) : Number.POSITIVE_INFINITY }); }
     const bud = budgets.get(conn!.id)!;
     const mine = Math.max(0, c.rate_per_minute - Number((await queryOne(`SELECT COUNT(*) AS n FROM wa_campaign_recipients WHERE campaign_id = $1 AND sent_at > DATE_SUB(NOW(3), INTERVAL 60 SECOND)`, [c.id]))!.n));
@@ -515,6 +583,8 @@ export async function runCampaignsOnce(opts: { only?: string } = {}) {
           if (await queryOne(`SELECT 1 AS x FROM whatsapp_optouts WHERE org_id = $1 AND phone = $2`, [r.org_id, r.phone])) {
             await exec(`UPDATE wa_campaign_recipients SET status = 'skipped', skip_reason = 'opted_out', claim_token = NULL WHERE id = $1`, [r.id]); continue;
           }
+          const resting = rest?.meta.has(r.phone) ? 'meta_limited' : rest?.cap.has(r.phone) ? 'frequency_cap' : null;
+          if (resting) { await exec(`UPDATE wa_campaign_recipients SET status = 'skipped', skip_reason = $2, claim_token = NULL WHERE id = $1`, [r.id, resting]); continue; }
           const frozen = j<any>(r.params, {}).values as string[] ?? [];
           // tracked links are filled in now (the token needs this row's id); everything else is what was frozen at the start
           const values = c.track_links && links.size ? params.map((p, i) => p.type === 'link' && links.get(p.value) ? `${appUrl()}/r/${links.get(p.value)}/${linkToken(Number(r.id), links.get(p.value)!)}` : frozen[i] ?? '') : frozen;
@@ -618,10 +688,16 @@ campaignsRouter.get('/campaigns/:id', read, wrap(async (req, res) => {
   const delivered = co ? co.delivered + co.read : 0;
   const actualEst = tpl && co ? await estimateCost(c.org_id, (await query(`SELECT phone FROM wa_campaign_recipients WHERE campaign_id = $1 AND status IN ('delivered','read')`, [c.id])).map((r: any) => r.phone), tpl.category) : null;
   const skips = await query(`SELECT skip_reason, COUNT(*) AS n FROM wa_campaign_recipients WHERE campaign_id = $1 AND status = 'skipped' GROUP BY skip_reason`, [c.id]);
+  // Phase 51: how many people each follow-up audience has (before opt-out and opt-in checks, which the new campaign applies)
+  const followUp: Record<string, number> = {};
+  if (!['draft', 'scheduled'].includes(c.status)) for (const op of RETARGET_OPS) {
+    const { where, params } = compile(c.org_id, { match: 'all', conditions: [{ field: 'campaign', op, value: c.parent_id ?? c.id }] });
+    followUp[op] = Number((await queryOne(`SELECT COUNT(*) AS n FROM wa_contacts c WHERE ${where}`, params))!.n);
+  }
   ok(res, {
     ...c, params: j(c.params, []), extra: j(c.extra, null), audience: j(c.audience, null), est_cost: c.est_cost == null ? null : Number(c.est_cost), track_links: !!c.track_links,
     waiting_reason: String(c.waiting_reason ?? '').startsWith('was:') ? null : c.waiting_reason,
-    template: tpl, number: conn, counts: co, runs,
+    template: tpl, number: conn, counts: co, runs, follow_up: { campaign_id: c.parent_id ?? c.id, counts: followUp, note: 'Received and read are WhatsApp\'s statuses; replied and clicked are estimates. A follow-up campaign still skips opted-out people.' },
     engagement: { clicked: co?.clicked ?? 0, replied: Number(replied?.n ?? 0), links: links.map((l: any) => ({ ...l, clicks: Number(l.clicks) })), note: 'Clicks and replies are engagement estimates: link previews are not counted, and a reply within 3 days is attributed to the campaign.' },
     delivery: { note: 'Sent, delivered, read and failed are WhatsApp\'s own status reports.', delivered, errors: errors.map((e: any) => ({ error: e.error, count: Number(e.n) })), skipped_while_sending: skips.map((s: any) => ({ reason: s.skip_reason, count: Number(s.n) })), timeline: timeline.map((t: any) => ({ hour: t.hour, sent: Number(t.n) })) },
     cost: { estimated_at_launch: c.est_cost == null ? null : Number(c.est_cost), currency: c.est_currency, delivered_estimate: actualEst?.amount ?? null, delivered_currency: actualEst?.currency ?? null, note: 'Estimates from your rate card. Meta bills you directly.' },

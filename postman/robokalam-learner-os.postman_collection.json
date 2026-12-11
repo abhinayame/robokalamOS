@@ -122,6 +122,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "X-Token-Delivery",
+                "value": "body",
+                "description": "Return the access token in the JSON body (the browser app uses cookies instead)"
               }
             ],
             "url": {
@@ -259,6 +264,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "X-Token-Delivery",
+                "value": "body",
+                "description": "Return the access token in the JSON body (the browser app uses cookies instead)"
               }
             ],
             "url": {
@@ -1823,6 +1833,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "X-Token-Delivery",
+                "value": "body",
+                "description": "Return the access token in the JSON body (the browser app uses cookies instead)"
               }
             ],
             "url": {
@@ -2363,6 +2378,11 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "X-Token-Delivery",
+                "value": "body",
+                "description": "Return the access token in the JSON body (the browser app uses cookies instead)"
               }
             ],
             "url": {

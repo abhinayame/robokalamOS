@@ -26,9 +26,9 @@ export function passwordProblem(pw: string): string | null {
 
 export interface AccessClaims { sub: string; sid: string }
 export const signAccess = (c: AccessClaims) =>
-  jwt.sign(c, env.JWT_SECRET, { expiresIn: `${env.ACCESS_TOKEN_TTL_MIN}m`, issuer: 'robokalam' });
+  jwt.sign(c, env.JWT_SECRET, { algorithm: 'HS256', expiresIn: `${env.ACCESS_TOKEN_TTL_MIN}m`, issuer: 'robokalam' });
 export function verifyAccess(token: string): AccessClaims | null {
-  try { return jwt.verify(token, env.JWT_SECRET, { issuer: 'robokalam' }) as AccessClaims; }
+  try { return jwt.verify(token, env.JWT_SECRET, { issuer: 'robokalam', algorithms: ['HS256'] }) as AccessClaims; }
   catch { return null; }
 }
 
