@@ -485,6 +485,7 @@ const actionNote = (a: any): string => {
     case 'assign_team': return '🧑‍🤝‍🧑 Puts the chat with a team.';
     case 'email': return `✉️ Sends an e-mail: “${pa.subject ?? ''}”.`;
     case 'template': return '🧾 Sends a WhatsApp template.';
+    case 'form': return `📝 Saves the answers in Form answers: ${Object.entries((pa.data ?? {}) as Record<string, string>).map(([k, x]) => `${k} = ${x}`).join(', ')}.`;
     default: return `⚡ ${a.action}`;
   }
 };

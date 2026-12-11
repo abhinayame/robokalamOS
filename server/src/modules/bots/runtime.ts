@@ -244,6 +244,11 @@ async function doAction(o: Org, phone: string, flow: FlowRow, a: Action, depth: 
       }
       case 'enquiry': await enquiry(o, phone, flow, a.vars); return false;
       case 'crm': await updateCrm(o, phone, a.params ?? {}, flow.name); return false;
+      case 'form': {                                                                    // Phase 52: answers to a form asked in the chat
+        const { saveForm } = await import('../engage/forms.js');
+        await saveForm(o.id, phone, flow.id, a.step ?? 'form', `${flow.name} · ${String(a.params?.name ?? 'Form')}`, (a.params?.data as Record<string, unknown>) ?? {});
+        return false;
+      }
       case 'ai': {
         const full = await queryOne(`SELECT id, name, brand_app_name, slug, timezone, demo_ai_facts FROM organizations WHERE id = $1`, [o.id]);
         const out = full ? await (await import('../demo/chat.js')).askAi(full, String(a.params?.question ?? a.vars.last_message ?? '')) : null;

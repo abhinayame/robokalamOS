@@ -78,7 +78,7 @@ export interface Input { text: string; replyId?: string | null }
 export type Out = { type: 'text'; text: string } | { type: 'buttons'; body: string; buttons: { id: string; title: string }[] } | { type: 'list'; body: string; button: string; rows: { id: string; title: string }[] }
   | { type: 'media'; kind: 'image' | 'document' | 'video'; url: string; caption?: string; filename?: string }
   | { type: 'flow'; body: string; button: string; flow_id: string; token: string };
-export type Action = { action: (typeof ACTIONS)[number] | 'jump' | 'crm' | 'ai' | 'http' | 'set_field' | 'assign_team' | 'email' | 'template'; vars: Record<string, string>; step?: string; params?: Record<string, unknown> };
+export type Action = { action: (typeof ACTIONS)[number] | 'jump' | 'crm' | 'ai' | 'http' | 'set_field' | 'assign_team' | 'email' | 'template' | 'form'; vars: Record<string, string>; step?: string; params?: Record<string, unknown> };
 /** resume: 'now' = carry on as soon as the actions are done; a number = carry on after that many seconds. */
 export interface Result { out: Out[]; state: State | null; actions: Action[]; resume?: 'now' | number; visited: string[]; vars?: Record<string, string>; nav?: 'switch' | 'menu' }
 
@@ -247,6 +247,8 @@ function runWith(def: Definition, state: State | null, input: Input, vars: Recor
         vars[f.key] = r.value;
         if (i + 1 < w.fields.length) { vars._fi = String(i + 1); out.push(...askField(w, i + 1, vars, false)); return { out, state: { step: w.id, vars, tries: 0 }, actions, visited }; }
       }
+      // Phase 52: a form answered field by field in the chat is kept in Form answers too (a native form is kept when it arrives)
+      if (input.replyId !== `form:${w.id}`) actions.push({ action: 'form', vars: { ...vars }, step: w.id, params: { name: w.name || 'Form', data: Object.fromEntries(w.fields.map((f) => [f.key, vars[f.key] ?? ''])) } });
       delete vars._fi; vars.last_message = input.replyId === `form:${w.id}` ? '[form]' : input.text.slice(0, 500);
       cur = w.next ?? null;
     }

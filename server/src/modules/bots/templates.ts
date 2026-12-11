@@ -6,6 +6,27 @@ import type { Definition } from './engine.js';
  */
 export interface BotTemplate { key: string; name: string; description: string; icon: string; trigger_type: 'keyword' | 'first_message' | 'ad' | 'fallback' | 'manual'; keywords: string[]; match_mode: 'exact' | 'contains'; priority: number; lang?: 'en' | 'te' | 'hi'; industry?: 'education' | 'clinic' | 'retail' | 'real_estate' | 'salon'; definition: Definition }
 
+/** Phase 52: the school workshop booking, almost all taps (shared by the two school bots; a fresh copy each time). */
+function schoolBooking(): Definition['steps'] {
+  return [
+    { id: 'book', type: 'form', name: 'Workshop booking', text: 'Great! A few quick questions, mostly taps. ✅', button: 'Start',
+      fields: [
+        { key: 'role', label: 'You are the…', kind: 'choice', options: ['Principal', 'Owner / Correspondent', 'Director', 'Coordinator', 'Other'], required: true },
+        { key: 'contact_name', label: 'Your name?', kind: 'name', options: [], required: true },
+        { key: 'school', label: 'School name and town?', kind: 'text', options: [], required: true },
+        { key: 'classes', label: 'Which classes?', kind: 'choice', options: ['3rd to 10th (all)', '3rd to 5th', '6th to 8th', '9th and 10th', '6th to 10th', '3rd to 8th'], required: true },
+        { key: 'students', label: 'How many students in total?', kind: 'choice', options: ['Below 100', '100 to 200', '200 to 400', '400 to 700', 'Above 700'], required: true },
+        { key: 'when', label: 'When would you like it?', kind: 'choice', options: ['This week', 'Next week', 'In 2 weeks', 'In 3 weeks', 'In 4 weeks', 'Next month', 'After exams', 'Not decided yet'], required: true },
+        { key: 'budget', label: 'Budget per student?', kind: 'choice', options: ['Up to ₹300', '₹300 to ₹500', '₹500 to ₹800', '₹800 to ₹1,000', 'Above ₹1,000', 'Let\'s discuss'], required: true },
+        { key: 'hall', label: 'Hall with a projector?', kind: 'choice', options: ['Yes', 'No', 'Not sure'], required: true },
+      ], next: 'calltime' },
+    { id: 'calltime', type: 'buttons', name: 'Time to call', text: 'Last one: best time to call you? 📞', options: [{ label: 'Morning 9–12', next: 'check' }, { label: 'Afternoon 12–4', next: 'check' }, { label: 'Evening 4–7', next: 'check' }] },
+    { id: 'check', type: 'buttons', name: 'Confirm', text: '📋 Please check:\n👤 {contact_name} ({role})\n🏫 {school}\n🎒 Classes {classes}, {students} students\n📅 {when}\n💰 {budget} per student\n🎤 Hall & projector: {hall}\n📞 Call: {calltime_choice}',
+      options: [{ label: '✅ Confirm', next: 'booked' }, { label: '✏️ Change', next: 'book' }] },
+    { id: 'booked', type: 'action', name: 'Booked: alert the team', action: 'handoff', text: 'Thank you, {contact_name}! 🎉 Your workshop request is booked.\nOur team will call you ({calltime_choice}) to fix the date.\n\n📞 Or call us now: 99492 79869', next: null },
+  ];
+}
+
 export const TEMPLATES: BotTemplate[] = [
   {
     key: 'welcome_menu', icon: '👋', name: 'Welcome menu', priority: 10,
@@ -149,18 +170,8 @@ export const TEMPLATES: BotTemplate[] = [
       { id: 'needs', type: 'message', name: 'What the school provides', text: '🏫 What the school provides\n• An auditorium for 100 or more students, with a projector and sound system\n• An open space (ground or hall) for the robot competition\n• The list of participating students (name and class)\n• A teacher to coordinate\n[Edit: travel and stay for the trainers, if the school arranges it.]', next: 'more' },
       { id: 'edueve', type: 'message', name: 'EDUEVE festival', text: '🎉 EDUEVE Festival of Education through Innovation\nOrganised by the Samaritans Organisation with TITA, WTITC and a group of startups (earlier held at T-Hub). Students can compete, showcase their ideas, meet industry experts, and join a month-long internship as volunteers and organisers.\n📅 [Edit: date]  📍 [Edit: venue]', next: 'more' },
       { id: 'more', type: 'buttons', name: 'Anything else?', text: 'Would you like to book the workshop for your school?', options: [{ label: 'Book for my school', next: 'book' }, { label: 'Another topic', next: 'details' }, { label: 'Talk to our team', next: 'human' }] },
-      { id: 'book', type: 'form', name: 'School details', text: 'Great! Please share a few details and our team will call you to fix a date.', button: 'Fill in',
-        fields: [
-          { key: 'school', label: 'School name', kind: 'text', options: [], required: true },
-          { key: 'contact_name', label: 'Your name', kind: 'name', options: [], required: true },
-          { key: 'role', label: 'Your role', kind: 'choice', options: ['Principal', 'Correspondent', 'Coordinator', 'Teacher', 'Other'], required: true },
-          { key: 'city', label: 'City or town', kind: 'text', options: [], required: true },
-          { key: 'students', label: 'Number of students', kind: 'number', options: [], required: true },
-          { key: 'classes', label: 'Classes (e.g. 6 to 9)', kind: 'text', options: [], required: false },
-          { key: 'preferred_date', label: 'Preferred date', kind: 'date', options: [], required: false },
-        ], next: 'booked' },
-      { id: 'booked', type: 'action', name: 'Alert the team', action: 'handoff', text: 'Thank you, {contact_name}! ✅ Our team will call you within one working day to fix a date for {school}. You can also write to team@robokalam.com.', next: null },
-      { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'Sure! Someone from our team will reply here shortly. You can also write to team@robokalam.com.', next: null },
+      ...schoolBooking(),
+      { id: 'human', type: 'action', name: 'Hand over', action: 'handoff', text: 'Sure! Someone from our team will reply here shortly. 📞 You can also call us: 99492 79869, or write to team@robokalam.com.', next: null },
     ] },
   },
   {
@@ -169,6 +180,19 @@ export const TEMPLATES: BotTemplate[] = [
     trigger_type: 'keyword', keywords: ['not now'], match_mode: 'exact',
     definition: { steps: [
       { id: 'ok', type: 'end', name: 'Thank you', text: 'No problem, thank you for your time. 🙏 Whenever your school would like the robotics workshop, just reply "school workshop". Reply STOP if you would rather not get messages from us.' },
+    ] },
+  },
+  {
+    key: 'school_workshop_booking', icon: '📅', name: 'School workshop: book in a few taps', priority: 26,
+    description: 'Books the one-day school robotics workshop with a principal or owner, almost all by tapping: role, name, school, classes 3rd to 10th, students, which week, budget per student, hall and a time to call. Confirms a summary, saves it in Form answers and hands over with your phone number.',
+    trigger_type: 'keyword', keywords: ['book for my school', 'book school workshop', 'book the school workshop', 'school workshop booking', 'book workshop for school', 'book workshop for my school'], match_mode: 'exact',
+    definition: { steps: [
+      { id: 'hi', type: 'buttons', name: 'Welcome', text: 'Namaste! 🙏 Book a one-day Robotics Workshop for your school in 1 minute. Just tap the options 👇',
+        options: [{ label: 'Book the workshop', next: 'book' }, { label: 'Call me', next: 'call' }, { label: 'Not now', next: 'later' }] },
+      ...schoolBooking(),
+      { id: 'call', type: 'buttons', name: 'Call me', text: 'Sure! 📞 When can we call you?', options: [{ label: 'Morning', next: 'callme' }, { label: 'Afternoon', next: 'callme' }, { label: 'Evening', next: 'callme' }] },
+      { id: 'callme', type: 'action', name: 'Call request: alert the team', action: 'handoff', text: 'Done ✅ We will call you ({call_choice}).\n\n📞 Or call us now: 99492 79869', next: null },
+      { id: 'later', type: 'end', name: 'Not now', text: 'No problem! 🙏 Reply "book school workshop" anytime.\n📞 99492 79869' },
     ] },
   },
   // ---------------------------------------------------------------- Phase 37: Telugu and Hindi. Same keywords as the English bots: the person's language picks the bot.
