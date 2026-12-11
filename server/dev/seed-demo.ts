@@ -29,7 +29,7 @@ async function main() {
   }
   if (await queryOne(`SELECT 1 FROM organizations WHERE slug = 'robokalam-demo'`)) { console.log('Demo organization already exists.'); return; }
 
-  const tok = async (email: string) => (await request(app).post('/api/auth/login').send({ email, password: PW })).body.data.access_token as string;
+  const tok = async (email: string) => (await request(app).post('/api/auth/login').set('X-Token-Delivery', 'body').send({ email, password: PW })).body.data.access_token as string;
   const call = (t: string) => (m: 'post' | 'get' | 'patch', url: string, body?: object) => request(app)[m](url).set('Authorization', `Bearer ${t}`).send(body);
   const owner = call(await tok('owner@robokalam.test'));
   const org = await owner('post', '/api/organizations', { name: 'Robokalam Demo', slug: 'robokalam-demo', code_prefix: 'RK', admin: { full_name: 'Demo Admin', email: 'admin@demo.robokalam.test', password: PW } });
