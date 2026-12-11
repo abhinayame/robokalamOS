@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, friendly, qs } from '../api';
 import { useAuth } from '../auth';
 import { Async, Badge, Empty, Field, Modal, PageHead, Pager, Stat, Tabs, useAction, useFetch, useToast } from '../components/ui';
@@ -229,8 +229,9 @@ const TZS = ['Asia/Kolkata', 'Asia/Dubai', 'Asia/Riyadh', 'Asia/Singapore', 'Eur
 const FIELD_CHOICES: [string, string][] = [['first_name', 'First name'], ['name', 'Full name'], ['city', 'City'], ['email', 'Email'], ['phone', 'Phone']];
 
 export function CampaignWizard() {
-  const { id } = useParams(); const nav = useNavigate(); const toast = useToast(); const { me } = useAuth();
-  const [step, setStep] = useState(0); const [cid, setCid] = useState<string | null>(id ?? null);
+  const { id } = useParams(); const nav = useNavigate(); const toast = useToast(); const { me } = useAuth(); const loc = useLocation();
+  // The first save moves a new campaign to its own /edit address, which mounts this page afresh: the step to open on travels with it.
+  const [step, setStep] = useState<number>(() => Math.min(5, Math.max(0, Number((loc.state as { step?: number } | null)?.step) || 0))); const [cid, setCid] = useState<string | null>(id ?? null);
   // Phase 51: "Follow up" on a report opens the wizard with the audience already set (e.g. read but did not reply)
   const [sp] = useSearchParams(); const rt = !id && /^[0-9a-f-]{36}$/.test(sp.get('retarget') ?? '') && OPS.campaign.some(([k]) => k === sp.get('who')) ? { id: sp.get('retarget')!, who: sp.get('who')! } : null;
   const [s, setS] = useState<any>({ name: rt ? `Follow-up: ${(sp.get('name') ?? '').slice(0, 100)}`.replace(/: $/, '') : '', connection_id: '', template_id: '', params: [], extra: {}, audience: { mode: 'rules', segment_id: '', rules: { match: 'all', conditions: [...(rt ? [{ field: 'campaign', op: rt.who, value: rt.id }] : []), { field: 'consent', op: 'is', value: 'opted_in' }] }, require_opt_in: true },
@@ -261,7 +262,7 @@ export function CampaignWizard() {
     send_at_local: s.when === 'later' || s.recurrence !== 'none' ? s.send_at_local || null : null, timezone: s.timezone, recurrence: s.recurrence, repeat_until_local: s.recurrence !== 'none' ? s.repeat_until_local || null : null,
     rate_per_minute: Number(s.rate_per_minute) || 60, track_links: s.track_links });
   const { busy, run } = useAction();
-  const save = async () => { if (cid) await api.put(`/api/engage/campaigns/${cid}`, body()); else { const r = await api.post('/api/engage/campaigns', body()); setCid(r.data.id); nav(`/engage/campaigns/${r.data.id}/edit`, { replace: true }); return r.data.id as string; } return cid; };
+  const save = async () => { if (cid) await api.put(`/api/engage/campaigns/${cid}`, body()); else { const r = await api.post('/api/engage/campaigns', body()); setCid(r.data.id); nav(`/engage/campaigns/${r.data.id}/edit`, { replace: true, state: { step: step + 1 } }); return r.data.id as string; } return cid; };
   const [rev, setRev] = useState<any>(null); const [testTo, setTestTo] = useState(''); const [agree, setAgree] = useState(false);
   const next = () => void run(async () => {
     if (step === 0 && (s.name.trim().length < 2 || !s.connection_id)) throw new Error('Give the campaign a name and choose a number.');
