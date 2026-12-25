@@ -16,6 +16,7 @@ import { TEMPLATES } from './templates.js';
 import { sequencesRouter } from './sequences.js';
 import { labRouter, snapshot } from './lab.js';
 import { teamRouter } from './team.js';
+import { outreachRouter } from './outreach.js';
 
 /**
  * Phase 31 (staff, mounted at /api/bots): the bot builder (flows, templates, a simulator) and the WhatsApp team inbox.
@@ -147,6 +148,8 @@ router.get('/inbox', wrap(async (req, res) => {
   const p: unknown[] = [orgId]; let extra = '';
   if (view === 'mine') { p.push(req.user!.id); extra += ` AND c.assigned_to = $${p.length}`; }
   if (view === 'unassigned') extra += ' AND c.assigned_to IS NULL';
+  // Phase 53: chats I started that have not replied by the time I asked to be reminded
+  if (view === 'follow_up') { p.push(req.user!.id); extra += ` AND EXISTS (SELECT 1 FROM wa_chat_starts fs WHERE fs.org_id = c.org_id AND fs.phone = c.phone AND fs.user_id = $${p.length} AND fs.follow_up_state = 'due')`; }
   if (view === 'team') extra += ' AND c.paused_until > NOW(3)';
   // Phase 39 folders: by conversation status, priority and team
   if (view === 'open' || view === 'pending' || view === 'resolved') { p.push(view); extra += ` AND c.conv_status = $${p.length}`; }
@@ -209,9 +212,13 @@ router.get('/team', wrap(async (req, res) => {
 }));
 router.put('/inbox/:phone/assign', manageInbox, wrap(async (req, res) => {
   const phone = await contactOf(req); const orgId = orgIdOf(req);
-  const b = parse(z.object({ user_id: uuid.nullable() }), req.body);
-  if (b.user_id && !(await queryOne(`SELECT 1 FROM users WHERE id = $1 AND org_id = $2 AND status = 'active'`, [b.user_id, orgId]))) throw badRequest('Unknown team member.');
-  await assign(orgId, phone, b.user_id, { why: `Assigned by ${(req.user as any).fullName ?? 'a colleague'}`, notify: b.user_id !== req.user!.id });
+  const b = parse(z.object({ user_id: uuid.nullable(), note: z.string().trim().max(500).nullish() }), req.body);
+  const to = b.user_id ? await queryOne(`SELECT full_name FROM users WHERE id = $1 AND org_id = $2 AND status = 'active'`, [b.user_id, orgId]) : null;
+  if (b.user_id && !to) throw badRequest('Unknown team member.');
+  const by = (req.user as any).fullName ?? 'a colleague';
+  // Phase 53: a hand-over note goes into the chat's team notes (never to the contact) and into the new owner's notification
+  if (b.note) await exec(`INSERT INTO wa_notes (id, org_id, phone, user_id, body) VALUES ($1,$2,$3,$4,$5)`, [newId(), orgId, phone, req.user!.id, `🤝 Handed over${to ? ` to ${to.full_name}` : ''}: ${b.note}`]);
+  await assign(orgId, phone, b.user_id, { why: b.note ? `${by}: ${b.note}` : `Assigned by ${by}`, notify: b.user_id !== req.user!.id });
   ok(res, { assigned_to: b.user_id });
 }));
 router.put('/inbox/:phone/labels', manageInbox, wrap(async (req, res) => {
@@ -242,82 +249,6 @@ router.post('/inbox/:phone/template', manageInbox, limit('inbox template', 60), 
   if (!r.ok) throw conflict(`WhatsApp did not accept the template (${r.code}).`, 'SEND_FAILED');
   await logOut(phone, { type: 'text', text: `[template: ${t.name}] ${b.params.join(' · ')}` }, { orgId, userId: req.user!.id });
   ok(res, { sent: true });
-}));
-// ------------------------------------------------------------------ Phase 52: start a chat with any number
-/** What a template needs filled in before it can be sent: body values, a header photo/video/document link, the end of a link button. */
-function needsOf(t: any) {
-  const j = (v: unknown, d: any) => { if (v == null) return d; if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return d; } };
-  const comps = j(t.components, []) as any[]; const h = comps.find((x) => String(x?.type).toUpperCase() === 'HEADER');
-  const btns = (comps.find((x) => String(x?.type).toUpperCase() === 'BUTTONS')?.buttons ?? []) as any[];
-  const body = comps.find((x) => String(x?.type).toUpperCase() === 'BODY')?.text as string | undefined;
-  return {
-    variable_names: j(t.variable_names, []) as string[],
-    header_media: t.connection_id && h && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(String(h.format).toUpperCase()) ? String(h.format).toLowerCase() : null,
-    url_buttons: t.connection_id ? btns.filter((b) => String(b.type).toUpperCase() === 'URL' && /\{\{1\}\}/.test(String(b.url ?? ''))).map((b) => ({ text: String(b.text ?? ''), url: String(b.url ?? '') })) : [],
-    preview: (t.body_preview as string | null) ?? body ?? null,
-  };
-}
-/** Templates a team member can send to start a chat: approved by Meta on a connected number, or set up with the WhatsApp provider. */
-router.get('/new-chat/templates', manageInbox, wrap(async (req, res) => {
-  const rows = await query(`SELECT id, name, category, language, connection_id, aisensy_campaign_name, variable_names, body_preview, components FROM whatsapp_templates
-    WHERE org_id = $1 AND status = 'active' AND ((connection_id IS NOT NULL AND (meta_status IS NULL OR meta_status = 'APPROVED')) OR (connection_id IS NULL AND aisensy_campaign_name IS NOT NULL)) ORDER BY name`, [orgIdOf(req)]);
-  ok(res, rows.map((t: any) => ({ id: t.id, name: t.name, category: t.category ?? null, language: t.language ?? null, ...needsOf(t) })));
-}));
-/**
- * Start a WhatsApp chat with a number that may not be a contact yet (a principal met today, a parent who called). WhatsApp allows
- * only an approved template as the first message. The contact is created if new (never duplicated), the team member confirms the
- * person agreed to get WhatsApp messages (recorded as consent), the chat is assigned to them and shows in the inbox before any reply.
- * A number that replied STOP is never messaged, and marketing respects the frequency cap and Meta's own limit (Sending rules).
- */
-router.post('/new-chat', manageInbox, limit('inbox new chat', 30), wrap(async (req, res) => {
-  const orgId = orgIdOf(req); const userId = req.user!.id;
-  const b = parse(z.object({
-    phone: z.string().trim().min(8, 'Enter the mobile number.').max(24),
-    name: z.string().trim().max(80).nullish(),
-    template_id: uuid,
-    params: z.array(z.string().trim().max(1000)).max(10).default([]),
-    header_url: z.string().trim().url('Give a full link to the file.').max(1000).refine((u) => /^https:\/\//i.test(u), 'Use a link that starts with https://').nullish(),
-    button_suffix: z.array(z.string().trim().max(200)).max(3).nullish(),
-    consent: z.literal(true, { error: 'Confirm that they agreed to get WhatsApp messages from you.' }),
-  }), req.body);
-  const { toE164 } = await import('../engage/contacts.js');
-  const phone = toE164(b.phone); if (!phone) throw badRequest('Enter a mobile number: 10 digits for India, or + and the country code (e.g. +971 50 123 4567).');
-  const t = await queryOne(`SELECT id, name, category, status, meta_status, connection_id, aisensy_campaign_name, variable_names, components, body_preview FROM whatsapp_templates WHERE id = $1 AND org_id = $2`, [b.template_id, orgId]);
-  if (!t || t.status !== 'active' || (t.connection_id ? (t.meta_status && t.meta_status !== 'APPROVED') : !t.aisensy_campaign_name)) throw badRequest('Choose an approved template.');
-  const need = needsOf(t);
-  if (b.params.length !== need.variable_names.length || b.params.some((x) => !x)) throw badRequest(`Fill in all ${need.variable_names.length} value${need.variable_names.length === 1 ? '' : 's'} of the template.`);
-  if (need.header_media && !b.header_url) throw badRequest(`This template starts with a ${need.header_media}: give an https link to it.`);
-  if (need.url_buttons.length && (b.button_suffix ?? []).filter(Boolean).length < need.url_buttons.length) throw badRequest('Fill in the end of the link for each button.');
-  if (await queryOne(`SELECT 1 AS x FROM whatsapp_optouts WHERE org_id = $1 AND phone = $2`, [orgId, phone])) throw conflict('This number replied STOP earlier, so WhatsApp messages to it are switched off. They can message you to start again.', 'OPTED_OUT');
-  const { isMarketing, restingPhones } = await import('../engage/sendrules.js');
-  if (isMarketing(t.category)) {
-    const r = await restingPhones(orgId);
-    if (r.meta.has(phone)) throw conflict(`Meta held back a marketing message to this number in the last ${r.settings.meta_rest_days} days because of its own limit. Try again later or use a utility template.`, 'META_LIMITED');
-    if (r.cap.has(phone)) throw conflict(`This number already got ${r.settings.freq_cap} marketing message(s) in the last ${r.settings.freq_days} days (your frequency cap in Sending rules).`, 'FREQUENCY_CAP');
-  }
-  if (!t.connection_id && !waConfigured()) throw conflict('WhatsApp is not connected on the server.', 'NOT_CONFIGURED');
-  // the contact: created if new, never a duplicate; a name typed here fills an empty name only
-  const existing = await queryOne(`SELECT phone, name, opted_in_at FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
-  if (!existing) {
-    const { assertWithin } = await import('../billing/plans.js'); await assertWithin(orgId, 'contacts');
-    await exec(`INSERT IGNORE INTO wa_contacts (org_id, phone, name, channel, source) VALUES ($1,$2,$3,'whatsapp','inbox')`, [orgId, phone, b.name || null]);
-  } else if (b.name && !existing.name) await exec(`UPDATE wa_contacts SET name = $3 WHERE org_id = $1 AND phone = $2`, [orgId, phone, b.name]);
-  if (!existing?.opted_in_at) await (await import('../engage/overview.js')).recordConsent(orgId, phone, 'opt_in', 'staff', 'Agreed to WhatsApp messages from the team', 'Chat started from the team inbox', userId);
-  // send
-  if (t.connection_id) {
-    const { sendTemplateTo } = await import('../engage/campaigns.js');
-    const r = await sendTemplateTo(orgId, phone, t.id, b.params, { header_url: b.header_url ?? null, button_suffix: need.url_buttons.length ? b.button_suffix ?? [] : null, userId });
-    if (!r.ok) throw conflict(`WhatsApp did not accept the message: ${r.message}`, 'SEND_FAILED');
-  } else {
-    const name = (await queryOne(`SELECT name FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]))?.name ?? 'there';
-    const r = await sendTemplateMessage({ destination: phone.slice(1), campaignName: t.aisensy_campaign_name, userName: name, templateParams: b.params });
-    if (!r.ok) throw conflict(`WhatsApp did not accept the template (${r.code}).`, 'SEND_FAILED');
-    await logOut(phone, { type: 'text', text: `[template: ${t.name}] ${b.params.join(' · ')}` }, { orgId, userId });
-  }
-  await exec(`UPDATE wa_contacts SET started_at = NOW(3), started_by = $3, assigned_to = COALESCE(assigned_to, $3), conv_status = 'open', resolved_at = NULL WHERE org_id = $1 AND phone = $2`, [orgId, phone, userId]);
-  await audit({ orgId, actor: req.user, action: 'inbox.new_chat', entityType: 'wa_contact', entityId: phone, next: { template: t.name, created: !existing }, req });
-  if (!existing) await (await import('../engage/workflows.js')).emit(orgId, 'contact.created', phone, { source: 'inbox' });
-  ok(res, { phone, created: !existing }, undefined, 201);
 }));
 router.get('/templates-active', wrap(async (req, res) => {
   ok(res, (await query(`SELECT id, name, aisensy_campaign_name, variable_names, body_preview FROM whatsapp_templates WHERE org_id = $1 AND status = 'active' AND aisensy_campaign_name IS NOT NULL ORDER BY name`, [orgIdOf(req)]))
@@ -449,6 +380,7 @@ router.post('/broadcasts/:id/resend-unread', campaignPerm, wrap(async (req, res)
   ok(res, { campaign_id: await draftCampaign(req, `${c.name} (resend to unread)`.slice(0, 160), c.template_id, vars, ids, null), learners: ids.length }, undefined, 201);
 }));
 
+router.use(outreachRouter);
 router.use(teamRouter);
 router.use(labRouter);
 router.use(sequencesRouter);

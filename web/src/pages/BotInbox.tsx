@@ -4,10 +4,11 @@ import { api, friendly } from '../api';
 import { useAuth } from '../auth';
 import { Modal, useFetch, useToast } from '../components/ui';
 import { KIKO, LANG_LABEL, whenLabel } from './demoStyle';
+import { FollowUpBar, HandOver, NewChat, ResultsModal, RulesModal, ScheduleModal, ScheduledList, SchoolCard } from './inboxExtras';
 
 const CHAN: Record<string, string> = { whatsapp: '🟢', instagram: '📸', facebook: '📘' };
 const CHAN_NAME: Record<string, string> = { whatsapp: 'WhatsApp', instagram: 'Instagram', facebook: 'Facebook' };
-const VIEWS: [string, string][] = [['open', 'Open'], ['mine', 'Mine'], ['unassigned', 'Unassigned'], ['urgent', '🔥 Urgent'], ['my_teams', 'My teams'], ['pending', 'Pending'], ['resolved', 'Resolved'], ['team', 'Waiting for team'], ['all', 'All']];
+const VIEWS: [string, string][] = [['open', 'Open'], ['mine', 'Mine'], ['unassigned', 'Unassigned'], ['urgent', '🔥 Urgent'], ['follow_up', '⏰ Follow up'], ['my_teams', 'My teams'], ['pending', 'Pending'], ['resolved', 'Resolved'], ['team', 'Waiting for team'], ['all', 'All']];
 const STATUS: Record<string, string> = { open: 'Open', pending: 'Pending', resolved: 'Resolved' };
 const PRIO: Record<string, string> = { low: 'Low', normal: 'Normal', high: '⬆ High', urgent: '🔥 Urgent' };
 /** WhatsApp's own delivery report for a message we sent. */
@@ -34,6 +35,7 @@ export default function BotInbox() {
   const thread = useFetch(() => (phone ? api.get(`/api/bots/inbox/${enc(phone)}`).then((r) => r.data) : Promise.resolve(null)), [phone]);
   const [text, setText] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const [pick, setPick] = useState(0); const [showQr, setShowQr] = useState(false); const [showTpl, setShowTpl] = useState(false); const [showNew, setShowNew] = useState(false);
+  const [showResults, setShowResults] = useState(false); const [showRules, setShowRules] = useState(false); const [showSched, setShowSched] = useState(false); const [schedKey, setSchedKey] = useState(0);
   const [ai, setAi] = useState<{ phone: string; suggestions?: string[]; summary?: string; intent?: string; next_step?: string } | null>(null); const [aiBusy, setAiBusy] = useState('');
   const askAi = async (mode: 'suggest' | 'summary') => { if (!c) return; setAiBusy(mode); setErr(''); try { const r = await api.post(`/api/bots/inbox/${enc(c.phone)}/ai`, { mode }); setAi({ phone: c.phone, ...(ai?.phone === c.phone ? ai : {}), ...r.data }); if (mode === 'summary') { thread.reload(); list.reload(); } } catch (e) { setErr(friendly(e)); } finally { setAiBusy(''); } };
   const end = useRef<HTMLDivElement>(null);
@@ -77,6 +79,9 @@ export default function BotInbox() {
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {manage && <button className="rk-btn primary sm" onClick={() => setShowNew(true)}>✏️ New chat</button>}
           {manage && <button className="rk-btn ghost sm" onClick={() => setShowQr(true)}>⚡ Quick replies</button>}
+          {manage && <button className="rk-btn ghost sm" onClick={() => setShowResults(true)}>📊 Results</button>}
+          {can('engage:manage') && <button className="rk-btn ghost sm" title="Who can start new chats, and how many a day" onClick={() => setShowRules(true)}>⚙ New chat rules</button>}
+          <Link className="rk-btn ghost sm" to="/engage/links" title="QR codes for posters and standees that open a chat">🔗 QR codes</Link>
           <Link className="rk-btn ghost sm" to="/bots/broadcasts">📣 Broadcasts</Link><Link className="rk-btn ghost sm" to="/bots">🤖 Bots</Link></div>
       </div>
       <div className={`rk-inbox ${c ? 'with-side' : ''}`}>
@@ -110,6 +115,7 @@ export default function BotInbox() {
               {m.media_id ? <MediaBody m={m} manage={manage} onChange={() => thread.reload()} /> : <div className="t">{m.body}</div>}<div className="meta">{whenLabel(m.created_at)}{m.direction === 'out' ? ` · ${m.by_user ? m.by_user : m.bot ? `🤖 ${m.bot}` : '🤖 bot'}` : ''}{m.direction === 'out' && <Tick s={m.status} err={m.error} />}</div></div>)}<div ref={end} /></div>
             {here?.summary && <div className="rk-ai-sum"><b>📝 Summary</b> {here.summary}{here.next_step && <><br /><b>Next step:</b> {here.next_step}</>}<button className="rk-x" onClick={() => setAi({ ...here, summary: undefined })} aria-label="Close summary">×</button></div>}
             {c.locked_by && c.locked_by !== me?.id && <div className="rk-alert warn" style={{ margin: '8px 0' }}>✍ {c.locked_by_name ?? 'A colleague'} is replying to this chat right now.</div>}
+            {manage && !c.phone.includes(':') && <><FollowUpBar phone={c.phone} reloadKey={thread.data} onTemplate={() => setShowTpl(true)} /><ScheduledList phone={c.phone} reloadKey={schedKey} /></>}
             {err && <div className="rk-alert bad" style={{ margin: '8px 0' }}>{err}{lockedErr && <> <button className="rk-btn ghost xs" disabled={busy} onClick={() => send(true)}>Send anyway</button></>}</div>}
             {manage && (c.open
               ? <div style={{ position: 'relative' }}>
@@ -121,11 +127,12 @@ export default function BotInbox() {
                       <input ref={fileRef} type="file" hidden accept="image/jpeg,image/png,video/mp4,audio/mpeg,audio/ogg,application/pdf,.docx,.xlsx" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) sendFile(f); }} /></>}
                     <input value={text} onChange={(e) => { setText(e.target.value); setPick(0); typing(); }} placeholder="Reply as the team, or type / for quick replies" aria-label="Reply"
                       onKeyDown={(e) => { if (slash === null || !matches.length) return; if (e.key === 'ArrowDown') { e.preventDefault(); setPick((p) => (p + 1) % matches.length); } if (e.key === 'ArrowUp') { e.preventDefault(); setPick((p) => (p - 1 + matches.length) % matches.length); } if (e.key === 'Escape') setText(''); }} />
+                    {!c.phone.includes(':') && <button type="button" aria-label="Schedule a message" title="Schedule a message for later" disabled={busy} onClick={() => setShowSched(true)} style={{ background: 'none' }}>⏰</button>}
                     <button disabled={busy} aria-label="Send">➤</button></form>
-                  <p className="rk-hint" style={{ marginTop: 4 }}>Replying pauses the bots for 24 hours and assigns the chat to you if nobody has it. 📎 sends a photo or file (text in the box becomes its caption).</p>
+                  <p className="rk-hint" style={{ marginTop: 4 }}>Replying pauses the bots for 24 hours and assigns the chat to you if nobody has it. 📎 sends a photo or file (text in the box becomes its caption). ⏰ schedules a message for later.</p>
                 </div>
               : <div className="rk-alert warn" style={{ margin: '8px 0 0' }}>
-                  {c.last_in_at ? 'More than 24 hours since they last wrote, so' : 'They have not written to you yet, so'} {c.phone.includes(':') ? `${CHAN_NAME[c.channel]} does not allow a new message until they write again.` : <>WhatsApp only allows an approved template. <button className="rk-btn primary xs" onClick={() => setShowTpl(true)}>📨 Send a template</button></>}
+                  {c.last_in_at ? 'More than 24 hours since they last wrote, so' : 'They have not written to you yet, so'} {c.phone.includes(':') ? `${CHAN_NAME[c.channel]} does not allow a new message until they write again.` : <>WhatsApp only allows an approved template. <button className="rk-btn primary xs" onClick={() => setShowTpl(true)}>📨 Send a template</button> <button className="rk-btn ghost xs" onClick={() => setShowSched(true)}>⏰ Schedule one</button></>}
                 </div>)}
           </>}
         </div>
@@ -133,6 +140,9 @@ export default function BotInbox() {
       </div>
       {showQr && <QuickReplies list={qr.data ?? []} close={() => setShowQr(false)} reload={qr.reload} />}
       {showNew && <NewChat close={() => setShowNew(false)} done={(p, created) => { setShowNew(false); if (!['open', 'mine', 'all'].includes(view)) setView('open'); setPhone(p); setText(''); setErr(''); list.reload(); toast(created ? 'Sent. The new contact and chat are in your inbox.' : 'Sent. The chat is open.'); }} />}
+      {showResults && <ResultsModal close={() => setShowResults(false)} />}
+      {showRules && <RulesModal close={() => setShowRules(false)} />}
+      {showSched && c && <ScheduleModal phone={c.phone} name={c.name} text={text} windowOpenUntil={c.last_in_at ? new Date(c.last_in_at).getTime() + 24 * 3600_000 : null} close={() => setShowSched(false)} done={() => { setShowSched(false); setSchedKey((k) => k + 1); toast('Scheduled. It is checked again before it goes.'); }} />}
       {showTpl && c && <NewChat fixed={{ phone: c.phone, name: c.name }} close={() => setShowTpl(false)} done={() => { setShowTpl(false); thread.reload(); list.reload(); toast('Template sent.'); }} />}
     </div>
   );
@@ -145,8 +155,7 @@ function SidePanel({ c, notes, team, teams, manage, onChange }: { c: any; notes:
   return <aside className="rk-inbox-side">
     <div className="rk-card" style={{ padding: 14 }}>
       <h3>👤 Assigned to</h3>
-      <select className="rk-input rk-sm" value={c.assigned_to ?? ''} disabled={!manage} onChange={(e) => void go(async () => { await api.put(`/api/bots/inbox/${enc(c.phone)}/assign`, { user_id: e.target.value || null }); toast(e.target.value ? 'Assigned. They have been alerted.' : 'Unassigned.'); })}>
-        <option value="">Nobody</option>{team.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select>
+      <HandOver c={c} team={team} manage={manage} onDone={onChange} />
       {teams.length > 0 && <><h3 style={{ marginTop: 12 }}>👥 Team</h3>
         <select className="rk-input rk-sm" aria-label="Team" value={c.team_id ?? ''} disabled={!manage} onChange={(e) => void go(async () => { await api.put(`/api/engage/inbox/${enc(c.phone)}/state`, { team_id: e.target.value || null }); })}>
           <option value="">No team</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></>}
@@ -158,6 +167,7 @@ function SidePanel({ c, notes, team, teams, manage, onChange }: { c: any; notes:
         <option value="">Not known yet</option>{Object.entries(LANG_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       <p className="rk-hint" style={{ marginTop: 6 }}>Picked up from how they write or speak. Bots in this language answer first.</p>
     </div>}
+    {manage && <SchoolCard c={c} manage={manage} />}
     <div className="rk-card" style={{ padding: 14 }}>
       <h3>🏷 Labels</h3>
       <div className="rk-labels">{(c.labels as string[]).map((l) => <span key={l} className="rk-chip label">{l}{manage && <button className="rk-x" onClick={() => void setLabels(c.labels.filter((x: string) => x !== l))} aria-label={`Remove ${l}`}>×</button>}</span>)}{!c.labels.length && <span className="rk-hint">No labels yet.</span>}</div>
@@ -189,40 +199,6 @@ function QuickReplies({ list, close, reload }: { list: { id: string; shortcut: s
       <div><b>/{x.shortcut}</b><div style={{ fontSize: 13, whiteSpace: 'pre-wrap', color: 'var(--rk-ink-soft)' }}>{x.body}</div></div>
       <button className="rk-x" onClick={() => void go(async () => { await api.del(`/api/bots/quick-replies/${x.id}`); })} aria-label={`Delete /${x.shortcut}`}>🗑</button></div>)}
       {!list.length && <span className="rk-hint">No quick replies yet.</span>}</div>
-  </div></Modal>;
-}
-
-/** Phase 52: message any number. WhatsApp allows only an approved template as the first message; replies then come into this inbox. */
-function NewChat({ close, done, fixed }: { close: () => void; done: (phone: string, created: boolean) => void; fixed?: { phone: string; name: string | null } }) {
-  const t = useFetch(() => api.get('/api/bots/new-chat/templates').then((r) => r.data as any[]), []);
-  const [f, setF] = useState({ phone: fixed?.phone ?? '', name: fixed?.name ?? '', id: '', params: [] as string[], header_url: '', suffix: [] as string[], consent: false });
-  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
-  const cur = (t.data ?? []).find((x) => x.id === f.id);
-  useEffect(() => { if (cur) setF((x) => ({ ...x, params: cur.variable_names.map((v: string, k: number) => x.params[k] || (/name/i.test(v) && x.name ? x.name.trim() : '')), suffix: cur.url_buttons.map((_: any, k: number) => x.suffix[k] ?? '') })); }, [f.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const digits = f.phone.replace(/\D/g, '');
-  const phoneOk = !!fixed || /^\+?\d[\d\s\-().]{7,}$/.test(f.phone.trim()) && (f.phone.trim().startsWith('+') ? digits.length >= 10 && digits.length <= 15 : digits.length === 10 || (digits.length === 12 && digits.startsWith('91')) || (digits.length === 11 && digits.startsWith('0')));
-  const preview = cur?.preview ? cur.preview.replace(/\{\{(\d+)\}\}/g, (m: string, n: string) => f.params[Number(n) - 1]?.trim() || m) : '';
-  const ready = phoneOk && cur && f.consent && f.params.every((p) => p.trim()) && (!cur.header_media || /^https:\/\//i.test(f.header_url.trim())) && f.suffix.every((x) => x.trim());
-  const send = async () => { setBusy(true); setErr(''); try {
-    const r = await api.post('/api/bots/new-chat', { phone: f.phone, name: f.name.trim() || null, template_id: f.id, params: f.params.map((p) => p.trim()), header_url: cur?.header_media ? f.header_url.trim() : null, button_suffix: cur?.url_buttons.length ? f.suffix.map((x) => x.trim()) : null, consent: f.consent });
-    done(r.data.phone, r.data.created); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
-  return <Modal title={fixed ? '📨 Send a template' : '✏️ New WhatsApp chat'} onClose={close}><div className="rkf-admin" style={{ display: 'grid', gap: 10 }}>
-    {fixed ? <p className="rk-hint" style={{ margin: 0 }}>To <b>{fixed.name || fixed.phone}</b>. Approved templates can be sent at any time; when they reply, the 24-hour window opens again for normal replies.</p> : <>
-    <p className="rk-hint" style={{ margin: 0 }}>Message someone who is not in your contacts yet, such as a principal you met today. WhatsApp allows only an approved template as the first message; when they reply, the chat continues here as usual.</p>
-    <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>Mobile number<input className="rk-input" type="tel" inputMode="tel" autoFocus value={f.phone} placeholder="98765 43210, or +971 50 123 4567" onChange={(e) => setF({ ...f, phone: e.target.value })} />
-      <span className="rk-hint">10 digits for India (+91 is added), or + and the country code.</span></label>
-    <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>Name (optional)<input className="rk-input" value={f.name} maxLength={80} placeholder="e.g. Mrs. Lakshmi Reddy" onChange={(e) => setF({ ...f, name: e.target.value })} /></label></>}
-    {t.data && !t.data.length && <div className="rk-alert warn">No approved templates yet. Add one under Engage → Templates and wait for Meta to approve it.</div>}
-    {!!t.data?.length && <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>Template<select className="rk-input" value={f.id} onChange={(e) => setF({ ...f, id: e.target.value })}><option value="">Choose a template…</option>{t.data.map((x) => <option key={x.id} value={x.id}>{x.name}{x.category ? ` · ${String(x.category).toLowerCase()}` : ''}</option>)}</select></label>}
-    {cur && <>
-      {cur.variable_names.map((v: string, k: number) => <label key={k} className="rk-mini" style={{ display: 'grid', gap: 4 }}>{`{{${k + 1}}}`} {v}<input className="rk-input rk-sm" value={f.params[k] ?? ''} maxLength={1000} onChange={(e) => setF({ ...f, params: f.params.map((p, j) => (j === k ? e.target.value : p)) })} /></label>)}
-      {cur.header_media && <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>Header {cur.header_media} (https link)<input className="rk-input rk-sm" value={f.header_url} placeholder="https://…" onChange={(e) => setF({ ...f, header_url: e.target.value })} /><span className="rk-hint">For example your workshop poster, uploaded somewhere public.</span></label>}
-      {cur.url_buttons.map((b: any, k: number) => <label key={k} className="rk-mini" style={{ display: 'grid', gap: 4 }}>Button “{b.text}”: end of the link<input className="rk-input rk-sm" value={f.suffix[k] ?? ''} placeholder={b.url} onChange={(e) => setF({ ...f, suffix: f.suffix.map((x, j) => (j === k ? e.target.value : x)) })} /></label>)}
-      {preview && <div className="rk-note-item" style={{ background: '#d9fdd3', whiteSpace: 'pre-wrap' }}>{preview}</div>}
-    </>}
-    <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13.5 }}><input type="checkbox" checked={f.consent} onChange={(e) => setF({ ...f, consent: e.target.checked })} style={{ marginTop: 3 }} /><span>They agreed to get WhatsApp messages from us (for example, they gave us this number for it). Meta requires this; it is saved on the contact.</span></label>
-    {err && <div className="rk-alert bad">{err}</div>}
-    <div style={{ display: 'flex', gap: 8 }}><button className="rk-btn primary sm" disabled={!ready || busy} onClick={() => void send()}>{busy ? 'Sending…' : 'Send'}</button><button className="rk-btn ghost sm" onClick={close}>Cancel</button></div>
   </div></Modal>;
 }
 

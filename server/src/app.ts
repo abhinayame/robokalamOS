@@ -80,6 +80,7 @@ import { payrollRuns } from './modules/ops/payroll.js';
 import { partnerOps } from './modules/ops/partners.js';
 import { accounts } from './modules/ops/accounts.js';
 import botRoutes from './modules/bots/routes.js';
+import { workshopsRouter } from './modules/ops/workshops.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
 import lmsManage from './modules/lms/manage.js';
@@ -198,6 +199,7 @@ export function createApp() {
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/crm', crmRoutes);
   app.use('/api/whatsapp', whatsappRoutes);
+  app.use('/api/workshops', workshopsRouter);         // Phase 53: school workshops (free dates, quote with a Razorpay link, report)
   app.use('/api/bots', botRoutes);                     // Phase 31: no-code WhatsApp bot builder and the team inbox
   app.use('/api/reports', reportRoutes);
   app.use('/api/announcements', announcementRoutes);
