@@ -724,7 +724,7 @@ campaignsRouter.get('/campaigns/:id/export.csv', manage, wrap(async (req, res) =
 
 // ------------------------------------------------------------------ one template to one person (Phase 41: bots and workflows)
 /** Sends an approved template from its own number. Never to an opted-out number. The chat shows what was sent. */
-export async function sendTemplateTo(orgId: string, phone: string, templateId: string, values: string[], extra: { header_url?: string | null; button_suffix?: string[] | null } = {}): Promise<Result> {
+export async function sendTemplateTo(orgId: string, phone: string, templateId: string, values: string[], extra: { header_url?: string | null; button_suffix?: string[] | null; userId?: string | null } = {}): Promise<Result> {
   const t = await queryOne(`SELECT * FROM whatsapp_templates WHERE id = $1 AND org_id = $2`, [templateId, orgId]) as Tpl | null;
   if (!t) return { ok: false, retriable: false, code: 'NO_TEMPLATE', message: 'The template no longer exists.' };
   if (t.status !== 'active' || (t.meta_status && t.meta_status !== 'APPROVED')) return { ok: false, retriable: false, code: 'NOT_APPROVED', message: `The template "${t.name}" is not approved by Meta.` };
@@ -737,6 +737,6 @@ export async function sendTemplateTo(orgId: string, phone: string, templateId: s
   const clean = values.map((v) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim() || '-').map((v) => v.slice(0, 1000));
   const r = await sender(creds, phone, payloadFor(t, clean, extra));
   const { logOut } = await import('../bots/runtime.js');
-  await logOut(phone, { type: 'text', text: `[template: ${t.name}] ${clean.join(' · ')}` }, { orgId, result: r });
+  await logOut(phone, { type: 'text', text: `[template: ${t.name}] ${clean.join(' · ')}` }, { orgId, result: r, userId: extra.userId ?? null });
   return r;
 }
