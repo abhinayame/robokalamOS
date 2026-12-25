@@ -23,6 +23,7 @@ export function LinksTab() {
         <div className="small muted">+{l.phone}{l.prefill && <> · “{l.prefill.length > 60 ? `${l.prefill.slice(0, 60)}…` : l.prefill}”</>}</div>
         <div className="row wrap" style={{ gap: 6, margin: '8px 0', alignItems: 'center' }}><code className="small" style={{ wordBreak: 'break-all', flex: 1 }}>{l.short_url}</code><Copy text={l.short_url} /></div>
         <div className="row wrap small" style={{ gap: 12 }}><span><b>{fmtNum(l.clicks_30d)}</b> clicks in 30 days</span><span className="muted">{fmtNum(l.clicks)} all time · {fmtNum(l.qr)} by QR · {fmtNum(l.widget_clicks)} by website button</span></div>
+        {l.track && <div className="row wrap small" style={{ gap: 8, marginTop: 4 }}><span><b>{fmtNum(l.chats)}</b> chats started (people who sent the message)</span>{l.label && <Badge>🏷 {l.label}</Badge>}{l.opt_in && <Badge tone="ok">Counts as WhatsApp opt-in</Badge>}</div>}
         <div className="row wrap" style={{ gap: 6, marginTop: 10 }}><button className="btn sm" onClick={() => setQr(l)}>QR code & website button</button>
           {manage && <><button className="btn sm" onClick={() => setEdit(l)}>Edit</button><button className="btn sm danger" disabled={busy} onClick={() => { if (confirm(`Delete ${l.name}? Printed QR codes and links stop working.`)) void run(async () => { await api.del(`/api/engage/wa-links/${l.id}`); d.reload(); }, 'Deleted.'); }}>Delete</button></>}</div>
       </div>)}</div>}</Async>
@@ -31,9 +32,9 @@ export function LinksTab() {
   </>;
 }
 function LinkForm({ l, numbers, onClose, onSaved }: { l: any; numbers: { label: string; display_phone: string }[]; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({ name: l.name ?? '', phone: l.phone ? `+${l.phone}` : (numbers[0]?.display_phone ?? ''), prefill: l.prefill ?? '', active: l.active ?? true, color: l.widget?.color ?? '#25D366', position: l.widget?.position ?? 'right', greeting: l.widget?.greeting ?? '' });
+  const [f, setF] = useState({ name: l.name ?? '', phone: l.phone ? `+${l.phone}` : (numbers[0]?.display_phone ?? ''), prefill: l.prefill ?? '', active: l.active ?? true, color: l.widget?.color ?? '#25D366', position: l.widget?.position ?? 'right', greeting: l.widget?.greeting ?? '', track: !!l.track, opt_in: !!l.opt_in, label: l.label ?? '' });
   const { run, busy } = useAction();
-  const body = () => ({ name: f.name, phone: f.phone, prefill: f.prefill || null, active: f.active, widget: { color: f.color, position: f.position, greeting: f.greeting || null } });
+  const body = () => ({ name: f.name, phone: f.phone, prefill: f.prefill || null, active: f.active, widget: { color: f.color, position: f.position, greeting: f.greeting || null }, track: f.track, opt_in: f.track && f.opt_in, label: f.track ? f.label.trim() || null : null });
   return <Modal title={l.id ? `Edit ${l.name}` : 'New click-to-chat link'} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || f.name.length < 2 || f.phone.replace(/\D/g, '').length < 10} onClick={() => void run(async () => { l.id ? await api.put(`/api/engage/wa-links/${l.id}`, body()) : await api.post('/api/engage/wa-links', body()); onSaved(); }, 'Saved.')}>Save</button></>}>
     <Field label="Name" hint="Only for you, e.g. “Website” or “Diwali poster”."><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
     <Field label="WhatsApp number (with country code)"><input className="input" list="wa-numbers" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="+91 98765 43210" /><datalist id="wa-numbers">{numbers.map((n) => <option key={n.display_phone} value={n.display_phone}>{n.label}</option>)}</datalist></Field>
@@ -44,6 +45,10 @@ function LinkForm({ l, numbers, onClose, onSaved }: { l: any; numbers: { label: 
       <Field label="Side"><select className="input" value={f.position} onChange={(e) => setF({ ...f, position: e.target.value })}><option value="right">Bottom right</option><option value="left">Bottom left</option></select></Field>
     </div>
     <Field label="Greeting bubble (optional)"><input className="input" maxLength={120} value={f.greeting} onChange={(e) => setF({ ...f, greeting: e.target.value })} placeholder="Questions? Chat with us on WhatsApp" /></Field>
+    <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.track} onChange={(e) => setF({ ...f, track: e.target.checked })} /> Count the chats it starts (adds a short code like “(ref K7Q2M)” to the ready message)</label>
+    {f.track && <>
+      <Field label="Label for these contacts (optional)" hint="Put on everyone who messages from this poster, e.g. “Education fair 2027”."><input className="input" maxLength={30} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></Field>
+      <label className="row" style={{ gap: 6, alignItems: 'flex-start' }}><input type="checkbox" checked={f.opt_in} onChange={(e) => setF({ ...f, opt_in: e.target.checked })} style={{ marginTop: 3 }} /><span>Their first message counts as agreeing to WhatsApp messages. Tick only if the poster says so, e.g. “Scan to get workshop updates on WhatsApp”. Never for someone who replied STOP.</span></label></>}
     <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Link is on</label>
   </Modal>;
 }

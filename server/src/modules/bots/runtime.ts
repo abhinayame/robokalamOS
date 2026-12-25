@@ -94,6 +94,9 @@ export async function noteIncoming(orgId: string, m: Incoming) {
   const lang = langCommand(m.text) ?? detectLang(m.text) ?? (m.media?.transcriptLang === 'te' || m.media?.transcriptLang === 'hi' ? m.media.transcriptLang : null);
   if (lang) await exec(`UPDATE wa_contacts SET lang = $3 WHERE org_id = $1 AND phone = $2`, [orgId, m.phone, lang]);
   const first = Number(r?.affectedRows ?? 0) === 1;
+  // Phase 53: a reply ends the follow-up waiting on it; a chat started from a QR code or chat link is matched by its "(ref …)"
+  await (await import('./outreach.js')).noteReplyToStart(orgId, m.phone).catch((e) => logger.warn({ err: e }, 'follow-up not updated'));
+  if (/\(ref [A-Za-z0-9]{4,8}\)/.test(String(m.text))) await (await import('../engage/links.js')).noteLinkStart(orgId, m.phone, String(m.text)).catch((e) => logger.warn({ err: e }, 'link start not noted'));
   const c = await queryOne(`SELECT c.paused_until > NOW(3) AS paused, c.assigned_to, o.inbox_auto_assign FROM wa_contacts c JOIN organizations o ON o.id = c.org_id WHERE c.org_id = $1 AND c.phone = $2`, [orgId, m.phone]);
   const team = first ? await teamFor(orgId, m.text) : null;
   if (team) await exec(`UPDATE wa_contacts SET team_id = $3 WHERE org_id = $1 AND phone = $2 AND team_id IS NULL`, [orgId, m.phone, team]);
@@ -241,6 +244,18 @@ async function doAction(o: Org, phone: string, flow: FlowRow, a: Action, depth: 
         const f = r ? parseFlow(r) : null; if (!f) return true;
         await saveSession(o, phone, flow.id, null, null);
         await execute(o, phone, f, null, { text: a.vars.last_message ?? '' }, a.vars, depth + 1); return true;
+      }
+      case 'workshop_dates': {                                                          // Phase 53: real free dates from the workshop calendar
+        const v = await (await import('../ops/workshops.js')).datesForBot(o.id);
+        if (state) Object.assign(state.vars, v);
+        await event(o.id, flow.id, phone, 'action', a.step ?? null, `${v.wd_count} free dates offered`);
+        return false;
+      }
+      case 'workshop_request': {                                                        // Phase 53: the principal confirmed: save the request
+        const id = await (await import('../ops/workshops.js')).requestFromBot(o.id, phone, { ...a.vars, ...(state?.vars ?? {}) });
+        if (state) state.vars.workshop_id = id;
+        await event(o.id, flow.id, phone, 'action', a.step ?? null, 'workshop requested');
+        return false;
       }
       case 'enquiry': await enquiry(o, phone, flow, a.vars); return false;
       case 'crm': await updateCrm(o, phone, a.params ?? {}, flow.name); return false;

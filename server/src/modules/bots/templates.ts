@@ -16,14 +16,18 @@ function schoolBooking(): Definition['steps'] {
         { key: 'school', label: 'School name and town?', kind: 'text', options: [], required: true },
         { key: 'classes', label: 'Which classes?', kind: 'choice', options: ['3rd to 10th (all)', '3rd to 5th', '6th to 8th', '9th and 10th', '6th to 10th', '3rd to 8th'], required: true },
         { key: 'students', label: 'How many students in total?', kind: 'choice', options: ['Below 100', '100 to 200', '200 to 400', '400 to 700', 'Above 700'], required: true },
-        { key: 'when', label: 'When would you like it?', kind: 'choice', options: ['This week', 'Next week', 'In 2 weeks', 'In 3 weeks', 'In 4 weeks', 'Next month', 'After exams', 'Not decided yet'], required: true },
         { key: 'budget', label: 'Budget per student?', kind: 'choice', options: ['Up to ₹300', '₹300 to ₹500', '₹500 to ₹800', '₹800 to ₹1,000', 'Above ₹1,000', 'Let\'s discuss'], required: true },
         { key: 'hall', label: 'Hall with a projector?', kind: 'choice', options: ['Yes', 'No', 'Not sure'], required: true },
-      ], next: 'calltime' },
+      ], next: 'dates' },
+    // Phase 53: real free dates from the workshop calendar (Workshops → Settings); "call me" when none suits
+    { id: 'dates', type: 'action', name: 'Find free dates', action: 'workshop_dates', text: null, next: 'date' },
+    { id: 'date', type: 'list', name: 'Workshop date', text: '📅 Pick a date for the workshop. These dates are free in our calendar:', button: 'See dates',
+      options: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ label: `{wd${n}}`, next: 'calltime' })).concat([{ label: 'Other date: call me', next: 'calltime' }]) },
     { id: 'calltime', type: 'buttons', name: 'Time to call', text: 'Last one: best time to call you? 📞', options: [{ label: 'Morning 9–12', next: 'check' }, { label: 'Afternoon 12–4', next: 'check' }, { label: 'Evening 4–7', next: 'check' }] },
-    { id: 'check', type: 'buttons', name: 'Confirm', text: '📋 Please check:\n👤 {contact_name} ({role})\n🏫 {school}\n🎒 Classes {classes}, {students} students\n📅 {when}\n💰 {budget} per student\n🎤 Hall & projector: {hall}\n📞 Call: {calltime_choice}',
-      options: [{ label: '✅ Confirm', next: 'booked' }, { label: '✏️ Change', next: 'book' }] },
-    { id: 'booked', type: 'action', name: 'Booked: alert the team', action: 'handoff', text: 'Thank you, {contact_name}! 🎉 Your workshop request is booked.\nOur team will call you ({calltime_choice}) to fix the date.\n\n📞 Or call us now: 99492 79869', next: null },
+    { id: 'check', type: 'buttons', name: 'Confirm', text: '📋 Please check:\n👤 {contact_name} ({role})\n🏫 {school}\n🎒 Classes {classes}, {students} students\n📅 {date_choice}\n💰 {budget} per student\n🎤 Hall & projector: {hall}\n📞 Call: {calltime_choice}',
+      options: [{ label: '✅ Confirm', next: 'save' }, { label: '✏️ Change', next: 'book' }] },
+    { id: 'save', type: 'action', name: 'Save the request', action: 'workshop_request', text: null, next: 'booked' },
+    { id: 'booked', type: 'action', name: 'Booked: alert the team', action: 'handoff', text: 'Thank you, {contact_name}! 🎉 Your workshop request is booked.\nOur team will call you ({calltime_choice}) to confirm {date_choice}.\n\n📞 Or call us now: 99492 79869', next: null },
   ];
 }
 

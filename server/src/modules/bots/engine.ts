@@ -16,7 +16,7 @@ const option = (max: number) => z.object({ label: z.string().trim().min(1, 'Name
 const varName = z.string().trim().min(1).max(30).regex(/^[a-z_][a-z0-9_]*$/, 'Use lowercase letters, digits and _ (e.g. child_name).');
 const httpsUrl = z.string().trim().min(10).max(1000).refine((u) => /^https:\/\/[^\s]+$/i.test(u) || (process.env.OUTBOUND_ALLOW_LOCAL === '1' && /^http:\/\/127\.0\.0\.1[:/]/.test(u)), 'Use an address that starts with https://');
 const header = z.object({ name: z.string().trim().regex(/^[A-Za-z0-9-]{1,60}$/, 'Header names use letters, digits and -.'), value: z.string().max(500) });
-export const ACTIONS = ['enquiry', 'booking', 'handoff', 'fees', 'next_class', 'attendance', 'progress', 'camps', 'refer', 'home'] as const;
+export const ACTIONS = ['enquiry', 'booking', 'handoff', 'fees', 'next_class', 'attendance', 'progress', 'camps', 'refer', 'home', 'workshop_dates', 'workshop_request'] as const;
 export const LEAD_STATUSES = ['new', 'contacted', 'interested', 'follow_up', 'demo_scheduled', 'demo_attended', 'converted', 'not_interested', 'lost'] as const;
 export const CONDITIONS = ['known_parent', 'new_contact', 'office_hours', 'after_hours', 'answer_is', 'answer_contains', 'grade_between'] as const;
 export const FIELD_KINDS = ['text', 'name', 'number', 'grade', 'email', 'phone', 'choice', 'date'] as const;
@@ -169,14 +169,18 @@ function earlierTap(def: Definition, waiting: string | null, input: Input): { st
   return { step: s, i: Number(m[2]) };
 }
 
-function answer(step: Step, input: Input): { ok: boolean; next?: string | null; value?: string; error?: string } {
+/** Phase 53: an option's label may use {variables} (e.g. free workshop dates); an option whose label comes out empty is not shown. */
+const shown = (step: Extract<Step, { type: 'buttons' | 'list' }>, vars: Record<string, string>) =>
+  step.options.map((o, i) => ({ i, label: o.label.includes('{') ? fill(o.label, vars) : o.label })).filter((o) => o.label);
+function answer(step: Step, input: Input, vars: Record<string, string> = {}): { ok: boolean; next?: string | null; value?: string; error?: string } {
   if (step.type === 'buttons' || step.type === 'list') {
+    const opts = shown(step, vars);
     const byId = input.replyId?.startsWith(`opt:${step.id}:`) ? Number(input.replyId.split(':').pop()) : NaN;
     const t = norm(input.text);
-    let i = Number.isInteger(byId) && step.options[byId] ? byId : step.options.findIndex((o) => norm(o.label) === t);
-    if (i < 0 && /^\d{1,2}$/.test(t) && step.options[Number(t) - 1]) i = Number(t) - 1;          // "2" picks the second option
-    if (i < 0) return { ok: false, error: 'Please tap one of the options.' };
-    return { ok: true, next: step.options[i]!.next ?? null, value: step.options[i]!.label };
+    let hit = Number.isInteger(byId) ? opts.find((o) => o.i === byId) : opts.find((o) => norm(o.label) === t);
+    if (!hit && /^\d{1,2}$/.test(t)) hit = opts[Number(t) - 1];                                    // "2" picks the second option shown
+    if (!hit) return { ok: false, error: 'Please tap one of the options.' };
+    return { ok: true, next: step.options[hit.i]!.next ?? null, value: hit.label };
   }
   if (step.type === 'question') { const r = validate(step.kind, input.text); return r.ok ? { ok: true, next: step.next ?? null, value: r.value } : { ok: false, error: r.error }; }
   return { ok: true, next: 'next' in step ? step.next ?? null : null };
@@ -213,7 +217,7 @@ function runWith(def: Definition, state: State | null, input: Input, vars: Recor
   const tap = state?.step && !state.enter ? earlierTap(def, state.step, input) : null;
   const typed = norm(input.text);
   const waiting = state?.step && !state.enter ? steps.get(state.step) : undefined;
-  const wantsMenu = !!state?.step && !state.enter && (input.replyId === 'nav:menu' || (!input.replyId && MENU_WORDS.has(typed) && !(waiting && (waiting.type === 'buttons' || waiting.type === 'list') && answer(waiting, input).ok)));
+  const wantsMenu = !!state?.step && !state.enter && (input.replyId === 'nav:menu' || (!input.replyId && MENU_WORDS.has(typed) && !(waiting && (waiting.type === 'buttons' || waiting.type === 'list') && answer(waiting, input, state?.vars ?? {}).ok)));
   if (state?.step && !state.enter && input.replyId === 'nav:human') {
     return { out: [{ type: 'text', text: sys('No problem. A member of our team will help you.', vars) }], state: null, actions: [{ action: 'handoff', vars }], visited };
   }
@@ -252,7 +256,7 @@ function runWith(def: Definition, state: State | null, input: Input, vars: Recor
       delete vars._fi; vars.last_message = input.replyId === `form:${w.id}` ? '[form]' : input.text.slice(0, 500);
       cur = w.next ?? null;
     }
-    const a: ReturnType<typeof answer> = w.type === 'form' ? { ok: true, next: cur } : answer(w, input);
+    const a: ReturnType<typeof answer> = w.type === 'form' ? { ok: true, next: cur } : answer(w, input, vars);
     if (!a.ok) {
       if (state.tries >= 2) return { out: [{ type: 'text', text: sys('No problem. A member of our team will help you.', vars) }], state: null, actions: [{ action: 'handoff', vars }], visited };   // stuck: hand over
       out.push({ type: 'text', text: sys(a.error!, vars) }); out.push(...say(w, vars));
@@ -321,8 +325,8 @@ function enterForm(s: Extract<Step, { type: 'form' }>, vars: Record<string, stri
 }
 
 function say(s: Step, vars: Record<string, string>): Out[] {
-  if (s.type === 'buttons') return [{ type: 'buttons', body: fill(s.text, vars), buttons: s.options.map((o, i) => ({ id: `opt:${s.id}:${i}`, title: o.label })) }];
-  if (s.type === 'list') return [{ type: 'list', body: fill(s.text, vars), button: s.button, rows: s.options.map((o, i) => ({ id: `opt:${s.id}:${i}`, title: o.label })) }];
+  if (s.type === 'buttons') return [{ type: 'buttons', body: fill(s.text, vars), buttons: shown(s, vars).map((o) => ({ id: `opt:${s.id}:${o.i}`, title: o.label })) }];
+  if (s.type === 'list') return [{ type: 'list', body: fill(s.text, vars), button: s.button, rows: shown(s, vars).map((o) => ({ id: `opt:${s.id}:${o.i}`, title: o.label })) }];
   if (s.type === 'question') return [{ type: 'text', text: fill(s.text, vars) }];
   return [];
 }

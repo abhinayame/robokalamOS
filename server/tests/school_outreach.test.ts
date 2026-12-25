@@ -26,14 +26,20 @@ const tapThrough = async (ph: string, students = 2) => {
   expect(last(ph)).toMatchObject({ type: 'list' }); expect(last(ph).body).toMatch(/Which classes\?/);
   await wa(ph, '3rd to 10th (all)', 'fld:book:3:0');
   await wa(ph, '200 to 400', `fld:book:4:${students}`);
-  expect(last(ph).rows.map((r: any) => r.title)).toContain('In 2 weeks');
-  await wa(ph, 'In 2 weeks', 'fld:book:5:2');
-  await wa(ph, '₹300 to ₹500', 'fld:book:6:1');
+  await wa(ph, '₹300 to ₹500', 'fld:book:5:1');
   expect(last(ph)).toMatchObject({ type: 'buttons' });          // three choices show as buttons
-  await wa(ph, 'Yes', 'fld:book:7:0');
+  await wa(ph, 'Yes', 'fld:book:6:0');
+  // Phase 53: real free dates from the workshop calendar, and "call me" when none suits
+  const dates = last(ph);
+  expect(dates).toMatchObject({ type: 'list' }); expect(dates.body).toMatch(/Pick a date/);
+  expect(dates.rows.at(-1).title).toBe('Other date: call me');
+  expect(dates.rows.length).toBeGreaterThan(1);
+  picked = dates.rows[0].title as string;
+  await wa(ph, picked, dates.rows[0].id);
   expect(last(ph).body).toMatch(/best time to call/);
   await wa(ph, 'Evening 4–7', 'opt:calltime:2');
 };
+let picked = '';
 beforeAll(async () => {
   setSessionSender(async (to, m) => { sent.push({ to, m }); return { ok: true, providerId: `wamid.s.${uniq()}` } as any; });
   w = await buildWorld();
@@ -86,21 +92,27 @@ describe('school workshop booking bot (book in a few taps)', () => {
     await tapThrough(ph);
     const sum = last(ph);
     expect(sum).toMatchObject({ type: 'buttons' });
-    expect(sum.body).toContain('👤 Lakshmi Reddy (Principal)\n🏫 Abhyas High School, Miryalaguda\n🎒 Classes 3rd to 10th (all), 200 to 400 students\n📅 In 2 weeks\n💰 ₹300 to ₹500 per student\n🎤 Hall & projector: Yes\n📞 Call: Evening 4–7');
+    expect(sum.body).toContain(`👤 Lakshmi Reddy (Principal)\n🏫 Abhyas High School, Miryalaguda\n🎒 Classes 3rd to 10th (all), 200 to 400 students\n📅 ${picked}\n💰 ₹300 to ₹500 per student\n🎤 Hall & projector: Yes\n📞 Call: Evening 4–7`);
     // "Change" asks again from the start
     await wa(ph, '✏️ Change', 'opt:check:1');
     expect(last(ph).body).toMatch(/You are the/);
     await tapThrough(ph, 3);
     expect(last(ph).body).toContain('400 to 700 students');
     await wa(ph, '✅ Confirm', 'opt:check:0');
-    expect(last(ph).text).toBe('Thank you, Lakshmi Reddy! 🎉 Your workshop request is booked.\nOur team will call you (Evening 4–7) to fix the date.\n\n📞 Or call us now: 99492 79869');
+    expect(last(ph).text).toBe(`Thank you, Lakshmi Reddy! 🎉 Your workshop request is booked.\nOur team will call you (Evening 4–7) to confirm ${picked}.\n\n📞 Or call us now: 99492 79869`);
+    // the request is saved with the date picked, which is then no longer offered (one workshop a day by default)
+    const ws = await queryOne(`SELECT school_name, contact_name, classes, students_est, workshop_date, status, source, notes FROM school_workshops WHERE org_id = $1 AND phone = $2`, [w.orgId, ph]);
+    expect(ws).toMatchObject({ school_name: 'Abhyas High School, Miryalaguda', contact_name: 'Lakshmi Reddy', classes: '3rd to 10th (all)', students_est: '400 to 700', status: 'requested', source: 'bot' });
+    expect(ws!.workshop_date).not.toBeNull(); expect(ws!.notes).toContain('Budget per student: ₹300 to ₹500');
+    const free = (await w.admin.get('/api/workshops/free-dates')).body.data.map((d: any) => d.label);
+    expect(free).not.toContain(picked);
     const c = await queryOne(`SELECT paused_until > NOW(3) AS paused FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [w.orgId, ph]);
     expect(Number(c!.paused)).toBe(1);
     const rows = await query(`SELECT form_name, step_id, data FROM wa_form_responses WHERE org_id = $1 AND phone = $2 ORDER BY id`, [w.orgId, ph]);
     expect(rows).toHaveLength(2);                              // the first answers, then the changed ones (the newest is the booking)
     const f = rows[1]!;
     expect(f.form_name).toBe('School workshop: book in a few taps · Workshop booking'); expect(f.step_id).toBe('book');
-    expect(typeof f!.data === 'string' ? JSON.parse(f!.data) : f!.data).toMatchObject({ role: 'Principal', contact_name: 'Lakshmi Reddy', school: 'Abhyas High School, Miryalaguda', classes: '3rd to 10th (all)', students: '400 to 700', when: 'In 2 weeks', budget: '₹300 to ₹500', hall: 'Yes' });
+    expect(typeof f!.data === 'string' ? JSON.parse(f!.data) : f!.data).toMatchObject({ role: 'Principal', contact_name: 'Lakshmi Reddy', school: 'Abhyas High School, Miryalaguda', classes: '3rd to 10th (all)', students: '400 to 700', budget: '₹300 to ₹500', hall: 'Yes' });
   });
   it('takes a call-back time when the principal taps "Call me", and is polite on "Not now"', async () => {
     const ph = `+91${mobile()}`;
