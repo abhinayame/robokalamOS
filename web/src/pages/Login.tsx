@@ -6,6 +6,7 @@ import { api } from '../api';
 import { friendly } from '../api';
 import { useAuth } from '../auth';
 import { Field } from '../components/ui';
+import { MfaStep, type MfaState } from './twoStep';
 
 export default function Login() {
   const { login, offline, reload } = useAuth();
@@ -19,13 +20,14 @@ export default function Login() {
   const [canReset, setCanReset] = useState(false);
   const [canWa, setCanWa] = useState(false);
   const [mode, setMode] = useState<'password' | 'whatsapp'>('password');
+  const [mfa, setMfa] = useState<MfaState | null>(null);
   useEffect(() => { api.get('/api/auth/capabilities').then((r) => { setCanReset(!!r.data.password_reset); setCanWa(!!r.data.whatsapp_code); }).catch(() => undefined); }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (mode === 'whatsapp') return;   // the code form has its own buttons
     setBusy(true); setError('');
-    try { await login(email.trim(), password); nav(loc.state?.from ?? '/', { replace: true }); }
+    try { const step = await login(email.trim(), password); if (step) { setMfa(step); setPassword(''); return; } nav(loc.state?.from ?? '/', { replace: true }); }
     catch (err) { setError(friendly(err)); }
     finally { setBusy(false); }
   }
@@ -35,14 +37,14 @@ export default function Login() {
         <div className="login-brand"><BrandMark size={brand.logo_url ? 72 : undefined} /><h1>{brand.name}</h1>{brand.tagline && <p className="muted" style={{ margin: '4px 0 0' }}>{brand.tagline}</p>}</div>
         {offline && <div className="badge warn">You’re offline</div>}
         {error && <div className="badge bad" role="alert" style={{ whiteSpace: 'normal', padding: '8px 12px' }}>{error}</div>}
-        {mode === 'whatsapp' ? <WhatsAppCode onDone={async () => { await reload(); nav(loc.state?.from ?? '/', { replace: true }); }} onBack={() => setMode('password')} /> : <>
+        {mfa ? <MfaStep state={mfa} onDone={async () => { await reload(); nav(loc.state?.from ?? '/', { replace: true }); }} onBack={() => setMfa(null)} /> : mode === 'whatsapp' ? <WhatsAppCode onDone={async () => { await reload(); nav(loc.state?.from ?? '/', { replace: true }); }} onBack={() => setMode('password')} /> : <>
           <Field label="Email"><input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></Field>
           <Field label="Password"><input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
           <button className="btn primary" disabled={busy || !email || !password} type="submit" style={{ justifyContent: 'center' }}>{busy ? 'Signing in…' : 'Sign in'}</button>
           {canWa && <><div className="login-or"><span>or</span></div>
             <button type="button" className="btn wa-login" onClick={() => { setError(''); setMode('whatsapp'); }}><span aria-hidden>🟢</span> Parents: sign in with a WhatsApp code</button></>}
         </>}
-        {mode === 'password' && <p className="muted small" style={{ margin: 0, textAlign: 'center' }}>{canReset ? <>Forgot your password? <Link to="/forgot-password">Reset it by e-mail</Link></> : 'Forgot your password? Ask your organization administrator to reset it.'}</p>}
+        {mode === 'password' && !mfa && <p className="muted small" style={{ margin: 0, textAlign: 'center' }}>{canReset ? <>Forgot your password? <Link to="/forgot-password">Reset it by e-mail</Link></> : 'Forgot your password? Ask your organization administrator to reset it.'}</p>}
       </form>
     </div>
   );

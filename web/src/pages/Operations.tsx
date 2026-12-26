@@ -156,6 +156,10 @@ function Schools() {
   const reloadAll = () => { q.reload(); due.reload(); };
   const setGstin = (s: any) => run(async () => { const v = window.prompt(`GSTIN of ${s.name} (leave empty if the school has none)`, s.gstin ?? ''); if (v === null) return;
     await api.put(`/api/ops/partners/${s.id}/gstin`, { gstin: v.trim().toUpperCase() || null }); toast('GSTIN saved. It is used on new invoices.'); q.reload(); });
+  // Phase 55: the school signs online with a one-time code
+  const sendSign = (a: any) => run(async () => { if (!confirm(`Send "${a.title}" to the school to sign online? The terms are frozen as they are now; the signing code goes to the school's contact e-mail or WhatsApp on file.`)) return;
+    const r = (await api.post(`/api/ops/agreements/${a.id}/send-for-signing`, {})).data;
+    try { await navigator.clipboard.writeText(r.message); toast(r.emailed ? 'Sent by e-mail. The message with the link is also copied, to send on WhatsApp.' : 'Link made and the message copied. Send it to the school.'); } catch { window.prompt('Copy this message for the school:', r.message); } q.reload(); });
   const payLink = (i: any) => run(async () => { const r = (await api.post(`/api/ops/partner-invoices/${i.id}/pay-link`, {})).data;
     try { await navigator.clipboard.writeText(r.message); toast('Payment link made and the message copied. Paste it to the school.'); } catch { window.prompt('Copy this message for the school:', r.message); } q.reload(); });
   const setStatus = (i: any, status: string) => run(async () => { const ref = status === 'paid' ? window.prompt('Cheque / UTR reference (optional)') : null; if (status === 'void' && !window.confirm(`Void ${i.invoice_no}? This cannot be undone.`)) return;
@@ -172,13 +176,14 @@ function Schools() {
     {!!d.agreements.length && <div className="card"><div className="table-wrap"><table className="t"><thead><tr><th>School · programme</th><th>Period</th><th className="right">Students</th><th className="right">Rate</th><th className="right">Attendance</th><th className="right">Invoiced / paid</th><th className="right">Outstanding</th><th /></tr></thead><tbody>
       {d.agreements.map((a: any) => { const s = d.schools.find((x: any) => x.id === a.partner_id); return <tr key={a.id} style={a.status === 'ended' ? { opacity: 0.6 } : undefined}>
         <td><b>{s?.name}</b>{manage && s && <> <button className="btn sm" style={{ padding: "0 6px", fontSize: 12 }} title="The school's GSTIN, printed on its tax invoices" onClick={() => setGstin(s)}>{s.gstin ? `GSTIN ${s.gstin}` : '+ GSTIN'}</button></>}<br />{a.title}{a.batches && <><br /><span className="muted small">Batches: {a.batches}</span></>}</td>
-        <td className="small">{fmtDate(a.start_date)} – {fmtDate(a.end_date)}<br />{a.status === 'ended' ? <Badge>Ended</Badge> : a.renewal_due ? <Badge tone="warn">{a.days_left < 0 ? 'Expired' : `Renew in ${a.days_left} days`}</Badge> : <Badge tone="ok">Active</Badge>}</td>
+        <td className="small">{fmtDate(a.start_date)} – {fmtDate(a.end_date)}<br />{a.status === 'ended' ? <Badge>Ended</Badge> : a.renewal_due ? <Badge tone="warn">{a.days_left < 0 ? 'Expired' : `Renew in ${a.days_left} days`}</Badge> : <Badge tone="ok">Active</Badge>}
+          {a.signing?.signed_at ? <><br /><Badge tone="ok">✍️ Signed by {a.signing.signer_name}</Badge> <button className="btn sm" style={{ padding: '0 6px', fontSize: 12 }} onClick={() => api.getFile(`/api/ops/agreements/${a.id}/signed.pdf`, 'signed-programme.pdf', true)}>PDF</button></> : a.signing?.sent_at ? <><br /><Badge tone="info">Sent for signing {fmtDate(a.signing.sent_at)}</Badge></> : null}</td>
         <td className="right">{a.students}<br /><span className="muted small">{a.enrolled} on roll</span></td>
         <td className="right">{fmtMoney(a.rate)}<span className="muted small"> / {BILL[a.billing]}</span><br /><span className="muted small">{fmtMoney(a.per_period)} per {BILL[a.billing]}</span></td>
         <td className="right">{a.attendance_pct == null ? '—' : `${a.attendance_pct}%`}</td>
         <td className="right">{fmtMoney(a.invoiced)}<br /><span className="muted small">{fmtMoney(a.paid)} paid</span></td>
         <td className="right"><b>{fmtMoney(a.outstanding)}</b>{a.overdue > 0 && <><br /><Badge tone="bad">{fmtMoney(a.overdue)} overdue</Badge></>}</td>
-        <td className="right" style={{ whiteSpace: 'nowrap' }}>{manage && a.status === 'active' && <><button className="btn sm primary" onClick={() => setInv(a)}>Invoice</button> <button className="btn sm" onClick={() => setAg(a)}>Edit</button> <button className="btn sm" onClick={() => setRenew(a)}>Renew</button></>}</td>
+        <td className="right" style={{ whiteSpace: 'nowrap' }}>{manage && a.status === 'active' && <><button className="btn sm primary" onClick={() => setInv(a)}>Invoice</button> <button className="btn sm" onClick={() => setAg(a)}>Edit</button> <button className="btn sm" onClick={() => setRenew(a)}>Renew</button>{!a.signing?.signed_at && <> <button className="btn sm" onClick={() => sendSign(a)}>{a.signing?.sent_at ? 'Resend for signing' : '✍️ Sign online'}</button></>}</>}</td>
       </tr>; })}
     </tbody></table></div></div>}
     {!!d.invoices.length && <><h3 style={{ margin: '18px 0 8px' }}>Invoices to schools</h3><div className="card"><div className="table-wrap"><table className="t"><thead><tr><th>Invoice</th><th>School</th><th>For</th><th className="right">Amount</th><th>Due</th><th>Status</th><th /></tr></thead><tbody>
@@ -239,7 +244,7 @@ function RenewModal({ a, onClose, onDone }: { a: any; onClose: () => void; onDon
 }
 
 // ------------------------------------------------------------------ accounts
-const EXPORTS: [string, string][] = [['receipts', 'Fee receipts'], ['partner_invoices', 'School invoices'], ['payroll', 'Trainer pay (paid runs)'], ['gst_sales', 'GST sales invoices (with tax lines)']];
+const EXPORTS: [string, string][] = [['receipts', 'Fee receipts'], ['partner_invoices', 'School invoices'], ['payroll', 'Trainer pay (paid runs)'], ['gst_sales', 'GST sales invoices (with tax lines)'], ['expenses', 'Expenses (payment vouchers)']];
 function Accounts() {
   const { can } = useAuth(); const edit = can('org:manage'); const toast = useToast(); const { busy, run } = useAction();
   const q = useFetch(() => api.get('/api/ops/accounting').then((r) => r.data), []);
@@ -261,5 +266,15 @@ function Accounts() {
         {LED.map(([k, label, hint]) => <Field key={k} label={label} hint={hint}><input className="input" value={led[k] ?? ''} disabled={!edit} onChange={(e) => setL({ ...led, [k]: e.target.value })} /></Field>)}
         {edit && <div><button className="btn primary" disabled={busy || !l} onClick={() => run(async () => { await api.put('/api/ops/accounting', led); toast('Ledger names saved.'); setL(null); q.reload(); })}>Save ledger names</button></div>}
       </div>}</Async></div>
+    <ExpenseLedger edit={edit} />
+  </div>;
+}
+/** Phase 55: the Tally ledger expenses are debited to (blank: one ledger per category, e.g. "Rent expenses"). */
+function ExpenseLedger({ edit }: { edit: boolean }) {
+  const q = useFetch(() => api.get('/api/ops/expense-settings').then((r) => r.data.expense_ledger as string), []);
+  const [v, setV] = useState<string | null>(null); const { busy, run } = useAction();
+  return <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Expense ledger</h3>
+    <Field label="Debit expenses to" hint='Leave empty to use one ledger per category ("Rent expenses", "Marketing expenses" …); they must exist in Tally.'><input className="input" value={v ?? q.data ?? ''} disabled={!edit} onChange={(e) => setV(e.target.value)} maxLength={80} /></Field>
+    {edit && <button className="btn primary" disabled={busy || v === null} onClick={() => run(async () => { await api.put('/api/ops/expense-settings', { expense_ledger: v ?? '' }); setV(null); q.reload(); }, 'Saved')}>Save</button>}
   </div>;
 }

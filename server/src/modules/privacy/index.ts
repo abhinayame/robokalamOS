@@ -6,7 +6,7 @@ import { audit } from '../../lib/audit.js';
 import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { logger } from '../../lib/logger.js';
-import { orgIdOf, requireOrg, requirePerm } from '../../middleware/auth.js';
+import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middleware/auth.js';
 
 /**
  * Phase 54: children's personal data, as India's Digital Personal Data Protection Act 2023 expects.
@@ -176,4 +176,47 @@ privacyFamilyRouter.post('/:id/request', wrap(async (req, res) => {
   if (admins.length) await tx(async (db) => (await import('../../lib/notify.js')).notifyUsers(db, { orgId, userIds: admins, kind: 'privacy.request', title: `A parent asked to ${b.kind === 'erase' ? 'erase' : 'correct'} their child's data`, body: 'Reply within 30 days.', link: '/settings/privacy' }));
   await audit({ orgId, actor: req.user, action: 'privacy.request_by_parent', entityType: 'privacy_request', entityId: rid, next: { kind: b.kind }, req });
   ok(res, { id: rid }, undefined, 201);
+}));
+
+// ------------------------------------------------------------------ Phase 55: photo consent
+/**
+ * May the child appear in photos the centre shares? 'unknown' until the family answers (admission form, their own page, or the team
+ * recording what the family said). Only 'yes' puts a child's photo on a share card; trainers are told which children said 'no'
+ * before a class photo is posted to families.
+ */
+export const CONSENTS = ['yes', 'no', 'unknown'] as const;
+async function setPhotoConsent(req: Request, learnerId: string, consent: string, source: 'parent' | 'staff') {
+  const orgId = orgIdOf(req);
+  const prev = await queryOne(`SELECT photo_consent FROM learners WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [learnerId, orgId]);
+  if (!prev) throw notFound('Learner');
+  await exec(`UPDATE learners SET photo_consent = $3, photo_consent_at = NOW(3), photo_consent_source = $4, photo_consent_by = $5 WHERE id = $1 AND org_id = $2`, [learnerId, orgId, consent, source, req.user!.id]);
+  await audit({ orgId, actor: req.user, action: 'learner.photo_consent', entityType: 'learner', entityId: learnerId, previous: { consent: prev.photo_consent }, next: { consent, source }, req });
+}
+privacyFamilyRouter.get('/:id/photo-consent', wrap(async (req, res) => {
+  const id = parse(uuid, req.params.id); ownChild(req, id);
+  const l = await queryOne(`SELECT photo_consent, photo_consent_at, photo_consent_source FROM learners WHERE id = $1 AND org_id = $2`, [id, orgIdOf(req)]);
+  ok(res, { consent: l?.photo_consent ?? 'unknown', at: l?.photo_consent_at ?? null, source: l?.photo_consent_source ?? null });
+}));
+privacyFamilyRouter.put('/:id/photo-consent', wrap(async (req, res) => {
+  const id = parse(uuid, req.params.id); ownChild(req, id);
+  const b = parse(z.object({ consent: z.enum(['yes', 'no']) }), req.body);
+  await setPhotoConsent(req, id, b.consent, 'parent');
+  ok(res, { consent: b.consent });
+}));
+export const photoConsentRouter = Router();   // mounted at /api/photo-consent
+photoConsentRouter.use(requireOrg);
+photoConsentRouter.put('/learners/:id', requirePerm('learner:update'), wrap(async (req, res) => {
+  const id = parse(uuid, req.params.id); const b = parse(z.object({ consent: z.enum(CONSENTS) }), req.body);
+  await setPhotoConsent(req, id, b.consent, 'staff');
+  ok(res, { consent: b.consent });
+}));
+/** Children in a batch who must not be in a shared photo ('no'), and how many families have not answered yet. */
+export async function batchPhotoConsent(orgId: string, batchId: string) {
+  const rows = await query(`SELECT l.id, l.full_name, l.photo_consent FROM learner_batch_memberships m JOIN learners l ON l.id = m.learner_id AND l.deleted_at IS NULL
+      WHERE m.org_id = $1 AND m.batch_id = $2 AND m.status = 'active' ORDER BY l.full_name`, [orgId, batchId]);
+  return { no_photo: rows.filter((r: any) => r.photo_consent === 'no').map((r: any) => ({ id: r.id, full_name: r.full_name })),
+    unknown: rows.filter((r: any) => r.photo_consent === 'unknown').length, yes: rows.filter((r: any) => r.photo_consent === 'yes').length };
+}
+photoConsentRouter.get('/batches/:id', requireAnyPerm('classroom:read', 'attendance:manage', 'learner:read'), wrap(async (req, res) => {
+  ok(res, await batchPhotoConsent(orgIdOf(req), parse(uuid, req.params.id)));
 }));

@@ -138,6 +138,9 @@ const schema = z.object({
   BACKUP_DIR: z.preprocess(blank, z.string().max(400).optional()),
   BACKUP_PASSPHRASE: z.preprocess(blank, z.string().max(200).optional()),
   BACKUP_WORKER: z.enum(['true', 'false']).default('true'),
+  // Phase 55: once a month the newest backup is restored into this scratch database (it is emptied before and after), to prove the
+  // backups can really be restored. Leave blank to skip. It must not be the app's own database; the database user needs rights on it.
+  RESTORE_CHECK_DATABASE: z.preprocess(blank, z.string().regex(/^[A-Za-z0-9_]{1,64}$/, 'Letters, digits and _ only.').optional()),
   // Phase 46: how long a signed-in caller is remembered between requests on one server (0 = check the database every time).
   AUTH_CACHE_SECONDS: z.coerce.number().int().min(0).max(60).default(10),
   COMMS_WORKER: z.enum(['true', 'false']).default('true'),

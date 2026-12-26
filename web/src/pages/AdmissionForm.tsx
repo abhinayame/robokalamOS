@@ -16,7 +16,7 @@ export default function AdmissionForm() {
   const { slug = '' } = useParams(); const base = `/api/public/admission/${encodeURIComponent(slug)}`;
   const q = useFetch(() => api.get(base).then((r) => r.data as any), [slug]);
   const { lang, setLang, t } = useFamilyLang(null);
-  const [f, setF] = useState({ child_name: '', date_of_birth: '', grade: '', school: '', parent_name: '', mobile: '', email: '', address: '', course_id: '', notes: '', signed_name: '', website: '' });
+  const [f, setF] = useState({ child_name: '', date_of_birth: '', grade: '', school: '', parent_name: '', mobile: '', email: '', address: '', course_id: '', notes: '', signed_name: '', website: '', photo_consent: '' });
   const [accept, setAccept] = useState(false);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [done, setDone] = useState<any>(null);
   useEffect(() => { document.title = q.data ? `${q.data.org.name} · ${t('Admission form')}` : t('Admission form'); }, [q.data, t]);
@@ -31,7 +31,7 @@ export default function AdmissionForm() {
       const r = await api.post(base, {
         child_name: f.child_name, date_of_birth: f.date_of_birth, grade: f.grade === '' ? null : Number(f.grade), school: f.school || null,
         parent_name: f.parent_name, mobile: f.mobile, email: f.email || null, address: f.address || null, course_id: f.course_id || null, notes: f.notes || null,
-        terms_version: d.terms.version, accept_terms: true, signed_name: f.signed_name, lang, website: f.website,
+        terms_version: d.terms.version, accept_terms: true, signed_name: f.signed_name, photo_consent: f.photo_consent || null, lang, website: f.website,
       });
       setDone(r.data); window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (x) {
@@ -76,6 +76,9 @@ export default function AdmissionForm() {
         <label>{t('Anything we should know?')} <small>{t('(optional)')}</small><textarea rows={2} value={f.notes} onChange={set('notes')} maxLength={500} /></label>
         <div aria-hidden style={{ position: 'absolute', left: -9999, width: 1, height: 1, overflow: 'hidden' }}><label>Website<input tabIndex={-1} autoComplete="off" value={f.website} onChange={set('website')} /></label></div>
 
+        <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 6 }}><legend style={{ fontWeight: 600, marginBottom: 4 }}>{t('Photos of your child')} <small>{t('(optional)')}</small></legend>
+          <label className="c"><input type="radio" name="photo_consent" checked={f.photo_consent === 'yes'} onChange={() => setF({ ...f, photo_consent: 'yes' })} /> <span>{t('Yes, the centre may share class and project photos that show my child.')}</span></label>
+          <label className="c"><input type="radio" name="photo_consent" checked={f.photo_consent === 'no'} onChange={() => setF({ ...f, photo_consent: 'no' })} /> <span>{t('No photos of my child, please.')}</span></label></fieldset>
         <h3>{t('Terms and conditions (version {v})', { v: d.terms.version })}</h3>
         <p className="rkl-muted" style={{ margin: 0 }}>{t('Please read these before you accept.')}</p>
         {/* the school writes its terms in its own words; they are shown exactly as written, in whatever language they are written in */}

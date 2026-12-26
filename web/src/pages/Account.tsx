@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { Badge, Field, PageHead, useAction } from '../components/ui';
+import { TwoStepCard } from './twoStep';
 
 function CalendarFeed() {
   const [state, setState] = useState<any>(null); const [url, setUrl] = useState(''); const { busy, run } = useAction();
@@ -44,6 +45,7 @@ export default function Account() {
           <button className="btn primary" disabled={busy || !cur || !next || weak}>Update password</button>
         </form>
       </div>
+      {me && !me.roles.every((r) => r === 'parent' || r === 'learner') && <TwoStepCard />}
       <CalendarFeed />
       {!inst.standalone && (inst.canInstall || inst.ios) && (
         <div className="card card-pad stack" style={{ marginTop: 16 }}>

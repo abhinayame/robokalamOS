@@ -18,6 +18,7 @@ import { appUrl } from '../../lib/appurl.js';
 import { isConfigured as emailConfigured } from '../email/provider.js';
 import { queueMessage } from '../email/outbox.js';
 import { CSRF_COOKIE } from '../../middleware/csrf.js';
+import { mfaRouter, secondStep } from './mfa.js';
 
 const REFRESH_COOKIE = 'rk_rt';
 const router = Router();
@@ -118,14 +119,25 @@ router.post('/login', loginLimiter, wrap(async (req, res) => {
   }
   if (u.status !== 'active') throw new AppError(403, 'ACCOUNT_DISABLED', 'This account is not active. Please contact your administrator.');
 
+  // Phase 55: two-step sign-in. The password is right, but no session yet: the code (or setting it up) comes first.
+  const step = await secondStep(u);
+  if (step) {
+    await audit({ orgId: u.org_id, actor: { id: u.id, email: u.email }, action: 'auth.password_ok_code_next', entityType: 'user', entityId: u.id, req });
+    return void ok(res, step);
+  }
+  await startSession(req, res, u, 'password');
+}));
+/** Opens a session after every check has passed (password, and the second step when it is on). */
+async function startSession(req: Request, res: Response, u: { id: string; org_id: string | null; email: string }, method: string, extra: Record<string, unknown> = {}) {
   await exec(`UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = NOW(3) WHERE id = $1`, [u.id]);
   const { sid, refresh } = await createSession(u.id, req);
   const access = signAccess({ sub: u.id, sid });
   const csrf = randomToken(24);
   setAuthCookies(res, access, refresh, csrf);
-  await audit({ orgId: u.org_id, actor: { id: u.id, email: u.email }, action: 'auth.login', entityType: 'user', entityId: u.id, req });
-  ok(res, { user: await profile(u.id), ...(wantsToken(req) ? { access_token: access } : {}), csrf_token: csrf });
-}));
+  await audit({ orgId: u.org_id, actor: { id: u.id, email: u.email }, action: 'auth.login', entityType: 'user', entityId: u.id, ...(method !== 'password' ? { next: { method } } : {}), req });
+  ok(res, { user: await profile(u.id), ...(wantsToken(req) ? { access_token: access } : {}), csrf_token: csrf, ...extra });
+}
+router.use('/mfa', mfaRouter(startSession));
 
 router.post('/refresh', limit('refresh', 60), wrap(async (req, res) => {
   const fromBody = typeof req.body?.refresh_token === 'string' && !req.cookies?.[REFRESH_COOKIE];

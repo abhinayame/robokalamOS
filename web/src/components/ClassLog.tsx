@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { fmtDate, fmtDateTime } from '../format';
 import { Async, Badge, Empty, Field, Modal, useAction, useFetch, useToast } from './ui';
 
@@ -50,7 +50,15 @@ function LogForm({ batchId, sessionId, d, reload, onClose, onDone }: { batchId: 
   const [photo, setPhoto] = useState<string | null>(d.log?.photo_file_id ?? null); const [uploading, setUploading] = useState(false);
   const { busy, run } = useAction(); const toast = useToast();
   const save = () => run(async () => {
-    const r = await api.put(`/api/classrooms/${batchId}/sessions/${sessionId}/log`, { topic_ids: ticked, summary: summary.trim() || null, staff_note: note.trim() || null, photo_file_id: photo });
+    const body = { topic_ids: ticked, summary: summary.trim() || null, staff_note: note.trim() || null, photo_file_id: photo };
+    let r;
+    try { r = await api.put(`/api/classrooms/${batchId}/sessions/${sessionId}/log`, body); }
+    catch (e) {
+      // Phase 55: families see class photos; children whose families said "no photos" must not be in it
+      if (!(e instanceof ApiError) || e.code !== 'PHOTO_CONSENT') throw e;
+      if (!confirm(`${e.message}\n\nPress OK to confirm none of them is in the photo, or Cancel to choose another photo.`)) return;
+      r = await api.put(`/api/classrooms/${batchId}/sessions/${sessionId}/log`, { ...body, photo_consent_checked: true });
+    }
     toast(r.data.coverage.behind ? `Saved. The batch is ${r.data.coverage.behind_by} topics behind the syllabus.` : 'Class log saved.'); reload(); onDone();
   });
   const missed = () => run(async () => { const r = await api.post(`/api/classrooms/${batchId}/sessions/${sessionId}/log/missed`); const x = r.data;

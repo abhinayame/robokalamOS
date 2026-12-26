@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { Params, exec, newId, query, queryOne, tx, type Db } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
-import { badRequest, conflict, notFound } from '../../lib/errors.js';
+import { AppError, badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { logger } from '../../lib/logger.js';
 import { notifyUsers } from '../../lib/notify.js';
@@ -125,6 +125,7 @@ const logBody = z.object({
   summary: z.string().trim().max(1000).nullish(),
   staff_note: z.string().trim().max(1000).nullish(),
   photo_file_id: uuid.nullish(),
+  photo_consent_checked: z.boolean().optional(),   // Phase 55: the trainer confirmed children whose families said no are not in the photo
 });
 classLogRouter.put('/:batchId/sessions/:id/log', wrap(async (req, res) => {
   const room = await openRoom(req, parse(uuid, req.params.batchId)); assertManage(room);
@@ -143,15 +144,19 @@ classLogRouter.put('/:batchId/sessions/:id/log', wrap(async (req, res) => {
     }
     const prev = await queryOne(`SELECT photo_file_id FROM class_logs WHERE session_id = $1 FOR UPDATE`, [s.id], db);
     if (b.photo_file_id && b.photo_file_id !== prev?.photo_file_id) {
+      // Phase 55: families see class photos, so children whose families said "no photos" must not be in it
+      const { batchPhotoConsent } = await import('../privacy/index.js');
+      const pc = await batchPhotoConsent(orgId, room.batch.id);
+      if (pc.no_photo.length && !b.photo_consent_checked) throw new AppError(409, 'PHOTO_CONSENT', `These children's families said no to photos: ${pc.no_photo.map((x) => x.full_name).join(', ')}. Make sure they are not in the photo, then confirm.`, pc.no_photo.map((x) => ({ field: 'photo_consent_checked', message: x.full_name })));
       const f = await queryOne(`SELECT id, owner_type, owner_id FROM files WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL AND mime_type LIKE 'image/%' AND upload_status = 'ready'`, [b.photo_file_id, orgId], db);
       if (!f || (f.owner_type && !(f.owner_type === 'class_log' && f.owner_id === s.id))) throw badRequest('Upload a photo first.', [{ field: 'photo_file_id', message: 'Not an uploaded photo.' }]);
       await exec(`UPDATE files SET owner_type = 'class_log', owner_id = $2 WHERE id = $1`, [f.id, s.id], db);
     }
     const photo = b.photo_file_id === undefined ? prev?.photo_file_id ?? null : b.photo_file_id;
     if (prev?.photo_file_id && prev.photo_file_id !== photo) await exec(`UPDATE files SET deleted_at = NOW(3) WHERE id = $1 AND owner_type = 'class_log'`, [prev.photo_file_id], db);
-    await exec(`INSERT INTO class_logs (session_id, org_id, batch_id, summary, staff_note, photo_file_id, logged_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
-                ON DUPLICATE KEY UPDATE summary = VALUES(summary), staff_note = VALUES(staff_note), photo_file_id = VALUES(photo_file_id), logged_by = VALUES(logged_by)`,
-      [s.id, orgId, room.batch.id, b.summary ?? null, b.staff_note ?? null, photo, req.user!.id], db);
+    await exec(`INSERT INTO class_logs (session_id, org_id, batch_id, summary, staff_note, photo_file_id, logged_by, photo_consent_checked) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                ON DUPLICATE KEY UPDATE summary = VALUES(summary), staff_note = VALUES(staff_note), photo_file_id = VALUES(photo_file_id), logged_by = VALUES(logged_by), photo_consent_checked = IF(VALUES(photo_file_id) <=> photo_file_id, photo_consent_checked, VALUES(photo_consent_checked))`,
+      [s.id, orgId, room.batch.id, b.summary ?? null, b.staff_note ?? null, photo, req.user!.id, b.photo_consent_checked ? 1 : 0], db);
     await exec(`DELETE FROM class_log_topics WHERE session_id = $1`, [s.id], db);
     if (ids.length) { const p = new Params(); await exec(`INSERT INTO class_log_topics (session_id, topic_id, batch_id) VALUES ${ids.map((t) => `(${p.add(s.id)}, ${p.add(t)}, ${p.add(room.batch.id)})`).join(', ')}`, p.values, db); }
     if (['scheduled', 'started'].includes(s.status)) await exec(`UPDATE class_sessions SET status = 'completed' WHERE id = $1`, [s.id], db);

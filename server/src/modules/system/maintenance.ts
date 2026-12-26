@@ -30,6 +30,7 @@ export async function runMaintenance() {
     // Phase 54: stock managers hear once when an item drops to its reorder level
     low_stock_alerts: await (await import('../ops/workshopextras.js')).lowStockOnce().catch((e) => { logger.warn({ err: e }, 'low stock check failed'); return 0; }),
     school_renewal_reminders: await (await import('../ops/partnerbilling.js')).renewalRemindersOnce().catch((e) => { logger.warn({ err: e }, 'renewal reminders failed'); return 0; }),
+    school_followups: await (await import('../ops/schoolpipeline.js')).followupRemindersOnce().then((r) => r.sent).catch((e) => { logger.warn({ err: e }, 'school follow-ups failed'); return 0; }),   // Phase 55
     drive_backup: await runDriveBackup().then((x) => (x ? x.copied : 0)).catch(() => 0),
   };
   logger.info(r, 'maintenance finished');

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { RestoreCheckCard } from './growthPages';
 import { api } from '../api';
 import { Async, Badge, Empty, Field, Modal, PageHead, Stat, Tabs, useAction, useFetch } from '../components/ui';
 import { fmtDateTime, fmtMoney, fmtNum } from '../format';
@@ -196,6 +197,7 @@ function DbBackup() {
         <button className="btn sm primary" onClick={() => void save()}>Save</button><button className="btn sm" onClick={() => setEdit(null)}>Cancel</button></div>
       : <div style={{ display: 'flex', gap: 8, marginTop: 10 }}><button className="btn sm primary" disabled={busy || !d.passphrase_set} onClick={() => void run()}>{busy ? 'Backing up…' : 'Back up now'}</button><button className="btn sm" onClick={() => setEdit(d.settings)}>Settings</button></div>}
       {msg && <p className="small" style={{ margin: '6px 0 0', color: msg.bad ? 'var(--bad, #b42318)' : 'var(--ok, #1a7f37)' }}>{msg.text}</p>}
+      <RestoreCheckCard status={d} onDone={q.reload} />
       {!!d.recent.length && <details style={{ marginTop: 8 }}><summary className="small muted">Recent backups ({d.recent.length})</summary><table className="t"><tbody>{d.recent.map((b: any) => <tr key={b.id}><td className="small">{fmtDateTime(b.started_at)}</td><td className="small">{b.kind}</td><td className="small">{b.status === 'ok' ? (b.verify_status === 'ok' ? '✔ ok' : '⚠ not verified') : b.status}{b.pruned ? ' · removed (old)' : ''}</td><td className="small right">{mb(b.bytes)}</td><td className="small">{b.offsite ? 'off-site' : ''}</td></tr>)}</tbody></table></details>}
     </>}</Async></div>;
 }

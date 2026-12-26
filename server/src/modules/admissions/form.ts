@@ -55,6 +55,7 @@ const formBody = z.object({
   email: z.string().trim().toLowerCase().email('Enter a valid e-mail.').max(160).nullish().or(z.literal('').transform(() => null)),
   address: z.string().trim().max(400).nullish(), course_id: uuid.nullish(), notes: z.string().trim().max(500).nullish(),
   terms_version: z.number().int().min(1), accept_terms: z.literal(true, { message: 'Tick the box to accept the terms.' }),
+  photo_consent: z.enum(['yes', 'no']).nullish(),   // Phase 55: may the child appear in photos the centre shares
   signed_name: z.string().trim().min(2, 'Type your full name to sign.').max(120), lang: z.enum(['en', 'te', 'hi']).default('en'), website: z.string().max(200).optional(),
 });
 
@@ -72,7 +73,7 @@ publicAdmission.post('/admission/:slug', limit('admission submit', 5), wrap(asyn
   const { actingAdmin, asActor, findOrCreateChild } = await import('../demo/funnel.js');
   const admin = await actingAdmin(o.id); if (!admin) throw conflict('Admissions are not open right now. Please call us.', 'UNAVAILABLE');
   const ip = String(req.ip ?? '').slice(0, 64) || null; const ua = String(req.get('user-agent') ?? '').slice(0, 300) || null;
-  const answers = { child_name: b.child_name, date_of_birth: b.date_of_birth, grade: b.grade ?? null, school: b.school || null, parent_name: b.parent_name, mobile, email: b.email ?? null, address: b.address || null, notes: b.notes || null };
+  const answers = { child_name: b.child_name, date_of_birth: b.date_of_birth, grade: b.grade ?? null, school: b.school || null, parent_name: b.parent_name, mobile, email: b.email ?? null, address: b.address || null, notes: b.notes || null, photo_consent: b.photo_consent ?? null };
   const out = await tx(async (db) => {
     const t = await queryOne(`SELECT id, version, body_sha256 FROM admission_terms WHERE org_id = $1 ORDER BY version DESC LIMIT 1 FOR UPDATE`, [o.id], db);
     if (!t) throw notFound('Admission form');
@@ -82,6 +83,7 @@ publicAdmission.post('/admission/:slug', limit('admission submit', 5), wrap(asyn
     // fill in what we did not know yet (never overwrite what the school already has)
     await exec(`UPDATE learners SET date_of_birth = COALESCE(date_of_birth, $2), grade = COALESCE(grade, $3), grade_as_of = IF(grade IS NULL AND $3 IS NOT NULL, CURDATE(), grade_as_of),
         grade_source = IF(grade IS NULL AND $3 IS NOT NULL, 'family', grade_source) WHERE id = $1`, [learnerId, b.date_of_birth, b.grade ?? null], db);
+    if (b.photo_consent) await exec(`UPDATE learners SET photo_consent = $2, photo_consent_at = NOW(3), photo_consent_source = 'admission', photo_consent_by = NULL WHERE id = $1`, [learnerId, b.photo_consent], db);
     const parent = (await queryOne(`SELECT pa.id FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id AND pa.deleted_at IS NULL WHERE lp.learner_id = $1 AND pa.mobile = $2 LIMIT 1`, [learnerId, mobile], db))
       ?? (await queryOne(`SELECT pa.id FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id AND pa.deleted_at IS NULL WHERE lp.learner_id = $1 ORDER BY lp.is_primary DESC LIMIT 1`, [learnerId], db));
     if (!parent) throw conflict('Something went wrong saving the parent. Please call us.', 'NO_PARENT');

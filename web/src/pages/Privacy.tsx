@@ -97,6 +97,7 @@ export function FamilyPrivacy({ learnerId }: { learnerId: string }) {
   const send = async () => { try { await api.post(`/api/privacy/family/${learnerId}/request`, { kind: ask, note: note.trim() || null }); toast('Sent. The team will reply within 30 days.'); setAsk(null); setNote(''); } catch (e) { toast(friendly(e)); } };
   return <div className="rk-card" style={{ padding: 12, display: 'grid', gap: 6 }}>
     <b>🛡 Your child's data</b>
+    <PhotoConsentFamily learnerId={learnerId} />
     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
       <button className="rk-btn ghost xs" onClick={() => void api.getFile(`/api/privacy/family/${learnerId}/download`, 'my-child-data.json').catch((e) => toast(friendly(e)))}>📥 Download everything we hold</button>
       <button className="rk-btn ghost xs" onClick={() => setAsk('correct')}>✏ Ask to correct it</button>
@@ -104,4 +105,16 @@ export function FamilyPrivacy({ learnerId }: { learnerId: string }) {
     {ask && <div style={{ display: 'grid', gap: 6 }}><textarea className="rk-input" rows={2} maxLength={1000} placeholder={ask === 'erase' ? 'Anything we should know (optional)' : 'What should be corrected?'} value={note} onChange={(e) => setNote(e.target.value)} />
       <div style={{ display: 'flex', gap: 6 }}><button className="rk-btn primary xs" disabled={ask === 'correct' && !note.trim()} onClick={() => void send()}>Send request</button><button className="rk-btn ghost xs" onClick={() => setAsk(null)}>Cancel</button></div></div>}
   </div>;
+}
+
+/** Phase 55: the parent says whether their child may appear in photos the centre shares. */
+function PhotoConsentFamily({ learnerId }: { learnerId: string }) {
+  const toast = useToast(); const [c, setC] = useState<string | null>(null);
+  useEffect(() => { api.get(`/api/privacy/family/${learnerId}/photo-consent`).then((r) => setC(r.data.consent)).catch(() => setC(null)); }, [learnerId]);
+  if (c === null) return null;
+  const set = async (v: 'yes' | 'no') => { try { await api.put(`/api/privacy/family/${learnerId}/photo-consent`, { consent: v }); setC(v); toast('Saved. Thank you.'); } catch (e) { toast(friendly(e)); } };
+  return <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><span className="rk-mini">📷 Photos that show your child:</span>
+    <button className={`rk-btn xs ${c === 'yes' ? 'primary' : 'ghost'}`} aria-pressed={c === 'yes'} onClick={() => void set('yes')}>Allowed</button>
+    <button className={`rk-btn xs ${c === 'no' ? 'primary' : 'ghost'}`} aria-pressed={c === 'no'} onClick={() => void set('no')}>Not allowed</button>
+    {c === 'unknown' && <span className="rk-hint">Please choose.</span>}</div>;
 }

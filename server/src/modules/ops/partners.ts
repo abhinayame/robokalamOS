@@ -34,6 +34,8 @@ partnerOps.get('/partners', read, wrap(async (req, res) => {
         WHERE b.partner_agreement_id = a.id AND s.starts_at > DATE_SUB(NOW(3), INTERVAL 30 DAY)) AS attendance_pct
     FROM partner_agreements a WHERE a.org_id = $1 ORDER BY a.status = 'active' DESC, a.end_date`, [orgId]);
   const list = ags.map((a) => ({ id: a.id, partner_id: a.partner_id, title: a.title, start_date: d10(a.start_date), end_date: d10(a.end_date), students: Number(a.students), rate: money(Number(a.rate_paise)), billing: a.billing, status: a.status, notes: a.notes, workshop_id: a.workshop_id ?? null,
+    // Phase 55: signed online
+    signing: a.signed_at ? { signed_at: a.signed_at, signer_name: a.signer_name, signer_title: a.signer_title, via: a.signed_via } : a.sign_sent_at && a.sign_expires_at && new Date(a.sign_expires_at) > new Date() ? { sent_at: a.sign_sent_at, expires_at: a.sign_expires_at } : null,
     days_left: Number(a.days_left), renewal_due: a.status === 'active' && Number(a.days_left) <= 60, enrolled: Number(a.enrolled), batches: a.batches, attendance_pct: a.attendance_pct === null ? null : Number(a.attendance_pct),
     per_period: money(Number(a.students) * Number(a.rate_paise)), invoiced: money(Number(a.invoiced)), paid: money(Number(a.paid)), outstanding: money(Number(a.invoiced) - Number(a.paid)), overdue: money(Number(a.overdue)) }));
   const invoices = await query(`SELECT i.id, i.agreement_id, i.invoice_no, i.period_label, i.students, i.amount_paise, i.issued_on, i.due_date, i.status, i.paid_on, i.reference, i.taxable_paise, i.cgst_paise, i.sgst_paise, i.igst_paise, i.gst_rate, i.pay_url, i.paid_via, p.name AS school
@@ -61,12 +63,18 @@ partnerOps.post('/agreements', manage, wrap(async (req, res) => {
     if (b.workshop_id) await exec(`UPDATE school_workshops SET partner_id = COALESCE(partner_id, $2) WHERE id = $1`, [b.workshop_id, b.partner_id], db);
     await saveBatches(db, orgId, id, b.batch_ids);
   });
+  if (b.status === 'active') await (await import('./schoolpipeline.js')).advanceStage(orgId, b.partner_id, 'contract');
   await audit({ orgId, actor: req.user, action: 'partner.agreement_created', entityType: 'partner_agreement', entityId: id, next: b, req });
   ok(res, { id }, undefined, 201);
 }));
 partnerOps.put('/agreements/:id', manage, wrap(async (req, res) => {
   const orgId = orgIdOf(req); const a = await ownAgreement(orgId, parse(uuid, req.params.id)); const b = parse(agBody, req.body);
   if (b.end_date < b.start_date) throw badRequest('The end date must be after the start date.');
+  // Phase 55: what the school signed cannot be changed afterwards (ending it, notes and batches still can)
+  if (a.signed_at && (b.title !== a.title || b.start_date !== d10(a.start_date) || b.end_date !== d10(a.end_date) || b.students !== Number(a.students) || toPaise(b.rate) !== Number(a.rate_paise) || b.billing !== a.billing))
+    throw conflict('The school signed these terms, so they cannot be changed. Use Renew to make a new programme with the new terms and send it for signing.', 'SIGNED');
+  // terms changed after a signing link went out: the old link stops working
+  if (!a.signed_at && a.sign_token_hash) await exec(`UPDATE partner_agreements SET sign_token_hash = NULL, sign_expires_at = NULL WHERE id = $1`, [a.id]);
   await tx(async (db) => {
     await exec(`UPDATE partner_agreements SET title = $2, start_date = $3, end_date = $4, students = $5, rate_paise = $6, billing = $7, status = $8, notes = $9 WHERE id = $1`, [a.id, b.title, b.start_date, b.end_date, b.students, toPaise(b.rate), b.billing, b.status, b.notes || null], db);
     await saveBatches(db, orgId, a.id, b.batch_ids);

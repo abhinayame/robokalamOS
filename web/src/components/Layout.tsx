@@ -7,6 +7,7 @@ import { useAuth } from '../auth';
 import { Avatar } from './ui';
 import { Icon, iconFor } from './Icon';
 import { useTableCards } from './tableCards';
+import { flushQueue, onQueueChange, queued, type FlushResult } from '../offlineQueue';
 
 const mainEl = () => document.getElementById('main');
 
@@ -39,8 +40,8 @@ const GROUPS: Group[] = [
   { label: 'Classroom', items: [{ to: '/messages', label: 'Messages', icon: '💬', perm: 'chat:use' }, { to: '/classroom', label: 'Classroom', icon: '🏫', perm: 'classroom:read' }, { to: '/assignments', label: 'Assignments', icon: '📝', roles: ['learner', 'parent'] }, { to: '/portal', label: 'Family portal', icon: '👨‍👩‍👧', roles: ['parent'] }, { to: '/achievements', label: 'Achievements', icon: '🏅', roles: ['learner', 'parent'] }, { to: '/gamification', label: 'Gamification', icon: '🏅', perm: 'gamification:award' }, { to: '/progress', label: 'Progress reports', icon: '📊', perm: 'classroom:manage' }, { to: '/highlights', label: 'Weekly highlights', icon: '✨', perm: 'classroom:manage' }, { to: '/portfolio/review', label: 'Portfolio review', icon: '🖼️', perm: 'portfolio:review' }] },
   { label: 'My learning', items: [{ to: '/learn', label: 'My courses', icon: '📚', roles: ['learner', 'teacher', 'counsellor', 'accountant', 'org_admin', 'branch_admin', 'super_admin'] }, { to: '/catalog', label: 'Course catalog', icon: '🔎', perm: 'lms:learn' }, { to: '/timetable', label: 'Timetable', icon: '🗓️' }, { to: '/classes', label: 'My Classes', icon: '📅', roles: ['learner', 'parent'] }, { to: '/my-certificates', label: 'My certificates', icon: '🎓', roles: ['learner', 'parent'] }, { to: '/my-report', label: 'Progress report', icon: '📊', roles: ['learner', 'parent'] }, { to: '/my-portfolio', label: 'My projects', icon: '🤖', roles: ['learner', 'parent'] }] },
   { label: 'Certificates', items: [{ to: '/question-bank', label: 'Question bank', icon: '❓', perm: 'qbank:manage' }, { to: '/courses', label: 'Courses (LMS)', icon: '📚', perm: 'lms:read' }, { to: '/certificates', label: 'Certificates', icon: '🎓', perm: 'cert:read' }] },
-  { label: 'Finance', items: [{ to: '/fees', label: 'Fees', icon: '💰', perm: 'fee:read' }, { to: '/my-fees', label: 'My fees', icon: '🧾', roles: ['learner', 'parent'] }] },
-  { label: 'CRM', items: [{ to: '/crm', label: 'Leads', icon: '🎯', perm: 'crm:read', end: true }, { to: '/crm/follow-ups', label: 'Follow-ups', icon: '🔁', perm: 'crm:read' }, { to: '/demo', label: 'Demo classes', icon: '🎈', perm: 'crm:read', end: true }, { to: '/demo/keep', label: 'Keep families', icon: '🔁', perm: 'crm:read' }, { to: '/growth/pages', label: 'Landing pages', icon: '🌐', perm: 'crm:read' }, { to: '/growth/campaigns', label: 'Campaign results', icon: '📈', perm: 'crm:read' }, { to: '/demo/my', label: 'My demo sessions', icon: '👩‍🏫', perm: 'demo:host' }, { to: '/demo/hours', label: 'Demo hours', icon: '🗓️', perm: 'demo:host' }] },
+  { label: 'Finance', items: [{ to: '/fees', label: 'Fees', icon: '💰', perm: 'fee:read' }, { to: '/my-fees', label: 'My fees', icon: '🧾', roles: ['learner', 'parent'] }, { to: '/expenses', label: 'Expenses & profit', icon: '🧮', perm: 'ops:read' }, { to: '/franchise', label: 'Franchise centres', icon: '🏬', perm: 'ops:read' }] },
+  { label: 'CRM', items: [{ to: '/crm', label: 'Leads', icon: '🎯', perm: 'crm:read', end: true }, { to: '/crm/follow-ups', label: 'Follow-ups', icon: '🔁', perm: 'crm:read' }, { to: '/demo', label: 'Demo classes', icon: '🎈', perm: 'crm:read', end: true }, { to: '/demo/keep', label: 'Keep families', icon: '🔁', perm: 'crm:read' }, { to: '/schools-pipeline', label: 'School pipeline', icon: '🏫', perm: 'crm:read' }, { to: '/growth/pages', label: 'Landing pages', icon: '🌐', perm: 'crm:read' }, { to: '/growth/campaigns', label: 'Campaign results', icon: '📈', perm: 'crm:read' }, { to: '/demo/my', label: 'My demo sessions', icon: '👩‍🏫', perm: 'demo:host' }, { to: '/demo/hours', label: 'Demo hours', icon: '🗓️', perm: 'demo:host' }] },
   { label: 'WhatsApp Engage', items: [{ to: '/engage', label: 'Overview', icon: '📊', perm: 'engage:read', end: true }, { to: '/engage/contacts', label: 'Contacts', icon: 'phone', perm: 'engage:read' }, { to: '/engage/campaigns', label: 'Campaigns', icon: '🚀', perm: 'engage:read' }, { to: '/engage/workflows', label: 'Workflows', icon: '🧭', perm: 'engage:read' }, { to: '/engage/agents', label: 'AI agents', icon: '✨', perm: 'engage:read' }, { to: '/engage/shop', label: 'Shop & orders', icon: '🛒', perm: 'engage:read' }, { to: '/engage/links', label: 'Links & QR', icon: '🔗', perm: 'engage:read' }, { to: '/engage/forms', label: 'Form answers', icon: '📝', perm: 'engage:read' }, { to: '/engage/reports', label: 'Reports', icon: '📈', perm: 'engage:read' }, { to: '/engage/developers', label: 'Developers', icon: '🧩', perm: 'engage:manage|engage:developer' }, { to: '/bots/inbox', label: 'Team inbox', icon: '💬', perm: 'crm:read' }, { to: '/workshops', label: 'School workshops', icon: '🏫', perm: 'crm:read' }, { to: '/bots', label: 'WhatsApp bots', icon: '🤖', perm: 'crm:read', end: true }, { to: '/bots/broadcasts', label: 'Broadcasts', icon: '📣', perm: 'comms:read' }, { to: '/bots/sequences', label: 'Drip sequences', icon: '💧', perm: 'crm:read' }, { to: '/engage/templates', label: 'Templates', icon: '🧾', perm: 'engage:read' }, { to: '/engage/numbers', label: 'Numbers', icon: '📱', perm: 'engage:read' }, { to: '/engage/consent', label: 'Consent', icon: '✅', perm: 'engage:read' }, { to: '/engage/teams', label: 'Teams', icon: '🧑‍🤝‍🧑', perm: 'engage:read' }, { to: '/bots/scorecard', label: 'Team scorecard', icon: '⏱', perm: 'crm:read' }] },
   { label: 'Communication', items: [{ to: '/communication', label: 'Communication', icon: 'megaphone', perm: 'comms:announce' }] },
   { label: 'Insights', items: [{ to: '/analytics', label: 'Compare batches', icon: '📈', perm: 'report:read' }, { to: '/reports', label: 'Reports', icon: 'bars', perm: 'report:read' }] },
@@ -55,6 +56,7 @@ const GROUPS: Group[] = [
     { to: '/settings/reminders', label: 'Auto reminders', icon: '⏰', perm: 'comms:read' },
     { to: '/settings/privacy', label: "Children's data", icon: '🛡', perm: 'privacy:manage' },
     { to: '/settings/alerts', label: 'Alerts', icon: '🔔', perm: 'org:manage' },
+    { to: '/settings/security', label: 'Sign-in security', icon: '🔐', perm: 'org:manage' },
     { to: '/settings/audit', label: 'Audit Log', icon: 'history', perm: 'audit:read' },
     { to: '/settings/billing', label: 'Plan & billing', icon: '💳', perm: 'billing:read' },
     { to: '/settings/system', label: 'System Status', icon: '🩺', perm: 'system:read' },
@@ -108,7 +110,8 @@ export default function Layout(): ReactNode {
         <div className="nav-group"><NavLink to="/account" className="nav-link" title={mini ? 'My account' : undefined}><span className="nav-ico" aria-hidden><Icon name="gear" size={19} /></span><span className="nav-text">My account</span></NavLink></div>
       </aside>
       <div className="main">
-        {offline && <div className="offline-bar" role="status">You’re offline. Changes can’t be saved until your connection returns.</div>}
+        {offline && <div className="offline-bar" role="status">You’re offline. Attendance you mark is kept on this phone and uploads when the connection returns; other changes can’t be saved until then.</div>}
+        <OfflinePending offline={offline} />
         <header className="topbar">
           <button className="btn menu-btn" onClick={() => setOpen(true)} aria-label="Open menu"><Icon name="menu" size={20} /></button>
           <div className="grow" style={{ fontWeight: 700 }}>{me?.organization?.name ?? (hasRole('super_admin') ? 'Platform' : '')}</div>
@@ -130,4 +133,16 @@ export default function Layout(): ReactNode {
       </nav>
     </div>
   );
+}
+
+/** Phase 55: attendance saved on this phone while offline, waiting to upload. */
+function OfflinePending({ offline }: { offline: boolean }) {
+  const [n, setN] = useState(() => queued().length); const [last, setLast] = useState<FlushResult | null>(null); const [busy, setBusy] = useState(false);
+  useEffect(() => onQueueChange(() => setN(queued().length)), []);
+  useEffect(() => { const f = (e: Event) => setLast((e as CustomEvent<FlushResult>).detail); window.addEventListener('rk-offline-flushed', f); return () => window.removeEventListener('rk-offline-flushed', f); }, []);
+  if (!n && !last) return null;
+  return <div className="offline-bar" role="status" style={{ background: n ? undefined : 'var(--ok-bg, #e7f6ec)', color: n ? undefined : 'var(--ok, #1a7f37)' }}>
+    {n > 0 ? <>{n} attendance save{n > 1 ? 's' : ''} waiting to upload. {!offline && <button className="btn sm" disabled={busy} onClick={async () => { setBusy(true); try { await flushQueue(); } finally { setBusy(false); } }}>Upload now</button>}</>
+      : last && <>Uploaded {last.sent} attendance save{last.sent === 1 ? '' : 's'} made offline.{last.refused.length > 0 && <> Not accepted: {last.refused.map((r) => `${r.label} (${r.reason})`).join('; ')}.</>} <button className="btn sm" onClick={() => setLast(null)}>OK</button></>}
+  </div>;
 }
