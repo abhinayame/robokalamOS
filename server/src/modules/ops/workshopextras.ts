@@ -212,7 +212,9 @@ workshopExtras.get('/:id/kits', read, wrap(async (req, res) => {
   }
   const items = [...by.values()].map((r) => ({ ...r, still_out: r.sent - r.returned - r.damaged - r.lost }));
   ok(res, { items, places: [{ id: '', name: 'Main store' }, ...(await query(`SELECT id, name FROM branches WHERE org_id = $1 AND deleted_at IS NULL ORDER BY name`, [orgId]))],
-    stock: await query(`SELECT i.id, i.name, i.sku, i.category, COALESCE((SELECT SUM(qty) FROM inventory_stock s WHERE s.item_id = i.id), 0) AS total FROM inventory_items i WHERE i.org_id = $1 AND i.active = TRUE ORDER BY i.category, i.name`, [orgId]) });
+    stock: await query(`SELECT i.id, i.name, i.sku, i.category, COALESCE((SELECT SUM(qty) FROM inventory_stock s WHERE s.item_id = i.id), 0) AS total FROM inventory_items i WHERE i.org_id = $1 AND i.active = TRUE ORDER BY i.category, i.name`, [orgId]),
+    // how many of each item each place holds, so the screen sends kits from a place that has them
+    at: await query(`SELECT s.item_id, COALESCE(s.branch_id, '') AS branch_id, s.qty FROM inventory_stock s JOIN inventory_items i ON i.id = s.item_id WHERE i.org_id = $1 AND s.qty <> 0`, [orgId]) });
 }));
 /** Send kits out (from a store), bring them back, or record damaged / lost ones. Damaged and lost kits do not come back into stock. */
 workshopExtras.post('/:id/kits', requirePerm('inventory:manage'), wrap(async (req, res) => {

@@ -182,6 +182,7 @@ describe('6. kits sent to workshops', () => {
     const k = await w.admin.get(`/api/workshops/${wsId}/kits`);
     expect(k.body.data.items.find((x: any) => x.item_id === item)).toMatchObject({ sent: 25, returned: 22, damaged: 2, lost: 1, still_out: 0 });
     expect(Number((await queryOne(`SELECT qty FROM inventory_stock WHERE item_id = $1`, [item])).qty)).toBe(27);
+    expect(k.body.data.at.filter((a: any) => a.item_id === item).map((a: any) => Number(a.qty))).toEqual([27]);
     const t = client(await login(w.teachers.t1.email));
     expect((await t.post(`/api/workshops/${wsId}/kits`, { kind: 'to_workshop', item_id: item, qty: 1 })).status).toBe(403);
   });
@@ -229,7 +230,9 @@ describe('7. trainer schedule and pay', () => {
   it('done workshops are paid at the trainer\'s workshop fee plus travel, in the summary and the payroll', async () => {
     const month = day(-3).slice(0, 7);
     expect((await w.admin.put(`/api/payroll/rates/${w.teachers.t1.id}`, { rate_per_hour: 400, effective_from: `${month}-01`, workshop_fee: 1500 })).status).toBe(200);
-    await exec(`UPDATE school_workshops SET status = 'done', trainer_travel_paise = 30000 WHERE id = $1`, [wsId]);
+    const cur = (await w.admin.get('/api/workshops')).body.data.find((x: any) => x.id === wsId);
+    const put = await w.admin.put(`/api/workshops/${wsId}`, { school_name: cur.school_name, workshop_date: cur.workshop_date, trainer_id: cur.trainer_id, status: 'done', trainer_travel: 300 });
+    expect(put.status).toBe(200); expect(put.body.data.trainer_travel).toBe('300.00');
     const rates = await w.admin.get('/api/payroll/rates');
     expect(rates.body.data.find((r: any) => r.teacher_id === w.teachers.t1.id).workshop_fee).toBe('1500.00');
     // a rate change without the fee keeps it

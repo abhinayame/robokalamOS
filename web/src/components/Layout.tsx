@@ -45,7 +45,7 @@ const GROUPS: Group[] = [
   { label: 'Communication', items: [{ to: '/communication', label: 'Communication', icon: 'megaphone', perm: 'comms:announce' }] },
   { label: 'Insights', items: [{ to: '/analytics', label: 'Compare batches', icon: '📈', perm: 'report:read' }, { to: '/reports', label: 'Reports', icon: 'bars', perm: 'report:read' }] },
   { label: 'Operations', items: [{ to: '/ops?tab=branches', label: 'Branches', icon: '🏢', perm: 'ops:read' }, { to: '/holidays', label: 'Holiday calendar', icon: '🏖️', perm: 'calendar:manage' }, { to: '/competitions', label: 'Competitions & events', icon: '🏆', perm: 'events:manage' }, { to: '/ops?tab=stock', label: 'Kits & stock', icon: '📦', perm: 'inventory:read' }, { to: '/ops?tab=schools', label: 'School programmes', icon: '🏫', perm: 'ops:read' }, { to: '/ops?tab=accounts', label: 'Tally / Zoho export', icon: '📒', perm: 'ops:read' }] },
-  { label: 'People', items: [{ to: '/teachers', label: 'Teachers', icon: '🎓', perm: 'teacher:read' }, { to: '/payroll', label: 'Teacher pay', icon: '💼', perm: 'payroll:read' }] },
+  { label: 'People', items: [{ to: '/teachers', label: 'Teachers', icon: '🎓', perm: 'teacher:read' }, { to: '/payroll', label: 'Teacher pay', icon: '💼', perm: 'payroll:read' }, { to: '/my-workshops', label: 'My school workshops', icon: '🏫', roles: ['teacher'] }] },
   { label: 'Settings', items: [
     { to: '/settings/catalog', label: 'Programs & Courses', icon: '📚', perm: 'catalog:read', roles: STAFF },
     { to: '/settings/tags', label: 'Tags', icon: '🏷️', perm: 'tag:read', roles: STAFF },
@@ -53,6 +53,8 @@ const GROUPS: Group[] = [
     { to: '/settings/branding', label: 'Branding', icon: '🎨', perm: 'org:manage' },
     { to: '/settings/whatsapp-sign-in', label: 'WhatsApp sign-in', icon: '🔐', perm: 'org:manage' },
     { to: '/settings/reminders', label: 'Auto reminders', icon: '⏰', perm: 'comms:read' },
+    { to: '/settings/privacy', label: "Children's data", icon: '🛡', perm: 'privacy:manage' },
+    { to: '/settings/alerts', label: 'Alerts', icon: '🔔', perm: 'org:manage' },
     { to: '/settings/audit', label: 'Audit Log', icon: 'history', perm: 'audit:read' },
     { to: '/settings/billing', label: 'Plan & billing', icon: '💳', perm: 'billing:read' },
     { to: '/settings/system', label: 'System Status', icon: '🩺', perm: 'system:read' },

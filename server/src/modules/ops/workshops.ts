@@ -78,7 +78,7 @@ workshopsRouter.get('/free-dates', wrap(async (req, res) => ok(res, await freeDa
 
 // ------------------------------------------------------------------ workshops
 const shape = (r: any) => ({ ...r, report_photos: j(r.report_photos, []), workshop_date: r.workshop_date ? isoDay(new Date(r.workshop_date)) : null,
-  price_per_student_paise: r.price_per_student_paise == null ? null : Number(r.price_per_student_paise), quote_total_paise: r.quote_total_paise == null ? null : Number(r.quote_total_paise), paid_paise: r.paid_paise == null ? null : Number(r.paid_paise) });
+  price_per_student_paise: r.price_per_student_paise == null ? null : Number(r.price_per_student_paise), quote_total_paise: r.quote_total_paise == null ? null : Number(r.quote_total_paise), paid_paise: r.paid_paise == null ? null : Number(r.paid_paise), trainer_travel: r.trainer_travel_paise == null ? null : (Number(r.trainer_travel_paise) / 100).toFixed(2) });
 const COLS = `w.*, p.name AS partner_name, u.full_name AS trainer_name, cb.full_name AS created_by_name`;
 const FROM = `FROM school_workshops w LEFT JOIN demo_partners p ON p.id = w.partner_id LEFT JOIN users u ON u.id = w.trainer_id LEFT JOIN users cb ON cb.id = w.created_by`;
 workshopsRouter.get('/', wrap(async (req, res) => {
@@ -99,6 +99,7 @@ const wsBody = z.object({
   workshop_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2027-01-15.').nullish(), trainer_id: uuid.nullish(),
   status: z.enum(['requested', 'confirmed', 'done', 'cancelled']).optional(), notes: z.string().trim().max(1000).nullish(),
   force: z.boolean().optional(),
+  trainer_travel: z.number().min(0).max(100000).nullish(),   // Phase 54: travel paid to the trainer, in rupees
 });
 async function checkRefs(orgId: string, b: z.infer<typeof wsBody>) {
   if (b.partner_id && !(await queryOne(`SELECT 1 AS x FROM demo_partners WHERE id = $1 AND org_id = $2`, [b.partner_id, orgId]))) throw notFound('School');
@@ -127,6 +128,7 @@ workshopsRouter.post('/', manage, wrap(async (req, res) => {
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'staff',$12,$13)`,
     [id, orgId, b.partner_id ?? null, phone, b.contact_name ?? null, b.school_name, b.classes ?? null, b.students_est ?? null, b.workshop_date ?? null, b.trainer_id ?? null, status, b.notes ?? null, req.user!.id]);
   if (phone && b.partner_id) await exec(`UPDATE wa_contacts SET partner_id = COALESCE(partner_id, $3) WHERE org_id = $1 AND phone = $2`, [orgId, phone, b.partner_id]);
+  if (b.trainer_travel != null) await exec(`UPDATE school_workshops SET trainer_travel_paise = $2 WHERE id = $1`, [id, Math.round(b.trainer_travel * 100)]);
   await audit({ orgId, actor: req.user, action: 'workshop.created', entityType: 'school_workshop', entityId: id, next: { school: b.school_name, date: b.workshop_date ?? null }, req });
   ok(res, shape(await own(orgId, id)), undefined, 201);
 }));
@@ -138,6 +140,7 @@ workshopsRouter.put('/:id', manage, wrap(async (req, res) => {
   await checkDay(orgId, date, status, id, b.force, b.trainer_id === undefined ? w.trainer_id : b.trainer_id);
   await exec(`UPDATE school_workshops SET school_name = $3, partner_id = $4, phone = $5, contact_name = $6, classes = $7, students_est = $8, workshop_date = $9, trainer_id = $10, status = $11, notes = $12 WHERE id = $1 AND org_id = $2`,
     [id, orgId, b.school_name, b.partner_id ?? null, phone, b.contact_name ?? null, b.classes ?? null, b.students_est ?? null, date, b.trainer_id ?? null, status, b.notes ?? null]);
+  if (b.trainer_travel !== undefined) await exec(`UPDATE school_workshops SET trainer_travel_paise = $2 WHERE id = $1`, [id, b.trainer_travel == null ? null : Math.round(b.trainer_travel * 100)]);
   if (status === 'cancelled' && w.provider_link_id && w.pay_status === 'link_sent') { await getPaymentProvider().cancelLink(w.provider_link_id); await exec(`UPDATE school_workshops SET pay_status = 'expired' WHERE id = $1`, [id]); }
   await audit({ orgId, actor: req.user, action: 'workshop.updated', entityType: 'school_workshop', entityId: id, previous: { status: w.status, date: w.workshop_date }, next: { status, date }, req });
   ok(res, shape(await own(orgId, id)));
