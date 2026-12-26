@@ -9,7 +9,7 @@ import { logger } from '../../lib/logger.js';
  */
 export type MediaKind = 'image' | 'audio' | 'video' | 'document' | 'sticker';
 export interface InboundMedia { kind: MediaKind; id: string; mime?: string | null; caption?: string | null; filename?: string | null; voice?: boolean }
-export interface PreparedMedia { kind: MediaKind; mime: string; size: number; data: Buffer | null; fileName: string | null; transcript: string | null; transcriptLang: string | null; status: 'stored' | 'transcribed' | 'failed' | 'too_big' }
+export interface PreparedMedia { kind: MediaKind; mime: string; size: number; data: Buffer | null; fileName: string | null; transcript: string | null; transcriptLang: string | null; status: 'stored' | 'transcribed' | 'failed' | 'too_big'; providerMediaId?: string | null; connectionId?: string | null }
 
 /** Types we keep and show. Anything else is kept as a download only. */
 const SAFE: Record<string, MediaKind[]> = {
@@ -23,12 +23,22 @@ export const inlineSafe = (mime: string, kind: string) => (SAFE[baseMime(mime)] 
 export const placeholder = (kind: MediaKind, voice?: boolean) => ({ image: '📷 Photo', audio: voice ? '🎤 Voice note' : '🎵 Audio', video: '🎬 Video', document: '📄 Document', sticker: '🙂 Sticker' })[kind];
 
 // ------------------------------------------------------------------ fetching from Meta (replaceable in tests)
-type Fetcher = (mediaId: string) => Promise<{ data: Buffer; mime: string } | null>;
+type Fetcher = (mediaId: string, connectionId?: string | null) => Promise<{ data: Buffer; mime: string } | null>;
 let fetcher: Fetcher | null = null;
 export const setMediaFetcher = (f: Fetcher | null) => { fetcher = f; };
-async function fetchMeta(mediaId: string, maxBytes: number) {
-  if (!env.META_WA_TOKEN || !/^[\w.-]{1,128}$/.test(mediaId)) return null;
-  const auth = { Authorization: `Bearer ${env.META_WA_TOKEN}` };
+/** The token that can read a file sent to this number: the organization's own connection (Phase 38) first, else the server's. */
+export async function mediaTokenFor(connectionId: string | null | undefined): Promise<string | null> {
+  if (connectionId) {
+    const { loadConn, credsOf } = await import('../engage/connections.js');
+    const c = await loadConn(connectionId).catch(() => null); const cr = c && c.provider === 'meta' ? credsOf(c) : null;
+    if (cr?.token) return cr.token;
+  }
+  return env.META_WA_TOKEN || null;
+}
+async function fetchMeta(mediaId: string, maxBytes: number, connectionId?: string | null) {
+  const token = await mediaTokenFor(connectionId);
+  if (!token || !/^[\w.-]{1,128}$/.test(mediaId)) return null;
+  const auth = { Authorization: `Bearer ${token}` };
   const meta = await fetch(`${env.META_API_BASE}/${env.META_API_VERSION}/${encodeURIComponent(mediaId)}`, { headers: auth, signal: AbortSignal.timeout(10_000) });
   if (!meta.ok) return null;
   const j: any = await meta.json();
@@ -78,11 +88,11 @@ export async function transcribe(audio: Buffer, mime: string, hint: string | nul
 }
 
 /** Fetch the file (and write out a voice note). Never throws: a failed download still leaves the message in the inbox. */
-export async function prepareMedia(m: InboundMedia): Promise<PreparedMedia> {
+export async function prepareMedia(m: InboundMedia, connectionId: string | null = null): Promise<PreparedMedia> {
   const max = env.WA_MEDIA_MAX_MB * 1024 * 1024;
-  const out: PreparedMedia = { kind: m.kind, mime: baseMime(m.mime) || 'application/octet-stream', size: 0, data: null, fileName: m.filename ? String(m.filename).replace(/[^\p{L}\p{N} ._()-]/gu, '_').slice(0, 200) : null, transcript: null, transcriptLang: null, status: 'failed' };
+  const out: PreparedMedia = { kind: m.kind, mime: baseMime(m.mime) || 'application/octet-stream', size: 0, data: null, fileName: m.filename ? String(m.filename).replace(/[^\p{L}\p{N} ._()-]/gu, '_').slice(0, 200) : null, transcript: null, transcriptLang: null, status: 'failed', providerMediaId: m.id, connectionId };
   try {
-    const got = fetcher ? await fetcher(m.id) : await fetchMeta(m.id, max);
+    const got = fetcher ? await fetcher(m.id, connectionId) : await fetchMeta(m.id, max, connectionId);
     if (!got) return out;
     if (got.data.length > max) return { ...out, size: got.data.length, status: 'too_big' };
     out.data = got.data; out.size = got.data.length; out.mime = baseMime(got.mime) || out.mime; out.status = 'stored';
@@ -101,9 +111,24 @@ export async function saveMedia(orgId: string, phone: string, p: PreparedMedia) 
   const { placeBytes } = await import('../files/store.js');
   let at: { data: Buffer | null; storage: string; storage_key: string | null } = { data: p.data, storage: 'db', storage_key: null };
   try { at = await placeBytes(orgId, 'wa_media', id, p.data, p.mime); } catch { /* bucket unreachable: keep the bytes in the database so nothing is lost */ }
-  await exec(`INSERT INTO wa_media (id, org_id, phone, kind, mime_type, size_bytes, file_name, data, storage, storage_key, transcript, transcript_lang, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-    [id, orgId, phone, p.kind, p.mime.slice(0, 100), p.size, p.fileName, at.data, at.storage, at.storage_key, p.transcript, p.transcriptLang, p.status]);
+  await exec(`INSERT INTO wa_media (id, org_id, phone, kind, mime_type, size_bytes, file_name, data, storage, storage_key, transcript, transcript_lang, status, provider_media_id, connection_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+    [id, orgId, phone, p.kind, p.mime.slice(0, 100), p.size, p.fileName, at.data, at.storage, at.storage_key, p.transcript, p.transcriptLang, p.status, p.providerMediaId ?? null, p.connectionId ?? null]);
   return id;
+}
+/** Try a failed download again (Meta keeps a file for about 30 days). Returns the new status. */
+export async function retryMedia(orgId: string, mediaId: string): Promise<string | null> {
+  const { queryOne } = await import('../../db/pool.js');
+  const r = await queryOne(`SELECT id, kind, mime_type, file_name, status, provider_media_id, connection_id FROM wa_media WHERE id = $1 AND org_id = $2`, [mediaId, orgId]);
+  if (!r) return null;
+  if (!r.provider_media_id || !['failed'].includes(r.status)) return r.status;
+  const p = await prepareMedia({ kind: r.kind, id: r.provider_media_id, mime: r.mime_type, filename: r.file_name }, r.connection_id);
+  if (!p.data) { if (p.status === 'too_big') await exec(`UPDATE wa_media SET status = 'too_big', size_bytes = $2 WHERE id = $1`, [r.id, p.size]); return p.status; }
+  const { placeBytes } = await import('../files/store.js');
+  let at: { data: Buffer | null; storage: string; storage_key: string | null } = { data: p.data, storage: 'db', storage_key: null };
+  try { at = await placeBytes(orgId, 'wa_media', r.id, p.data, p.mime); } catch { /* bucket unreachable: keep the bytes in the database */ }
+  await exec(`UPDATE wa_media SET data = $2, storage = $3, storage_key = $4, mime_type = $5, size_bytes = $6, status = $7, transcript = COALESCE($8, transcript), transcript_lang = COALESCE($9, transcript_lang) WHERE id = $1`,
+    [r.id, at.data, at.storage, at.storage_key, p.mime.slice(0, 100), p.size, p.status, p.transcript, p.transcriptLang]);
+  return p.status;
 }
 /** What the conversation shows (and the bots read) for a media message: the transcript, the caption, or what kind of file it is. */
 export const mediaText = (m: InboundMedia, p: PreparedMedia | null) => (p?.transcript ?? m.caption?.trim()) || placeholder(m.kind, m.voice);

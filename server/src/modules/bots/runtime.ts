@@ -13,7 +13,7 @@ import { createPayLink } from '../fees/paylinks.js';
 import { isConfigured as paymentsConfigured } from '../fees/razorpay.js';
 import { definitionSchema, run, triggers, type Action, type Definition, type Result, type State } from './engine.js';
 import { channelOf, isSocial, sendMessenger } from './messenger.js';
-import { detectLang, langCommand, saveMedia, type PreparedMedia } from './media.js';
+import { detectLang, langCommand, placeholder, saveMedia, type PreparedMedia } from './media.js';
 import { createHash } from 'node:crypto';
 import { ownsNumber } from '../../lib/phone.js';
 import { AFTER_PAY_NOTE } from '../demo/paycheck.js';
@@ -25,15 +25,33 @@ import { AFTER_PAY_NOTE } from '../demo/paycheck.js';
 export interface Incoming { phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: unknown; media?: PreparedMedia | null }
 interface Org { id: string; name: string; brand_app_name?: string | null; slug?: string; timezone?: string; demo_ai_facts?: string | null }
 
-const summary = (m: SessionMessage) => m.type === 'text' ? m.text : m.type === 'flow' ? `${m.body}\n[form: ${m.button}]` : m.type === 'media' ? `[${m.kind}] ${m.caption ?? m.url}` : m.type === 'buttons' ? `${m.body}\n[${m.buttons.map((b) => b.title).join(' | ')}]` : `${m.body}\n[${m.rows.map((r) => r.title).join(' | ')}]`;
+const summary = (m: SessionMessage) => m.type === 'text' ? m.text : m.type === 'flow' ? `${m.body}\n[form: ${m.button}]` : m.type === 'media' ? (m.caption?.trim() || (m.kind === 'document' && m.filename ? `📄 ${m.filename}` : placeholder(m.kind))) : m.type === 'buttons' ? `${m.body}\n[${m.buttons.map((b) => b.title).join(' | ')}]` : `${m.body}\n[${m.rows.map((r) => r.title).join(' | ')}]`;
 /** Every reply the business sends in a chat is logged for the team inbox (the organization is the one this person last wrote to). */
 export async function logOut(phone: string, m: SessionMessage, opts: { flowId?: string | null; userId?: string | null; orgId?: string; result?: SendResult | null } = {}) {
   const org = opts.orgId ?? currentCtx().orgId ?? (await queryOne(`SELECT org_id FROM wa_contacts WHERE phone = $1 ORDER BY last_in_at DESC LIMIT 1`, [phone]))?.org_id;
   // Phase 38: the message id WhatsApp gave it, so delivered / read / failed can be shown on it
   const r = opts.result; const status = !r ? null : r.ok ? 'sent' : 'failed';
-  if (org) await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, flow_id, by_user_id, connection_id, provider_message_id, status, status_at, error) VALUES ($1,$2,'out',$3,$4,$5,$6,$7,$8,IF($8 IS NULL, NULL, NOW(3)),$9)`,
-    [org, phone, summary(m).slice(0, 4000), opts.flowId ?? null, opts.userId ?? null, r?.via ?? null, r?.ok ? r.providerId : null, status, r && !r.ok ? `${r.code}: ${r.message}`.slice(0, 300) : null]).catch(() => undefined);
+  // the photo / video / document link is kept with the message, so the chat shows what was sent (not only its caption)
+  const media = m.type === 'media' && /^https:\/\//i.test(m.url) ? { url: m.url.slice(0, 1000), type: m.kind } : null;
+  if (org) await exec(`INSERT INTO wa_conversation (org_id, phone, direction, body, flow_id, by_user_id, connection_id, provider_message_id, status, status_at, error, media_url, media_type) VALUES ($1,$2,'out',$3,$4,$5,$6,$7,$8,IF($8 IS NULL, NULL, NOW(3)),$9,$10,$11)`,
+    [org, phone, summary(m).slice(0, 4000), opts.flowId ?? null, opts.userId ?? null, r?.via ?? null, r?.ok ? r.providerId : null, status, r && !r.ok ? `${r.code}: ${r.message}`.slice(0, 300) : null, media?.url ?? null, media?.type ?? null]).catch((e) => logger.warn({ err: e }, 'chat message not logged'));
   publish(org, { type: 'message', phone, by: opts.userId ?? null, detail: 'out' });
+}
+/** What a template said, for the chat: its header, its text with the values filled in, and the header photo / video / document when it had one. */
+export function templateLogMessage(t: any, values: string[], opts: { headerUrl?: string | null; label?: string } = {}): SessionMessage {
+  const parse = (v: unknown, d: any) => { if (v == null) return d; if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return d; } };
+  const comps = (Array.isArray(parse(t?.components, [])) ? parse(t?.components, []) : []) as any[];
+  const of = (type: string) => comps.find((x) => String(x?.type).toUpperCase() === type);
+  const names = (parse(t?.variable_names, []) ?? []) as string[];
+  const body: string | null = of('BODY')?.text ?? t?.body_preview ?? null;
+  const fill = (s: string) => s.replace(/\{\{\s*([\w]+)\s*\}\}/g, (all, k: string) => { const i = /^\d+$/.test(k) ? Number(k) - 1 : names.indexOf(k); return i >= 0 && values[i] != null && values[i] !== '' ? values[i]! : all; });
+  const h = of('HEADER'); const fmt = h ? String(h.format ?? '').toUpperCase() : '';
+  const lines = [`[${opts.label ?? `template: ${t?.name ?? ''}`}]`];
+  if (fmt === 'TEXT' && h?.text) lines.push(`*${fill(String(h.text))}*`);
+  lines.push(body ? fill(String(body)) : values.join(' · '));
+  const text = lines.filter(Boolean).join('\n').slice(0, 4000);
+  const kind = fmt === 'IMAGE' ? 'image' : fmt === 'VIDEO' ? 'video' : fmt === 'DOCUMENT' ? 'document' : null;
+  return kind && opts.headerUrl && /^https:\/\//i.test(opts.headerUrl) ? { type: 'media', kind, url: opts.headerUrl, caption: text } : { type: 'text', text };
 }
 export async function send(phone: string, m: SessionMessage, opts: { flowId?: string | null; userId?: string | null; orgId?: string } = {}): Promise<SendResult> {
   const r = isSocial(phone) ? await sendMessenger(phone, m) : await sendSessionMessage(phone, m);

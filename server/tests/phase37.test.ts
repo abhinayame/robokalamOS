@@ -44,7 +44,7 @@ describe('photos and voice notes', () => {
       { from: '919000000001', id: 'wamid.a', type: 'audio', audio: { id: 'voice-1', mime_type: 'audio/ogg; codecs=opus', voice: true } },
       { from: '919000000001', id: 'wamid.b', type: 'image', image: { id: 'img-1', mime_type: 'image/jpeg', caption: 'Fee receipt' } },
     ] } }] }] });
-    expect(got[0]!.media).toMatchObject({ kind: 'audio', id: 'voice-1', voice: true }); expect(got[0]!.text).toBe('[media]');
+    expect(got[0]!.media).toMatchObject({ kind: 'audio', id: 'voice-1', voice: true }); expect(got[0]!.text).toBe('🎤 Voice note');
     expect(got[1]!.media).toMatchObject({ kind: 'image', id: 'img-1', caption: 'Fee receipt' }); expect(got[1]!.text).toBe('Fee receipt');
   });
 

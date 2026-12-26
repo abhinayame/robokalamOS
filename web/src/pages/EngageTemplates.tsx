@@ -158,15 +158,22 @@ export function Phone({ children }: { children: ReactNode }) {
   return <div className="tp-phone"><div className="tp-phone-bar"><span className="tp-avatar">🤖</span><span><b>Your academy</b><small>Business account</small></span></div><div className="tp-wall">{children}</div></div>;
 }
 const BTN_ICON: Record<string, string> = { URL: '↗', PHONE_NUMBER: '📞', QUICK_REPLY: '↩', OTP: '⧉', COPY_CODE: '⧉' };
-export function Bubble({ comps, body, header, footer, buttons, compact }: { comps?: any[] | null; body?: string; header?: string; footer?: string; buttons?: PBtn[]; compact?: boolean }) {
+export function Bubble({ comps, body, header, footer, buttons, compact, mediaSrc }: { comps?: any[] | null; body?: string; header?: string; footer?: string; buttons?: PBtn[]; compact?: boolean; mediaSrc?: string | null }) {
   const h = header ?? comps?.find((c) => c.type === 'HEADER'); const f = footer ?? comps?.find((c) => c.type === 'FOOTER')?.text;
   const b: string = String(body ?? comps?.find((c) => c.type === 'BODY')?.text ?? '');
   const btns: PBtn[] = buttons ?? (comps?.find((c) => c.type === 'BUTTONS')?.buttons ?? []).map((x: any) => ({ type: x.type, text: x.text }));
   const head: ReactNode = typeof h === 'string' ? h : h?.format === 'TEXT' ? h.text : h ? `[${String(h.format).toLowerCase()}]` : null;
   const media = typeof head === 'string' && /^\[(photo|image|video|document)\]$/.test(head);
+  // the photo / video itself: the file just chosen in the editor, or the sample Meta keeps with the template
+  const sample: unknown = mediaSrc ?? (typeof h === 'object' ? h?.example?.header_handle?.[0] ?? h?.example?.header_url?.[0] : null);
+  const src = typeof sample === 'string' && /^(https:\/\/|data:(image|video)\/)/.test(sample) ? sample : null;
+  const [broken, setBroken] = useState(false);
   return <div className={`tp-bubble-wrap ${compact ? 'compact' : ''}`}>
     <div className="tp-bubble">
-      {media ? <div className="tp-media">{head === '[document]' ? '📄 Document' : head === '[video]' ? '▶ Video' : '🖼 Photo'}</div> : head && <div className="tp-head">{head}</div>}
+      {media ? (src && !broken && head !== '[document]'
+        ? (head === '[video]' ? <video className="tp-media-img" src={src} controls={!compact} muted preload="metadata" onError={() => setBroken(true)} style={{ width: '100%', borderRadius: 6, display: 'block' }} />
+          : <img className="tp-media-img" src={src} alt="Header photo" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} style={{ width: '100%', borderRadius: 6, display: 'block', maxHeight: compact ? 120 : 260, objectFit: 'cover' }} />)
+        : <div className="tp-media">{head === '[document]' ? '📄 Document' : head === '[video]' ? '▶ Video' : '🖼 Photo'}</div>) : head && <div className="tp-head">{head}</div>}
       <div className="tp-body">{b ? b.split(/(\{\{\d+\}\})/g).map((p, i) => /^\{\{\d+\}\}$/.test(p) ? <mark key={i}>{p}</mark> : <span key={i}>{p}</span>) : <span style={{ opacity: .5 }}>Message text</span>}</div>
       {f && <div className="tp-foot">{f}</div>}
       <div className="tp-time">10:24</div>
@@ -276,7 +283,7 @@ function TemplateModal({ conns, initial, close, done }: { conns: any[]; initial?
       <div className="tp-editor-preview"><span className="small"><b>Preview</b> <span className="muted">· as the family sees it</span></span>
         <Phone>{isAuth
           ? <Bubble body={authBody.replace('{{1}}', '482913')} footer={auth.code_expiry_minutes ? `This code expires in ${auth.code_expiry_minutes} minutes.` : undefined} buttons={[{ type: 'OTP', text: auth.copy_button_text || 'Copy code' }]} />
-          : <Bubble body={filled(f.body)} header={f.hkind === 'TEXT' ? f.header || undefined : f.hkind !== 'NONE' ? `[${f.hkind === 'IMAGE' ? 'photo' : f.hkind.toLowerCase()}]` : undefined} footer={f.footer || undefined} buttons={btns} />}</Phone>
+          : <Bubble body={filled(f.body)} header={f.hkind === 'TEXT' ? f.header || undefined : f.hkind !== 'NONE' ? `[${f.hkind === 'IMAGE' ? 'photo' : f.hkind.toLowerCase()}]` : undefined} footer={f.footer || undefined} buttons={btns} mediaSrc={media && (f.hkind === 'IMAGE' || f.hkind === 'VIDEO') ? `data:${media.mime};base64,${media.b64}` : null} />}</Phone>
         <p className="muted small">Marketing templates cost more and need opt-in. Utility templates must be about something the person already asked for or bought. Meta can move a template to Marketing if the wording reads like an offer.</p></div>
     </div>
   </Modal>;

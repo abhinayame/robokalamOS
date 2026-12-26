@@ -8,7 +8,7 @@ import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireAnyPerm, requirePerm } from '../../middleware/auth.js';
 import { sessionReplies } from '../comms/aisensy.js';
 import { definitionSchema } from './engine.js';
-import { inlineSafe, transcribe, transcribeConfigured } from './media.js';
+import { inlineSafe, retryMedia, transcribe, transcribeConfigured } from './media.js';
 import { messengerConfigured } from './messenger.js';
 import { startFlowFor } from './runtime.js';
 import { withBytes } from '../files/store.js';
@@ -157,6 +157,14 @@ labRouter.get('/inbox/media/:id', read, wrap(async (req, res) => {
   res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${String(m.file_name || `whatsapp-${m.kind}`).replace(/[^\w.-]/g, '_')}"`);
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox"); res.setHeader('Cache-Control', 'private, max-age=3600');
   res.send(m.data);
+}));
+/** A photo / video / document that could not be downloaded when it arrived: try again (Meta keeps it for about 30 days). */
+labRouter.post('/inbox/media/:id/retry', manageInbox, limit('media retry', 30), wrap(async (req, res) => {
+  const status = await retryMedia(orgIdOf(req), parse(uuid, req.params.id));
+  if (!status) throw notFound('File');
+  if (status === 'failed') throw conflict('WhatsApp did not give the file. It may be older than 30 days, or the number\'s token cannot read it.', 'MEDIA_UNAVAILABLE');
+  if (status === 'too_big') throw conflict('The file is larger than the server keeps (WA_MEDIA_MAX_MB).', 'TOO_BIG');
+  ok(res, { status });
 }));
 labRouter.post('/inbox/media/:id/transcribe', manageInbox, limit('transcribe', 30), wrap(async (req, res) => {
   const orgId = orgIdOf(req);

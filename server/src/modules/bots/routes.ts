@@ -11,7 +11,7 @@ import { sendTemplateMessage, sessionReplies, isConfigured as waConfigured } fro
 import { segmentSql } from '../demo/growkinds.js';
 import { messengerConfigured } from './messenger.js';
 import { definitionSchema, run, stepSchema, type Result, type State } from './engine.js';
-import { assign, logOut, send } from './runtime.js';
+import { assign, logOut, send, templateLogMessage } from './runtime.js';
 import { TEMPLATES } from './templates.js';
 import { sequencesRouter } from './sequences.js';
 import { labRouter, snapshot } from './lab.js';
@@ -173,7 +173,7 @@ router.get('/inbox/:phone', wrap(async (req, res) => {
       c.conv_status, c.priority, c.team_id, c.email, c.merged_into, IF(c.locked_until > NOW(3), c.locked_by, NULL) AS locked_by, lu.full_name AS locked_by_name
     FROM wa_contacts c LEFT JOIN users u ON u.id = c.assigned_to LEFT JOIN users lu ON lu.id = c.locked_by AND c.locked_until > NOW(3) WHERE c.org_id = $1 AND c.phone = $2`, [orgId, phone]); if (!c) throw notFound('Conversation');
   const notes = await query(`SELECT n.id, n.body, n.created_at, u.full_name AS by_user FROM wa_notes n JOIN users u ON u.id = n.user_id WHERE n.org_id = $1 AND n.phone = $2 ORDER BY n.created_at DESC LIMIT 50`, [orgId, phone]);
-  const msgs = await query(`SELECT w.id, w.direction, w.body, w.created_at, w.status, w.error, f.name AS bot, u.full_name AS by_user, w.media_id, md.kind AS media_kind, md.mime_type AS media_mime, md.size_bytes AS media_size, md.file_name AS media_name, md.transcript, md.status AS media_status
+  const msgs = await query(`SELECT w.id, w.direction, w.body, w.created_at, w.status, w.error, f.name AS bot, u.full_name AS by_user, w.media_id, md.kind AS media_kind, md.mime_type AS media_mime, md.size_bytes AS media_size, md.file_name AS media_name, md.transcript, md.status AS media_status, (md.provider_media_id IS NOT NULL) AS media_retry, w.media_url, w.media_type
       FROM wa_conversation w LEFT JOIN wa_flows f ON f.id = w.flow_id LEFT JOIN users u ON u.id = w.by_user_id LEFT JOIN wa_media md ON md.id = w.media_id
       WHERE w.org_id = $1 AND w.phone = $2 ORDER BY w.id DESC LIMIT 200`, [orgId, phone]);
   await exec(`UPDATE wa_contacts SET unread = 0 WHERE org_id = $1 AND phone = $2`, [orgId, phone]);
@@ -237,7 +237,7 @@ router.post('/inbox/:phone/template', manageInbox, limit('inbox template', 60), 
   const phone = await contactOf(req); const orgId = orgIdOf(req);
   if (phone.includes(':')) throw badRequest('Templates are for WhatsApp chats.');
   const b = parse(z.object({ template_id: uuid, params: z.array(z.string().trim().max(1000)).max(10).default([]) }), req.body);
-  const t = await queryOne(`SELECT name, aisensy_campaign_name, variable_names, status FROM whatsapp_templates WHERE id = $1 AND org_id = $2`, [b.template_id, orgId]);
+  const t = await queryOne(`SELECT name, aisensy_campaign_name, variable_names, status, body_preview, components FROM whatsapp_templates WHERE id = $1 AND org_id = $2`, [b.template_id, orgId]);
   if (!t || t.status !== 'active' || !t.aisensy_campaign_name) throw badRequest('Choose an active template.');
   const need = (typeof t.variable_names === 'string' ? JSON.parse(t.variable_names || '[]') : t.variable_names ?? []).length;
   if (b.params.length !== need || b.params.some((x) => !x)) throw badRequest(`This template needs ${need} value${need === 1 ? '' : 's'}.`);
@@ -247,7 +247,7 @@ router.post('/inbox/:phone/template', manageInbox, limit('inbox template', 60), 
   const name = (await queryOne(`SELECT name FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]))?.name ?? 'Parent';
   const r = await sendTemplateMessage({ destination: phone.slice(1), campaignName: t.aisensy_campaign_name, userName: name, templateParams: b.params });
   if (!r.ok) throw conflict(`WhatsApp did not accept the template (${r.code}).`, 'SEND_FAILED');
-  await logOut(phone, { type: 'text', text: `[template: ${t.name}] ${b.params.join(' · ')}` }, { orgId, userId: req.user!.id });
+  await logOut(phone, templateLogMessage(t, b.params), { orgId, userId: req.user!.id, result: r });
   ok(res, { sent: true });
 }));
 router.get('/templates-active', wrap(async (req, res) => {

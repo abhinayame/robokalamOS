@@ -4,6 +4,7 @@ import { api, friendly } from '../api';
 import { useAuth } from '../auth';
 import { Modal, useFetch, useToast } from '../components/ui';
 import { KIKO, LANG_LABEL, whenLabel } from './demoStyle';
+import { LinkMedia } from '../components/MediaPreview';
 import { FollowUpBar, HandOver, NewChat, ResultsModal, RulesModal, ScheduleModal, ScheduledList, SchoolCard } from './inboxExtras';
 
 const CHAN: Record<string, string> = { whatsapp: '🟢', instagram: '📸', facebook: '📘' };
@@ -92,7 +93,7 @@ export default function BotInbox() {
           {!(list.data ?? []).length ? <div className="rk-empty"><img src={KIKO} alt="" />{view === 'all' && !label ? 'No chats in the last 30 days.' : view === 'open' ? 'No open chats. 🎉' : 'No chats here.'}</div> : (list.data ?? []).map((r: any) => (
             <button key={r.phone} className={`rk-conv ${phone === r.phone ? 'on' : ''}`} onClick={() => { setPhone(r.phone); setText(''); setErr(''); }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}><b><span className="rk-chan" title={CHAN_NAME[r.channel]}>{CHAN[r.channel] ?? '🟢'}</span> {r.name || r.phone}</b><span className="muted" style={{ fontSize: 12 }}>{whenLabel(r.last_in_at ?? r.started_at)}</span></div>
-              <div className="muted" style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.last_dir === 'out' ? '↩ ' : ''}{r.last_body}{r.last_dir === 'out' && <Tick s={r.last_status} />}</div>
+              <div className="muted" style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.last_dir === 'out' ? '↩ ' : ''}{r.last_body === '[media]' ? '📎 Media' : r.last_body}{r.last_dir === 'out' && <Tick s={r.last_status} />}</div>
               <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
                 {r.unread > 0 && <span className="rk-chip warn">{r.unread} new</span>}{(r.priority === 'urgent' || r.priority === 'high') && <span className="rk-chip seats">{PRIO[r.priority]}</span>}{r.conv_status !== 'open' && <span className="rk-chip grey">{STATUS[r.conv_status]}</span>}{r.team && <span className="rk-chip grey">👥 {r.team}</span>}{r.locked_by && r.locked_by !== me?.id && <span className="rk-chip">✍ {String(r.locked_by_name ?? '').split(' ')[0]} replying</span>}{r.paused && <span className="rk-chip">🙋 Team</span>}{!r.open && <span className="rk-chip grey">24h closed</span>}
                 {r.assignee ? <span className="rk-chip grey">👤 {r.assigned_to === me?.id ? 'You' : r.assignee.split(' ')[0]}</span> : null}
@@ -112,7 +113,7 @@ export default function BotInbox() {
                 : <button className="rk-btn ghost xs" disabled={busy} onClick={() => void act(async () => { await api.post(`/api/bots/inbox/${enc(c.phone)}/pause`, { hours: 24 }); toast('Bots paused for 24 hours.'); })}>⏸ Pause bots 24h</button>}</div>}
             </div>
             <div className="rk-thread">{thread.data.messages.map((m: any) => <div key={m.id} className={`rk-bub ${m.direction === 'in' ? 'me' : 'bot'}`}>
-              {m.media_id ? <MediaBody m={m} manage={manage} onChange={() => thread.reload()} /> : <div className="t">{m.body}</div>}<div className="meta">{whenLabel(m.created_at)}{m.direction === 'out' ? ` · ${m.by_user ? m.by_user : m.bot ? `🤖 ${m.bot}` : '🤖 bot'}` : ''}{m.direction === 'out' && <Tick s={m.status} err={m.error} />}</div></div>)}<div ref={end} /></div>
+              {m.media_id ? <MediaBody m={m} manage={manage} onChange={() => thread.reload()} /> : m.media_url ? <div className="rk-media"><LinkMedia url={m.media_url} kind={m.media_type} />{m.body && !/^(📷|🎬|📄|🙂|🎵|🎤) /u.test(m.body) && <div className="t" style={{ whiteSpace: 'pre-wrap' }}>{m.body}</div>}</div> : m.body === '[media]' ? <div className="t rk-hint">📎 A photo, file or other message that arrived before the inbox could show it. Open WhatsApp on the phone to see it.</div> : <div className="t" style={{ whiteSpace: 'pre-wrap' }}>{m.body}</div>}<div className="meta">{whenLabel(m.created_at)}{m.direction === 'out' ? ` · ${m.by_user ? m.by_user : m.bot ? `🤖 ${m.bot}` : '🤖 bot'}` : ''}{m.direction === 'out' && <Tick s={m.status} err={m.error} />}</div></div>)}<div ref={end} /></div>
             {here?.summary && <div className="rk-ai-sum"><b>📝 Summary</b> {here.summary}{here.next_step && <><br /><b>Next step:</b> {here.next_step}</>}<button className="rk-x" onClick={() => setAi({ ...here, summary: undefined })} aria-label="Close summary">×</button></div>}
             {c.locked_by && c.locked_by !== me?.id && <div className="rk-alert warn" style={{ margin: '8px 0' }}>✍ {c.locked_by_name ?? 'A colleague'} is replying to this chat right now.</div>}
             {manage && !c.phone.includes(':') && <><FollowUpBar phone={c.phone} reloadKey={thread.data} onTemplate={() => setShowTpl(true)} /><ScheduledList phone={c.phone} reloadKey={schedKey} /></>}
@@ -213,19 +214,21 @@ function MediaBody({ m, manage, onChange }: { m: any; manage: boolean; onChange:
     api.blobUrl(url).then((h) => { if (gone) URL.revokeObjectURL(h); else { href = h; setSrc(h); } }).catch(() => { if (!gone) setErr('Could not load the file.'); });
     return () => { gone = true; if (href) URL.revokeObjectURL(href); };
   }, [url, inline]);
+  const retry = async () => { setBusy(true); setErr(''); try { await api.post(`${url}/retry`, {}); toast('Downloaded.'); onChange(); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
+  const again = manage && m.media_status === 'failed' && !!m.media_retry && <button className="rk-btn ghost xs" style={{ marginLeft: 6 }} disabled={busy} onClick={() => void retry()}>{busy ? 'Trying…' : '↻ Try again'}</button>;
   const writeOut = async () => { setBusy(true); setErr(''); try { await api.post(`${url}/transcribe`, {}); toast('Voice note written out.'); onChange(); } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
   const kind = m.media_kind as string; const caption = m.transcript ? null : m.body;
   return <div className="rk-media">
     {m.media_status === 'too_big' ? <div className="rk-hint">{caption} · too big to keep ({kb(m.media_size)}). Ask them to send it another way.</div>
-      : m.media_status === 'failed' && !m.transcript && kind !== 'audio' ? <div className="rk-hint">{caption} · could not be downloaded from WhatsApp.</div>
+      : m.media_status === 'failed' && !m.transcript && kind !== 'audio' ? <div className="rk-hint">{caption} · could not be downloaded from WhatsApp.{again}</div>
       : kind === 'image' || kind === 'sticker' ? (src ? <button className="rk-media-img" onClick={() => void api.getFile(url, m.media_name || 'photo', true)} title="Open full size"><img src={src} alt={caption || 'Photo'} style={{ maxWidth: kind === 'sticker' ? 120 : 240 }} /></button> : <div className="rk-hint">{err || 'Loading photo…'}</div>)
-      : kind === 'audio' ? (src ? <audio controls src={src} /> : <div className="rk-hint">{err || (m.media_status === 'failed' ? '🎤 Voice note (could not be downloaded)' : 'Loading…')}</div>)
+      : kind === 'audio' ? (src ? <audio controls src={src} /> : <div className="rk-hint">{err || (m.media_status === 'failed' ? '🎤 Voice note (could not be downloaded)' : 'Loading…')}{m.media_status === 'failed' && again}</div>)
       : kind === 'video' ? (src ? <video controls src={src} /> : <div className="rk-hint">{err || 'Loading video…'}</div>)
       : <button className="rk-btn ghost xs" onClick={() => void api.getFile(url, m.media_name || 'document').catch((e) => setErr(friendly(e)))}>📄 {m.media_name || 'Document'} · {kb(m.media_size)} ⬇</button>}
     {kind === 'audio' && (m.transcript
       ? <div className="t rk-transcript"><span className="rk-hint">✍ Written out:</span> {m.transcript}</div>
       : manage && m.media_status !== 'too_big' && <button className="rk-btn ghost xs" style={{ marginTop: 4 }} disabled={busy} onClick={() => void writeOut()}>{busy ? 'Writing out…' : '✍ Write out'}</button>)}
-    {kind !== 'audio' && caption && !/^(📷|🎬|📄|🙂|🎵|🎤)/u.test(caption) && <div className="t">{caption}</div>}
+    {kind !== 'audio' && caption && m.media_status !== 'failed' && m.media_status !== 'too_big' && !/^(📷|🎬|📄|🙂|🎵|🎤)/u.test(caption) && <div className="t">{caption}</div>}
     {err && src === '' && !inline && <div className="rk-hint" style={{ color: 'var(--rk-bad, #b42318)' }}>{err}</div>}
     {err && kind === 'audio' && <div className="rk-hint" style={{ color: 'var(--rk-bad, #b42318)' }}>{err}</div>}
   </div>;

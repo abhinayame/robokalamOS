@@ -218,8 +218,8 @@ tplRouter.post('/templates/:id/send', manage, limit('engage send', 60), wrap(asy
   if (await queryOne(`SELECT 1 FROM whatsapp_optouts WHERE org_id = $1 AND phone = $2`, [orgId, to])) throw conflict('This number has opted out of WhatsApp messages.', 'OPTED_OUT');
   const c = await connOf(orgId, t.connection_id);
   const r = await sendRaw(c, to, { type: 'template', template: { name: t.aisensy_campaign_name, language: { code: t.language ?? 'en' }, ...(b.params.length ? { components: [{ type: 'body', parameters: b.params.map((p) => ({ type: 'text', text: p.replace(/[\r\n\t]+/g, ' ') })) }] } : {}) } });
-  const { logOut } = await import('../bots/runtime.js');
-  await logOut(to, { type: 'text', text: `[template: ${t.name}] ${b.params.join(' · ')}` }, { orgId, userId: req.user!.id, result: r });
+  const { logOut, templateLogMessage } = await import('../bots/runtime.js');
+  await logOut(to, templateLogMessage(t, b.params), { orgId, userId: req.user!.id, result: r });
   if (!r.ok) throw conflict(`WhatsApp did not accept it: ${r.message}`, 'SEND_FAILED');
   ok(res, { sent: true, message_id: r.providerId });
 }));

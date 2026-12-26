@@ -4,10 +4,10 @@ import { notifyUsers } from '../../lib/notify.js';
 import { changeStatus } from '../crm/routes.js';
 import { createFollowUp, logCrmActivity } from '../crm/service.js';
 import { runWithCtx } from '../engage/context.js';
-import { mediaText, prepareMedia, type InboundMedia, type PreparedMedia } from '../bots/media.js';
+import { mediaText, placeholder, prepareMedia, type InboundMedia, type PreparedMedia } from '../bots/media.js';
 
 export type Intent = 'stop' | 'start' | 'interested' | 'other';
-export interface InboundMessage { providerId: string; phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null; media?: InboundMedia | null; orgId?: string | null; connectionId?: string | null }
+export interface InboundMessage { providerId: string; phone: string; text: string; replyId?: string | null; name?: string | null; adRef?: { ctwa_clid?: string; ad_id?: string; headline?: string } | null; media?: InboundMedia | null; orgId?: string | null; connectionId?: string | null; teamOnly?: boolean }
 
 /** Plain keywords only: a message is a STOP only when that is all it says, so "please don't stop the class" is never an opt-out. */
 export function classify(text: string): Intent {
@@ -47,8 +47,8 @@ export async function processInbound(messages: InboundMessage[]) {
     if (!fresh) return;
     // Phase 37: photos / voice notes / documents are fetched (Meta keeps them only briefly); a voice note becomes text the bots can read
     let prepared: PreparedMedia | null = null;
-    if (m.media) { prepared = await prepareMedia(m.media); m.text = mediaText(m.media, prepared); }
-    const mediaOnly = !!m.media && !prepared?.transcript && !m.media.caption?.trim();      // a photo with no words: for the team, not the bots
+    if (m.media) { prepared = await prepareMedia(m.media, m.connectionId ?? null); m.text = mediaText(m.media, prepared); }
+    const mediaOnly = (!!m.media && !prepared?.transcript && !m.media.caption?.trim()) || !!m.teamOnly;   // locations, contacts, reactions and messages WhatsApp does not pass on: for the team too      // a photo with no words: for the team, not the bots
     // Phase 29: button taps ("We'll be there" / "Can't make it"), booking inside WhatsApp and AI answers. STOP / START always keep their meaning.
     if (intent !== 'stop' && intent !== 'start') {
       // Phase 51: a tap on the satisfaction survey buttons is recorded, not answered by the bots
@@ -109,12 +109,31 @@ export function parseMetaInbound(body: any): InboundMessage[] {
     const media: InboundMedia | null = mk ? { kind: mk, id: String(m[mk].id).slice(0, 128), mime: m[mk].mime_type ? String(m[mk].mime_type).slice(0, 100) : null, caption: m[mk].caption ? String(m[mk].caption).slice(0, 1000) : null, filename: m[mk].filename ? String(m[mk].filename).slice(0, 200) : null, voice: !!m[mk].voice } : null;
     // Phase 43: a cart sent from the WhatsApp catalog
     const cart = m.type === 'order' && Array.isArray(m.order?.product_items) ? { order: { catalog_id: String(m.order.catalog_id ?? ''), product_items: m.order.product_items.slice(0, 50).map((p: any) => ({ product_retailer_id: String(p.product_retailer_id ?? '').slice(0, 64), quantity: Number(p.quantity) || 1 })) } } : null;
-    const text = cart ? JSON.stringify(cart) : nfm ? JSON.stringify(nfm).slice(0, 4000) : m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? (media ? media.caption ?? '[media]' : '[media]');
+    const other = cart || nfm || media || m.text?.body != null || m.button?.text != null || m.interactive?.button_reply || m.interactive?.list_reply ? null : describeOther(m);
+    const text = cart ? JSON.stringify(cart) : nfm ? JSON.stringify(nfm).slice(0, 4000) : m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? (media ? media.caption ?? placeholder(media.kind, media.voice) : other!);
     const replyId = cart ? 'order:cart' : nfm ? (typeof nfm.flow_token === 'string' && /^form:[\w-]{1,40}$/.test(nfm.flow_token) ? nfm.flow_token : null) : m.interactive?.list_reply?.id ?? m.interactive?.button_reply?.id ?? m.button?.payload ?? null;
     const name = (Array.isArray(c?.value?.contacts) ? c.value.contacts : []).find((x: any) => String(x?.wa_id) === String(m.from))?.profile?.name ?? null;
     // Click-to-WhatsApp ads: the first message carries the ad it came from
     const ref = m.referral && (m.referral.ctwa_clid || m.referral.source_type === 'ad') ? { ctwa_clid: m.referral.ctwa_clid ? String(m.referral.ctwa_clid).slice(0, 300) : undefined, ad_id: /^\d+$/.test(String(m.referral.source_id ?? '')) ? String(m.referral.source_id) : undefined, headline: m.referral.headline ? String(m.referral.headline).slice(0, 120) : undefined } : null;
-    out.push({ providerId: String(m.id ?? createHash('sha256').update(JSON.stringify(m)).digest('hex')), phone: String(m.from), text: String(text), replyId: replyId ? String(replyId) : null, name: name ? String(name).slice(0, 80) : null, adRef: ref, media });
+    out.push({ providerId: String(m.id ?? createHash('sha256').update(JSON.stringify(m)).digest('hex')), phone: String(m.from), text: String(text).slice(0, 4000), replyId: replyId ? String(replyId) : null, name: name ? String(name).slice(0, 80) : null, adRef: ref, media, ...(other ? { teamOnly: true } : {}) });
   }
   return out;
+}
+
+/** Messages that are not text, a tap or a file: shown to the team as what they are, never as a bare "[media]". */
+export function describeOther(m: any): string {
+  const t = String(m?.type ?? '');
+  const s = (v: unknown, n = 200) => String(v ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, n);
+  if (t === 'location' && m.location) {
+    const { latitude: lat, longitude: lng } = m.location; const at = [s(m.location.name), s(m.location.address)].filter(Boolean).join(', ');
+    return `📍 Location${at ? `: ${at}` : ''}${Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) ? `\nhttps://maps.google.com/?q=${Number(lat)},${Number(lng)}` : ''}`;
+  }
+  if (t === 'contacts' && Array.isArray(m.contacts)) return `👤 Shared contact${m.contacts.length > 1 ? 's' : ''}: ${m.contacts.slice(0, 5).map((c: any) => [s(c?.name?.formatted_name, 80), ...(Array.isArray(c?.phones) ? c.phones.slice(0, 2).map((p: any) => s(p?.phone, 30)) : [])].filter(Boolean).join(' ')).join('; ')}`;
+  if (t === 'reaction') return m.reaction?.emoji ? `Reacted ${s(m.reaction.emoji, 16)} to a message` : 'Removed a reaction';
+  if (t === 'system') return `ℹ️ ${s(m.system?.body, 300) || 'WhatsApp system message'}`;
+  if (t === 'request_welcome') return '👋 Opened the chat';
+  if (t === 'interactive') return `[${s(m.interactive?.type, 40) || 'interactive'} reply]`;
+  const why = Array.isArray(m?.errors) && m.errors[0] ? s(m.errors[0].title ?? m.errors[0].message, 120) : '';
+  // Meta does not pass some messages on to apps (a message from another business, a poll, a view-once photo, an edited or deleted message …)
+  return `⚠️ WhatsApp did not pass this message on to the app${why ? ` (${why})` : t && t !== 'unsupported' ? ` (type: ${s(t, 30)})` : ''}. Open WhatsApp on the phone to see it.`;
 }

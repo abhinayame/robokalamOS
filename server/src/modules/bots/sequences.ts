@@ -9,7 +9,7 @@ import { logger } from '../../lib/logger.js';
 import { orgIdOf, requireAnyPerm, requirePerm } from '../../middleware/auth.js';
 import { isConfigured as waConfigured, sendTemplateMessage } from '../comms/aisensy.js';
 import { render, resolvePeople } from '../comms/audience.js';
-import { logOut } from './runtime.js';
+import { logOut, templateLogMessage } from './runtime.js';
 
 /**
  * Phase 33 (mounted inside /api/bots): drip sequences. A sequence is a few approved WhatsApp templates sent on set days after a trigger
@@ -169,7 +169,7 @@ export async function runSequencesOnce() {
     if (!who) { await finish(r.id, 'stopped', people.skipped[0]?.reason === 'opted_out' ? 'opted_out' : 'no_phone'); continue; }
     const why = await stopReason(r, r.trigger_type, !!r.stop_on_reply, who.phone);
     if (why) { await finish(r.id, 'stopped', why); continue; }
-    const t = await queryOne(`SELECT name, status, aisensy_campaign_name FROM whatsapp_templates WHERE id = $1 AND org_id = $2`, [step.template_id, r.org_id]);
+    const t = await queryOne(`SELECT name, status, aisensy_campaign_name, variable_names, body_preview, components FROM whatsapp_templates WHERE id = $1 AND org_id = $2`, [step.template_id, r.org_id]);
     if (!t || t.status !== 'active' || !t.aisensy_campaign_name) { await finish(r.id, 'stopped', 'failed'); logger.warn({ sequence: r.sequence_id }, 'sequence template is not active'); continue; }
     const ctx = { parent_name: who.parent_name ?? 'Parent', learner_name: who.learner_name, learner_first_name: who.learner_name.split(/\s+/)[0] ?? who.learner_name, org_name: r.org_name,
       booking_link: `${appUrl()}/book-demo/${r.slug ?? ''}`, next_demo: step.variables.some((v) => v.includes('{next_demo}')) ? await nextDemo(r.org_id, tz) : '' };
@@ -180,7 +180,7 @@ export async function runSequencesOnce() {
       else await finish(r.id, 'stopped', 'failed');
       continue;
     }
-    await logOut(who.phone, { type: 'text', text: `[${r.seq_name} · step ${r.step_index + 1}: ${t.name}] ${params.join(' · ')}` }, { orgId: r.org_id });
+    await logOut(who.phone, templateLogMessage(t, params, { label: `${r.seq_name} · step ${r.step_index + 1}: ${t.name}` }), { orgId: r.org_id, result: res });
     const next = steps[r.step_index + 1];
     await exec(`UPDATE wa_sequence_runs SET phone = $2, sent = sent + 1, step_index = step_index + 1, last_sent_at = NOW(3), next_at = $3, status = $4 WHERE id = $1`,
       [r.id, who.phone, next ? stepAt(new Date(r.started_at), next.day, next.hour, tz) : null, next ? 'active' : 'done']);
