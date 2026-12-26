@@ -173,7 +173,7 @@ describe('the team inbox', () => {
     expect((await admin.post(`/api/bots/inbox/${enc(phone)}/template`, { template_id: tid, params: ['Kavya'] })).status).toBe(200);
     expect(templates.at(-1)).toMatchObject({ destination: `91${m}`, campaignName: 'follow_up_1', templateParams: ['Kavya'] });
     const th = (await admin.get(`/api/bots/inbox/${enc(phone)}`)).body.data;
-    expect(th.messages.at(-1)).toMatchObject({ direction: 'out', body: '[template: Follow up] Kavya', by_user: 'Org Admin' });
+    expect(th.messages.at(-1)).toMatchObject({ direction: 'out', body: '[template: Follow up]\nHi Kavya, any questions?', by_user: 'Org Admin' });
   });
   it('office hours and auto-assign are saved per school', async () => {
     expect((await admin.put('/api/bots/inbox-settings', { office_days: [1, 2, 3], office_open: '10:00', office_close: '09:00', auto_assign: true })).status).toBe(400);

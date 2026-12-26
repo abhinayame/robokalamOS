@@ -426,8 +426,8 @@ campaignsRouter.post('/campaigns/:id/test', manage, limit('campaign test', 30), 
   const contact = await queryOne(`SELECT phone, name, email, city, custom FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [c.org_id, to]);
   const values = bodyParams(j(c.params, []), contact ? { ...contact, custom: j(contact.custom, {}) } : { phone: to }, null, null);
   const r = await sendRaw(credsOf(conn!)!, to, payloadFor(t!, values, j(c.extra, {})));
-  const { logOut } = await import('../bots/runtime.js');
-  await logOut(to, { type: 'text', text: `[test of campaign "${c.name}" · template: ${t!.name}] ${values.join(' · ')}` }, { orgId: c.org_id, userId: req.user!.id, result: r });
+  const { logOut, templateLogMessage } = await import('../bots/runtime.js');
+  await logOut(to, templateLogMessage(t, values, { headerUrl: j<any>(c.extra, {}).header_url, label: `test of campaign "${c.name}" · template: ${t!.name}` }), { orgId: c.org_id, userId: req.user!.id, result: r });
   if (!r.ok) throw conflict(`WhatsApp did not accept it: ${r.message}`, 'SEND_FAILED');
   ok(res, { sent: true, message_id: r.providerId, values });
 }));
@@ -578,7 +578,7 @@ export async function runCampaignsOnce(opts: { only?: string } = {}) {
       if (claimed.affectedRows) {
         const linkRows = await query(`SELECT code, url FROM wa_links WHERE campaign_id = $1`, [c.id]); const links = new Map<string, string>(linkRows.map((l: any) => [l.url, l.code]));
         const params = j<any[]>(c.params, []); const extra = j<any>(c.extra, {});
-        const { logOut } = await import('../bots/runtime.js');
+        const { logOut, templateLogMessage } = await import('../bots/runtime.js');
         for (const r of await query(`SELECT * FROM wa_campaign_recipients WHERE claim_token = $1 ORDER BY id`, [token])) {
           if (await queryOne(`SELECT 1 AS x FROM whatsapp_optouts WHERE org_id = $1 AND phone = $2`, [r.org_id, r.phone])) {
             await exec(`UPDATE wa_campaign_recipients SET status = 'skipped', skip_reason = 'opted_out', claim_token = NULL WHERE id = $1`, [r.id]); continue;
@@ -592,7 +592,7 @@ export async function runCampaignsOnce(opts: { only?: string } = {}) {
           const attempts = r.attempts + 1;
           if (res.ok) {
             await exec(`UPDATE wa_campaign_recipients SET status = 'sent', attempts = $2, provider_message_id = $3, sent_at = NOW(3), error = NULL, claim_token = NULL WHERE id = $1`, [r.id, attempts, res.providerId]);
-            await logOut(r.phone, { type: 'text', text: `[campaign "${c.name}" · template: ${t!.name}] ${values.join(' · ')}` }, { orgId: c.org_id, result: res });
+            await logOut(r.phone, templateLogMessage(t, values, { headerUrl: extra.header_url, label: `campaign "${c.name}" · template: ${t!.name}` }), { orgId: c.org_id, result: res });
             stats.sent++; bud.day--; bud.minute--;
           } else if (res.retriable && attempts < MAX_ATTEMPTS) {
             await exec(`UPDATE wa_campaign_recipients SET status = 'pending', attempts = $2, error = $3, next_attempt_at = DATE_ADD(NOW(3), INTERVAL $4 MINUTE), claim_token = NULL WHERE id = $1`, [r.id, attempts, `${res.code}: ${res.message}`.slice(0, 300), BACKOFF_MIN[attempts - 1]]);
@@ -736,7 +736,7 @@ export async function sendTemplateTo(orgId: string, phone: string, templateId: s
   const creds = conn ? credsOf(conn) : null; if (!creds) return { ok: false, retriable: false, code: 'NO_NUMBER', message: 'The template\'s number is not connected.' };
   const clean = values.map((v) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim() || '-').map((v) => v.slice(0, 1000));
   const r = await sender(creds, phone, payloadFor(t, clean, extra));
-  const { logOut } = await import('../bots/runtime.js');
-  await logOut(phone, { type: 'text', text: `[template: ${t.name}] ${clean.join(' · ')}` }, { orgId, result: r, userId: extra.userId ?? null });
+  const { logOut, templateLogMessage } = await import('../bots/runtime.js');
+  await logOut(phone, templateLogMessage(t, clean, { headerUrl: extra.header_url }), { orgId, result: r, userId: extra.userId ?? null });
   return r;
 }

@@ -7,6 +7,7 @@ import { useAuth } from '../auth';
 import { useFetch, useToast } from '../components/ui';
 import { TRIGGER_LABEL } from './Bots';
 import { LANG_LABEL } from './demoStyle';
+import { LinkMedia, UrlPreview } from '../components/MediaPreview';
 import { IntegrationFields, integrationPreview, NEW_PALETTE, NEW_TYPES, newIntegrationStep, useRefs } from './botSteps';
 
 type Opt = { label: string; next: string | null };
@@ -241,6 +242,7 @@ function StepFields({ s, steps, upd, build, links = true, flows = [] }: { s: Ste
       <input className="rk-input rk-sm" value={s.url ?? ''} disabled={!build} placeholder="https://… (a public link to the file)" onChange={(e) => upd({ url: e.target.value })} />
       {s.kind === 'document' && <input className="rk-input rk-sm" value={s.filename ?? ''} disabled={!build} placeholder="File name shown, e.g. Robokalam-brochure.pdf" onChange={(e) => upd({ filename: e.target.value || null })} />}
       <input className="rk-input rk-sm" value={s.caption ?? ''} disabled={!build} placeholder="Caption (optional)" onChange={(e) => upd({ caption: e.target.value || null })} />
+      {s.url !== 'https://' && <UrlPreview url={s.url} kind={s.kind ?? 'image'} name={s.filename} />}
       <p className="rk-hint">Tip: upload the file to your website or Google Drive (shared as "anyone with the link") and paste the direct link.</p></div>}
     {s.type === 'wait' && <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
       <span className="rk-mini">Wait</span><input className="rk-input rk-sm" style={{ width: 80 }} inputMode="numeric" disabled={!build} value={Math.round((s.seconds ?? 600) / (s.seconds! % 86400 === 0 ? 86400 : s.seconds! % 3600 === 0 ? 3600 : 60))}
@@ -489,7 +491,7 @@ const actionNote = (a: any): string => {
     default: return `⚡ ${a.action}`;
   }
 };
-type Bubble = { who: 'bot' | 'me' | 'note'; text: string; buttons?: { id: string; title: string }[]; list?: { button: string; rows: { id: string; title: string }[] } };
+type Bubble = { who: 'bot' | 'me' | 'note'; text: string; media?: { url: string; kind: string; name?: string | null }; buttons?: { id: string; title: string }[]; list?: { button: string; rows: { id: string; title: string }[] } };
 function Simulator({ definition }: { definition: any }) {
   const [known, setKnown] = useState(false); const [office, setOffice] = useState(true);
   const [chat, setChat] = useState<Bubble[]>([]); const [state, setState] = useState<any>(null); const lastVars = useRef<Record<string, string>>({}); const [text, setText] = useState(''); const [err, setErr] = useState(''); const [openList, setOpenList] = useState<number | null>(null);
@@ -501,7 +503,7 @@ function Simulator({ definition }: { definition: any }) {
       // a tap on an older menu (or Main menu) after the bot finished is still answered, as on WhatsApp
       const tapAfterEnd = !state && chat.length > 0 && /^(opt|nav):/.test(replyId ?? '');
       const r = (await api.post('/api/bots/simulate', { definition, state: tapAfterEnd ? { step: '_ended', vars: lastVars.current, tries: 0 } : state, input: { text: t, replyId: replyId ?? null }, context: { known_parent: known, office_hours: office } })).data;
-      const bubble = (o: any): Bubble => (o.type === 'text' ? { who: 'bot', text: o.text } : o.type === 'media' ? { who: 'bot', text: `${o.kind === 'document' ? '📄' : o.kind === 'video' ? '🎬' : '🖼'} ${o.filename ?? o.url}${o.caption ? `\n${o.caption}` : ''}` }
+      const bubble = (o: any): Bubble => (o.type === 'text' ? { who: 'bot', text: o.text } : o.type === 'media' ? { who: 'bot', text: o.caption ?? '', media: { url: o.url, kind: o.kind, name: o.filename ?? null } }
         : o.type === 'buttons' ? { who: 'bot', text: o.body, buttons: o.buttons } : { who: 'bot', text: o.body, list: { button: o.button, rows: o.rows } });
       const add: Bubble[] = (r.timeline as any[]).map((t) => (t.kind === 'out' ? bubble(t.m) : t.kind === 'wait' ? { who: 'note', text: `⏱ Here the bot waits ${waitLabel(t.seconds)} (skipped in the simulator).` } : { who: 'note', text: actionNote(t.a) }));
       if (!r.state && !r.out.length && !r.actions.length) add.push({ who: 'note', text: 'The chat ended.' });
@@ -515,7 +517,8 @@ function Simulator({ definition }: { definition: any }) {
       <div className="rk-sim-body">
         {!chat.length && <p className="rk-sim-hint">Type any message (e.g. “hi”) to start this bot. Nothing is sent to WhatsApp. Buttons on older messages work too, as parents often scroll up and tap them. Click a step on the canvas to edit it.</p>}
         {chat.map((b, i) => <div key={i} className={`rk-bub ${b.who}`}>
-          <div className="t">{b.text}</div>
+          {b.media && <LinkMedia url={b.media.url} kind={b.media.kind} name={b.media.name} max={200} />}
+          {(b.text || !b.media) && <div className="t">{b.text}</div>}
           {b.buttons && <div className="rk-bub-btns">{b.buttons.map((x) => <button key={x.id} onClick={() => void sendIt(x.title, x.id)}>{x.title}</button>)}</div>}
           {b.list && <div className="rk-bub-btns"><button onClick={() => setOpenList(openList === i ? null : i)}>☰ {b.list.button}</button>
             {openList === i && <div className="rk-bub-list">{b.list.rows.map((x) => <button key={x.id} onClick={() => void sendIt(x.title, x.id)}>{x.title}</button>)}</div>}</div>}

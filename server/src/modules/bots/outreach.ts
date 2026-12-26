@@ -11,7 +11,7 @@ import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requirePerm } from '../../middleware/auth.js';
 import { sendTemplateMessage, isConfigured as waConfigured } from '../comms/aisensy.js';
 import { runWithCtx } from '../engage/context.js';
-import { logOut, send } from './runtime.js';
+import { logOut, send, templateLogMessage } from './runtime.js';
 
 /**
  * Phase 52–53: reaching people the team met in person.
@@ -79,7 +79,7 @@ export async function sendAnyTemplate(orgId: string, phone: string, t: any, v: T
   const name = (await queryOne(`SELECT name FROM wa_contacts WHERE org_id = $1 AND phone = $2`, [orgId, phone]))?.name ?? 'there';
   const r = await sendTemplateMessage({ destination: phone.slice(1), campaignName: t.aisensy_campaign_name, userName: name, templateParams: v.params });
   if (!r.ok) return { ok: false, message: `the provider answered ${r.code}` };
-  await logOut(phone, { type: 'text', text: `[template: ${t.name}] ${v.params.join(' · ')}` }, { orgId, userId });
+  await logOut(phone, templateLogMessage(t, v.params, { headerUrl: v.header_url ?? null }), { orgId, userId, result: r as any });
   return { ok: true, providerId: (r as any).providerId ?? null };
 }
 

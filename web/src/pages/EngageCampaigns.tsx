@@ -4,6 +4,7 @@ import { api, friendly, qs } from '../api';
 import { useAuth } from '../auth';
 import { Async, Badge, Empty, Field, Modal, PageHead, Pager, Stat, Tabs, useAction, useFetch, useToast } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtMoney, fmtNum } from '../format';
+import { UrlPreview } from '../components/MediaPreview';
 
 /** Phase 40: campaigns v2 (Engage → Campaigns): the list, segments, the rate card, the 6-step wizard and each campaign's report. */
 type Cond = { field: string; op: string; value?: string | number | null };
@@ -302,7 +303,7 @@ export function CampaignWizard() {
               <input className="input" style={{ width: 160 }} aria-label="If empty" placeholder="If empty, use…" value={p.fallback ?? ''} onChange={(e) => setS({ ...s, params: s.params.map((x: any, k: number) => (k === i ? { ...x, fallback: e.target.value } : x)) })} /></>
               : <input className="input" style={{ flex: 1, minWidth: 200 }} aria-label={`Value ${i + 1}`} placeholder={p.type === 'link' ? 'https://…' : 'Text'} value={p.value} onChange={(e) => setS({ ...s, params: s.params.map((x: any, k: number) => (k === i ? { ...x, value: e.target.value } : x)) })} />}
           </div>)}
-          {need.media && <Field label={`Header ${need.media}`} hint={`A public https link to the ${need.media}.`}><input className="input" value={s.extra?.header_url ?? ''} onChange={(e) => setS({ ...s, extra: { ...s.extra, header_url: e.target.value } })} /></Field>}
+          {need.media && <Field label={`Header ${need.media}`} hint={`A public https link to the ${need.media}.`}><input className="input" value={s.extra?.header_url ?? ''} onChange={(e) => setS({ ...s, extra: { ...s.extra, header_url: e.target.value } })} /><UrlPreview url={s.extra?.header_url} kind={need.media} /></Field>}
           {need.buttons.map((b: any, k: number) => <Field key={k} label={`Button "${b.text}": end of the link`} hint={b.url}><input className="input" value={s.extra?.button_suffix?.[k] ?? ''} onChange={(e) => { const a = [...(s.extra?.button_suffix ?? [])]; a[k] = e.target.value; setS({ ...s, extra: { ...s.extra, button_suffix: a } }); }} /></Field>)}
           <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={s.track_links} onChange={(e) => setS({ ...s, track_links: e.target.checked })} />Track clicks on links <span className="muted small">(each person gets their own short link; counts are an estimate)</span></label>
           <div><div className="small muted">Preview</div><div style={{ whiteSpace: 'pre-wrap', background: '#e7f8dc', borderRadius: 10, padding: '10px 12px', maxWidth: 420 }}>{preview}</div></div>

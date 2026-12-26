@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { api, friendly } from '../api';
 import { Modal, useFetch, useToast } from '../components/ui';
 import { whenLabel } from './demoStyle';
+import { UrlPreview } from '../components/MediaPreview';
 import { WorkshopForm, PAY, WS_STATUS, dayLabel } from './Workshops';
 
 /** Phase 52–53: the team inbox's tools for reaching people met in person. */
@@ -37,7 +38,7 @@ function TemplateFields({ list, reload, v, setV, hints }: { list: Tpl[]; reload:
     {err && <div className="rk-alert bad">{err}</div>}
     {cur && <>
       {cur.variable_names.map((n, k) => <label key={k} className="rk-mini" style={{ display: 'grid', gap: 4 }}>{`{{${k + 1}}}`} {n}<input className="rk-input rk-sm" value={v.params[k] ?? ''} maxLength={1000} onChange={(e) => setV({ ...v, params: v.params.map((p, j) => (j === k ? e.target.value : p)) })} /></label>)}
-      {cur.header_media && <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>Header {cur.header_media} (https link)<input className="rk-input rk-sm" value={v.header_url} placeholder="https://…" onChange={(e) => setV({ ...v, header_url: e.target.value })} /><span className="rk-hint">For example your workshop poster, uploaded somewhere public.</span></label>}
+      {cur.header_media && <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>Header {cur.header_media} (https link)<input className="rk-input rk-sm" value={v.header_url} placeholder="https://…" onChange={(e) => setV({ ...v, header_url: e.target.value })} /><span className="rk-hint">For example your workshop poster, uploaded somewhere public.</span><UrlPreview url={v.header_url} kind={cur.header_media} /></label>}
       {cur.url_buttons.map((b, k) => <label key={k} className="rk-mini" style={{ display: 'grid', gap: 4 }}>Button “{b.text}”: end of the link<input className="rk-input rk-sm" value={v.suffix[k] ?? ''} placeholder={b.url} onChange={(e) => setV({ ...v, suffix: v.suffix.map((x, j) => (j === k ? e.target.value : x)) })} /></label>)}
       {preview && <div className="rk-note-item" style={{ background: '#d9fdd3', whiteSpace: 'pre-wrap' }}>{preview}</div>}
     </>}
