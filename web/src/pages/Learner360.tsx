@@ -80,6 +80,11 @@ export default function Learner360() {
           {tab === 'personal' && <div className="card card-pad"><dl className="kv">
             <dt>Learner ID</dt><dd className="mono">{l.learner_code}</dd><dt>Full name</dt><dd>{l.full_name}</dd><dt>Mobile</dt><dd>{fmtMobile(l.mobile)}</dd><dt>Email</dt><dd>{l.email ?? '—'}</dd>
             <dt>Date of birth</dt><dd>{fmtDate(l.date_of_birth)}</dd><dt>Gender</dt><dd>{l.gender ? cap(l.gender) : '—'}</dd><dt>School</dt><dd>{l.school ?? '—'}</dd><dt>Grade</dt><dd>{gradeLabel(l.grade)}{l.grade_as_of ? <span className="muted small"> · since {fmtDate(l.grade_as_of)}</span> : null}</dd><dt>Location</dt><dd>{l.location ?? '—'}</dd>
+            <dt>Photos</dt><dd>{can('learner:update') ? <select className="input" style={{ maxWidth: 260, display: 'inline-block' }} aria-label="Photo consent" value={l.photo_consent ?? 'unknown'} disabled={busy}
+              onChange={(e) => run(async () => { await api.put(`/api/photo-consent/learners/${l.id}`, { consent: e.target.value }); q.reload(); }, 'Photo consent saved')}>
+              <option value="unknown">Not asked yet</option><option value="yes">Family allows shared photos</option><option value="no">No photos (family said no)</option></select>
+              : l.photo_consent === 'yes' ? 'Allowed' : l.photo_consent === 'no' ? 'Not allowed' : 'Not asked yet'}
+              {l.photo_consent_source && <span className="muted small"> · {l.photo_consent_source === 'parent' ? 'set by the parent' : l.photo_consent_source === 'admission' ? 'from the admission form' : 'recorded by staff'}{l.photo_consent_at ? ` ${fmtDate(l.photo_consent_at)}` : ''}</span>}</dd>
             <dt>Branch</dt><dd>{l.branch?.name ?? '—'}</dd><dt>Enrolment date</dt><dd>{fmtDate(l.enrolled_on)}</dd><dt>Status</dt><dd><StatusBadge s={l.status} /></dd>
             {l.login && <><dt>Portal login</dt><dd>{l.login.email} · last seen {fmtDateTime(l.login.last_login_at)}</dd></>}
           </dl></div>}

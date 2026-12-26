@@ -79,6 +79,8 @@ import BotInbox from './pages/BotInbox';
 import Workshops from './pages/Workshops';
 import Privacy from './pages/Privacy';
 import Alerts from './pages/Alerts';
+import { ExpensesProfit, FranchisePage, SchoolPipeline, SignPage } from './pages/growthPages';
+import { SecuritySettings } from './pages/twoStep';
 import { MyWorkshops } from './pages/workshopTools';
 import Engage from './pages/Engage';
 import { ContactProfile } from './pages/EngageContacts';
@@ -119,6 +121,7 @@ export default function App() {
   if (loc.pathname.startsWith('/owner-report/')) return <Routes><Route path="/owner-report/:token" element={<OwnerReportPage />} /></Routes>;
   if (loc.pathname.startsWith('/partner/')) return <Routes><Route path="/partner/:token" element={<PartnerReport />} /></Routes>;
   if (loc.pathname.startsWith('/robot/')) return <Routes><Route path="/robot/:token" element={<RobotShare />} /></Routes>;
+  if (loc.pathname.startsWith('/sign/')) return <Routes><Route path="/sign/:token" element={<SignPage />} /></Routes>;
   if (loc.pathname.startsWith('/admission/')) return <Routes><Route path="/admission/:slug" element={<AdmissionForm />} /></Routes>;
   if (loc.pathname.startsWith('/home/')) return <Routes><Route path="/home/:token" element={<ParentHome />} /></Routes>;
   if (loc.pathname.startsWith('/showcase/')) return <Routes><Route path="/showcase/:org" element={<ShowcasePage />} /></Routes>;
@@ -163,6 +166,10 @@ export default function App() {
         <Route path="my-workshops" element={<Guard roles={['teacher']}><MyWorkshops /></Guard>} />
         <Route path="settings/privacy" element={<Guard perm="privacy:manage"><Privacy /></Guard>} />
         <Route path="settings/alerts" element={<Guard perm="org:manage"><Alerts /></Guard>} />
+        <Route path="settings/security" element={<Guard perm="org:manage"><SecuritySettings /></Guard>} />
+        <Route path="schools-pipeline" element={<Guard perm="crm:read"><SchoolPipeline /></Guard>} />
+        <Route path="expenses" element={<Guard perm="ops:read"><ExpensesProfit /></Guard>} />
+        <Route path="franchise" element={<Guard perm="ops:read"><FranchisePage /></Guard>} />
         <Route path="bots/broadcasts" element={<Guard perm="comms:read"><Broadcasts /></Guard>} />
         <Route path="bots/sequences" element={<Guard perm="crm:read"><Sequences /></Guard>} />
         <Route path="bots/scorecard" element={<Guard perm="crm:read"><TeamScorecard /></Guard>} />

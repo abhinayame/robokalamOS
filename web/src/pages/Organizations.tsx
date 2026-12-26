@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { Badge, Empty, ErrorState, Field, Modal, PageHead, SkeletonRows, StatusBadge, fieldErrors, useAction, useFetch } from '../components/ui';
 import { fmtDate, fmtNum } from '../format';
+import { FranchiseLinks } from './growthPages';
 
 export default function Organizations() {
   const { chooseOrg } = useAuth();
@@ -18,6 +19,7 @@ export default function Organizations() {
           {q.data.map((o) => <tr key={o.id}><td><b>{o.name}</b><div className="muted small">{o.slug}</div></td><td><Badge>{o.code_prefix}</Badge></td><td>{fmtNum(o.learners)}</td><td>{fmtNum(o.batches)}</td><td className="small">{fmtDate(o.created_at)}</td><td><StatusBadge s={o.status} /></td>
             <td className="right nowrap"><button className="btn sm" onClick={() => { chooseOrg(o.id); location.href = '/'; }}>Open</button>{' '}
               <button className="btn sm" disabled={busy} onClick={() => run(() => api.patch(`/api/organizations/${o.id}/status`, { status: o.status === 'active' ? 'suspended' : 'active' }).then(q.reload), o.status === 'active' ? 'Organization suspended' : 'Organization reactivated')}>{o.status === 'active' ? 'Suspend' : 'Reactivate'}</button></td></tr>)}</tbody></table></div>)}</div>
+      <FranchiseLinks />
       {add && <AddOrg onClose={() => setAdd(false)} onDone={() => q.reload()} />}
     </>
   );

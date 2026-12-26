@@ -5,6 +5,7 @@ import { cap, fmtDateTime } from '../format';
 import { Async, Badge, Empty, Field, Modal, Stat, useAction, useFetch } from '../components/ui';
 import { BarRow } from '../components/Charts';
 import { ClassLogModal, CoveragePanel } from '../components/ClassLog';
+import { putOrQueue } from '../offlineQueue';
 
 const TONE: Record<string, string> = { present: 'ok', late: 'warn', absent: 'bad', excused: 'info', scheduled: '', started: 'info', completed: 'ok', cancelled: 'bad' };
 const STATUSES = ['present', 'late', 'absent', 'excused'] as const;
@@ -145,7 +146,10 @@ function SheetModal({ room, id, onClose, onDone }: { room: any; id: string; onCl
   const status = (r: any) => marks[r.learner_id] ?? r.status ?? '';
   const markAll = (s: string) => setMarks(Object.fromEntries(rowsAll.map((r) => [r.learner_id, s])));
   const entries = rowsAll.filter((r) => marks[r.learner_id] || notes[r.learner_id] !== undefined).map((r) => ({ learner_id: r.learner_id, status: status(r), ...(notes[r.learner_id] !== undefined ? { note: notes[r.learner_id] } : {}) })).filter((e) => e.status);
-  const save = () => run(async () => { const r = (await api.put(`/api/classrooms/${room.id}/sessions/${id}/attendance`, { entries })).data; if (r.notified_absent) alert(`Saved. ${r.notified_absent} absence notification(s) sent to learners and parents.`); onDone(); }, 'Attendance saved').catch(() => {});
+  // Phase 55: without a connection the marks stay on this phone and upload when it is back
+  const save = () => run(async () => { const out = await putOrQueue<any>(`/api/classrooms/${room.id}/sessions/${id}/attendance`, { entries }, `${d?.session.title || 'Class'} · ${d ? fmtDateTime(d.session.starts_at) : ''}`);
+    if (out.status === 'queued') { alert('No connection. The attendance is saved on this phone and will upload by itself when you are back online (keep the app signed in).'); onDone(); return; }
+    if (out.data.notified_absent) alert(`Saved. ${out.data.notified_absent} absence notification(s) sent to learners and parents.`); onDone(); }, 'Attendance saved').catch(() => {});
   return (
     <Modal wide title={d ? `Attendance · ${d.session.title || 'Class'} · ${fmtDateTime(d.session.starts_at)}` : 'Attendance'} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !entries.length} onClick={save}>{busy ? 'Saving…' : `Save ${entries.length} mark${entries.length === 1 ? '' : 's'}`}</button></>}>
