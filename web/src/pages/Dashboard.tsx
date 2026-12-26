@@ -1,4 +1,5 @@
 import { createContext, useContext, useState } from 'react';
+import { FamilyPrivacy } from './Privacy';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
@@ -280,6 +281,7 @@ function ChildrenView({ d, parent }: { d: any; parent: boolean }) {
               <div className="muted small">Teacher: {b.teachers.map((t: any) => t.full_name).join(', ') || 'Not assigned'}</div></div>))}
         </div>
       </div>
+      {parent && <FamilyPrivacy learnerId={kid.id} />}
     </>
   );
 }

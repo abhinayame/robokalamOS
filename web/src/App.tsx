@@ -77,6 +77,9 @@ import Bots from './pages/Bots';
 import BotEditor from './pages/BotEditor';
 import BotInbox from './pages/BotInbox';
 import Workshops from './pages/Workshops';
+import Privacy from './pages/Privacy';
+import Alerts from './pages/Alerts';
+import { MyWorkshops } from './pages/workshopTools';
 import Engage from './pages/Engage';
 import { ContactProfile } from './pages/EngageContacts';
 import { CampaignReport, CampaignWizard } from './pages/EngageCampaigns';
@@ -157,6 +160,9 @@ export default function App() {
         <Route path="bots" element={<Guard perm="crm:read"><Bots /></Guard>} />
         <Route path="bots/inbox" element={<Guard perm="crm:read"><BotInbox /></Guard>} />
         <Route path="workshops" element={<Guard perm="crm:read"><Workshops /></Guard>} />
+        <Route path="my-workshops" element={<Guard roles={['teacher']}><MyWorkshops /></Guard>} />
+        <Route path="settings/privacy" element={<Guard perm="privacy:manage"><Privacy /></Guard>} />
+        <Route path="settings/alerts" element={<Guard perm="org:manage"><Alerts /></Guard>} />
         <Route path="bots/broadcasts" element={<Guard perm="comms:read"><Broadcasts /></Guard>} />
         <Route path="bots/sequences" element={<Guard perm="crm:read"><Sequences /></Guard>} />
         <Route path="bots/scorecard" element={<Guard perm="crm:read"><TeamScorecard /></Guard>} />

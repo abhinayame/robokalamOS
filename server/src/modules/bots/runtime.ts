@@ -96,6 +96,8 @@ export async function noteIncoming(orgId: string, m: Incoming) {
   const first = Number(r?.affectedRows ?? 0) === 1;
   // Phase 53: a reply ends the follow-up waiting on it; a chat started from a QR code or chat link is matched by its "(ref …)"
   await (await import('./outreach.js')).noteReplyToStart(orgId, m.phone).catch((e) => logger.warn({ err: e }, 'follow-up not updated'));
+  // Phase 54: a parent writing from a workshop certificate's QR page becomes an enquiry and gets the team's offer
+  if (/\(cert RKC-/i.test(String(m.text))) await (await import('../ops/workshopextras.js')).noteCertificateChat(orgId, m.phone, String(m.text), name).catch((e) => logger.warn({ err: e }, 'certificate chat not noted'));
   if (/\(ref [A-Za-z0-9]{4,8}\)/.test(String(m.text))) await (await import('../engage/links.js')).noteLinkStart(orgId, m.phone, String(m.text)).catch((e) => logger.warn({ err: e }, 'link start not noted'));
   const c = await queryOne(`SELECT c.paused_until > NOW(3) AS paused, c.assigned_to, o.inbox_auto_assign FROM wa_contacts c JOIN organizations o ON o.id = c.org_id WHERE c.org_id = $1 AND c.phone = $2`, [orgId, m.phone]);
   const team = first ? await teamFor(orgId, m.text) : null;

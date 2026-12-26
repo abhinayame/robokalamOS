@@ -151,6 +151,13 @@ function Schools() {
   const { can } = useAuth(); const manage = can('partner:manage'); const toast = useToast(); const { run } = useAction();
   const q = useFetch(() => api.get('/api/ops/partners').then((r) => r.data), []);
   const [ag, setAg] = useState<any>(null); const [inv, setInv] = useState<any>(null); const [renew, setRenew] = useState<any>(null);
+  // Phase 54: billing periods that have started with no invoice yet, school GSTINs, and Razorpay links on invoices
+  const due = useFetch(() => (manage ? api.get('/api/ops/partner-invoices/due').then((r) => r.data as any[]) : Promise.resolve([] as any[])), [manage]);
+  const reloadAll = () => { q.reload(); due.reload(); };
+  const setGstin = (s: any) => run(async () => { const v = window.prompt(`GSTIN of ${s.name} (leave empty if the school has none)`, s.gstin ?? ''); if (v === null) return;
+    await api.put(`/api/ops/partners/${s.id}/gstin`, { gstin: v.trim().toUpperCase() || null }); toast('GSTIN saved. It is used on new invoices.'); q.reload(); });
+  const payLink = (i: any) => run(async () => { const r = (await api.post(`/api/ops/partner-invoices/${i.id}/pay-link`, {})).data;
+    try { await navigator.clipboard.writeText(r.message); toast('Payment link made and the message copied. Paste it to the school.'); } catch { window.prompt('Copy this message for the school:', r.message); } q.reload(); });
   const setStatus = (i: any, status: string) => run(async () => { const ref = status === 'paid' ? window.prompt('Cheque / UTR reference (optional)') : null; if (status === 'void' && !window.confirm(`Void ${i.invoice_no}? This cannot be undone.`)) return;
     await api.put(`/api/ops/partner-invoices/${i.id}`, { status, reference: ref || null }); toast(status === 'paid' ? 'Marked paid.' : status === 'void' ? 'Invoice voided.' : 'Marked unpaid.'); q.reload(); });
   return <Async q={q}>{(d: any) => <>
@@ -158,10 +165,13 @@ function Schools() {
       <div className="summary-grid" style={{ flex: 1, margin: 0, gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}><div><b>{d.totals.active}</b><span>Active programmes</span></div><div><b>{fmtNum(d.totals.students)}</b><span>Students contracted</span></div><div className="hl"><b>{fmtMoney(d.totals.outstanding)}</b><span>Outstanding</span></div><div><b>{fmtMoney(d.totals.overdue)}</b><span>Overdue</span></div><div><b>{d.totals.renewals_due}</b><span>Renewals due (60 days)</span></div></div>
       {manage && <button className="btn primary" disabled={!d.schools.length} onClick={() => setAg({})}>+ New programme</button>}
     </div>
+    {!!due.data?.length && <div className="card card-pad" style={{ marginBottom: 12 }}><b>🧾 Invoices to raise</b> <span className="muted small">A billing period has started and no invoice is made for it yet. Nothing is sent until you make it.</span>
+      <table className="t" style={{ marginTop: 6 }}><tbody>{due.data.map((x: any) => <tr key={x.agreement_id}><td><b>{x.school}</b> · {x.title}</td><td>{x.period_label}</td><td className="right">{x.students} students</td><td className="right"><b>{fmtMoney(x.amount)}</b>{x.amount !== x.taxable && <><br /><span className="muted small">{fmtMoney(x.taxable)} + GST</span></>}</td>
+        <td className="right"><button className="btn sm primary" onClick={() => { const a = d.agreements.find((y: any) => y.id === x.agreement_id); if (a) setInv({ ...a, _label: x.period_label, _due: x.suggested_due }); }}>Make invoice</button></td></tr>)}</tbody></table></div>}
     {!d.schools.length && <div className="card"><Empty icon="🏫" title="Add the school first">Schools are added under Demo classes → School partners. Then set up the programme you run inside the school here.</Empty></div>}
     {!!d.agreements.length && <div className="card"><div className="table-wrap"><table className="t"><thead><tr><th>School · programme</th><th>Period</th><th className="right">Students</th><th className="right">Rate</th><th className="right">Attendance</th><th className="right">Invoiced / paid</th><th className="right">Outstanding</th><th /></tr></thead><tbody>
       {d.agreements.map((a: any) => { const s = d.schools.find((x: any) => x.id === a.partner_id); return <tr key={a.id} style={a.status === 'ended' ? { opacity: 0.6 } : undefined}>
-        <td><b>{s?.name}</b><br />{a.title}{a.batches && <><br /><span className="muted small">Batches: {a.batches}</span></>}</td>
+        <td><b>{s?.name}</b>{manage && s && <> <button className="btn sm" style={{ padding: "0 6px", fontSize: 12 }} title="The school's GSTIN, printed on its tax invoices" onClick={() => setGstin(s)}>{s.gstin ? `GSTIN ${s.gstin}` : '+ GSTIN'}</button></>}<br />{a.title}{a.batches && <><br /><span className="muted small">Batches: {a.batches}</span></>}</td>
         <td className="small">{fmtDate(a.start_date)} – {fmtDate(a.end_date)}<br />{a.status === 'ended' ? <Badge>Ended</Badge> : a.renewal_due ? <Badge tone="warn">{a.days_left < 0 ? 'Expired' : `Renew in ${a.days_left} days`}</Badge> : <Badge tone="ok">Active</Badge>}</td>
         <td className="right">{a.students}<br /><span className="muted small">{a.enrolled} on roll</span></td>
         <td className="right">{fmtMoney(a.rate)}<span className="muted small"> / {BILL[a.billing]}</span><br /><span className="muted small">{fmtMoney(a.per_period)} per {BILL[a.billing]}</span></td>
@@ -172,12 +182,12 @@ function Schools() {
       </tr>; })}
     </tbody></table></div></div>}
     {!!d.invoices.length && <><h3 style={{ margin: '18px 0 8px' }}>Invoices to schools</h3><div className="card"><div className="table-wrap"><table className="t"><thead><tr><th>Invoice</th><th>School</th><th>For</th><th className="right">Amount</th><th>Due</th><th>Status</th><th /></tr></thead><tbody>
-      {d.invoices.map((i: any) => <tr key={i.id}><td><b>{i.invoice_no}</b><br /><span className="muted small">{fmtDate(i.issued_on)}</span></td><td>{i.school}</td><td>{i.period_label}<br /><span className="muted small">{i.students} students</span></td><td className="right"><b>{fmtMoney(i.amount)}</b></td><td>{fmtDate(i.due_date)}</td>
-        <td>{i.status === 'paid' ? <Badge tone="ok">Paid {fmtDate(i.paid_on)}</Badge> : i.status === 'void' ? <Badge>Void</Badge> : i.overdue ? <Badge tone="bad">Overdue</Badge> : <Badge tone="warn">Unpaid</Badge>}{i.reference && <><br /><span className="muted small">{i.reference}</span></>}</td>
-        <td className="right" style={{ whiteSpace: 'nowrap' }}><button className="btn sm" onClick={() => api.getFile(`/api/ops/partner-invoices/${i.id}/pdf`, `${i.invoice_no}.pdf`, true)}>PDF</button>{manage && i.status === 'unpaid' && <> <button className="btn sm primary" onClick={() => setStatus(i, 'paid')}>Mark paid</button> <button className="btn sm" onClick={() => setStatus(i, 'void')}>Void</button></>}{manage && i.status === 'paid' && <> <button className="btn sm" onClick={() => setStatus(i, 'unpaid')}>Undo paid</button></>}</td></tr>)}
+      {d.invoices.map((i: any) => <tr key={i.id}><td><b>{i.invoice_no}</b><br /><span className="muted small">{fmtDate(i.issued_on)}</span></td><td>{i.school}</td><td>{i.period_label}<br /><span className="muted small">{i.students} students</span></td><td className="right"><b>{fmtMoney(i.amount)}</b>{i.tax != null && <><br /><span className="muted small">{fmtMoney(i.taxable)} + {fmtMoney(i.tax)} GST</span></>}</td><td>{fmtDate(i.due_date)}</td>
+        <td>{i.status === 'paid' ? <Badge tone="ok">Paid {fmtDate(i.paid_on)}{i.paid_via === 'razorpay' ? ' · Razorpay' : ''}</Badge> : i.status === 'void' ? <Badge>Void</Badge> : i.overdue ? <Badge tone="bad">Overdue</Badge> : <Badge tone="warn">Unpaid</Badge>}{i.reference && <><br /><span className="muted small">{i.reference}</span></>}</td>
+        <td className="right" style={{ whiteSpace: 'nowrap' }}><button className="btn sm" onClick={() => api.getFile(`/api/ops/partner-invoices/${i.id}/pdf`, `${i.invoice_no}.pdf`, true)}>PDF</button>{manage && i.status === 'unpaid' && <> <button className="btn sm" title={i.pay_url ? `Link: ${i.pay_url}` : 'Make a Razorpay link the school can pay by UPI, card or net banking. It is marked paid only when Razorpay confirms.'} onClick={() => payLink(i)}>{i.pay_url ? 'Copy pay link' : 'Pay link'}</button> <button className="btn sm primary" onClick={() => setStatus(i, 'paid')}>Mark paid</button> <button className="btn sm" onClick={() => setStatus(i, 'void')}>Void</button></>}{manage && i.status === 'paid' && i.paid_via !== 'razorpay' && <> <button className="btn sm" onClick={() => setStatus(i, 'unpaid')}>Undo paid</button></>}</td></tr>)}
     </tbody></table></div></div></>}
-    {ag && <AgreementModal a={ag} schools={d.schools} onClose={() => setAg(null)} onDone={q.reload} />}
-    {inv && <InvoiceModal a={inv} onClose={() => setInv(null)} onDone={q.reload} />}
+    {ag && <AgreementModal a={ag} schools={d.schools} onClose={() => setAg(null)} onDone={reloadAll} />}
+    {inv && <InvoiceModal a={inv} onClose={() => setInv(null)} onDone={reloadAll} />}
     {renew && <RenewModal a={renew} onClose={() => setRenew(null)} onDone={q.reload} />}
   </>}</Async>;
 }
@@ -185,11 +195,13 @@ function AgreementModal({ a, schools, onClose, onDone }: { a: any; schools: any[
   const toast = useToast(); const { busy, run } = useAction(); const isNew = !a.id;
   const batches = useFetch(() => api.get('/api/batches?page_size=100&sort=name').then((r) => r.data as any[]), []);
   const yearOn = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
+  const workshops = useFetch(() => api.get('/api/workshops').then((r) => r.data as any[]).catch(() => [] as any[]), []);
+  const [wsId, setWsId] = useState<string>(a.workshop_id ?? '');
   const [f, setF] = useState({ partner_id: a.partner_id ?? schools[0]?.id ?? '', title: a.title ?? 'After-school robotics', start_date: a.start_date ?? todayStr(), end_date: a.end_date ?? yearOn, students: String(a.students ?? ''), rate: String(a.rate ?? ''), billing: a.billing ?? 'monthly', notes: a.notes ?? '' });
   const [sel, setSel] = useState<string[]>([]); const [loaded, setLoaded] = useState(isNew);
   if (!loaded && batches.data) { setSel(batches.data.filter((b: any) => (a.batches ?? '').split(', ').includes(b.name)).map((b: any) => b.id)); setLoaded(true); }
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
-  const save = () => run(async () => { const body = { ...f, students: Number(f.students || 0), rate: Number(f.rate || 0), notes: f.notes || null, batch_ids: sel, status: 'active' };
+  const save = () => run(async () => { const body = { ...f, students: Number(f.students || 0), rate: Number(f.rate || 0), notes: f.notes || null, batch_ids: sel, status: 'active', workshop_id: wsId || null };
     if (isNew) await api.post('/api/ops/agreements', body); else await api.put(`/api/ops/agreements/${a.id}`, body); toast('Programme saved.'); onDone(); onClose(); });
   return <Modal wide title={isNew ? 'New school programme' : `Edit · ${a.title}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !f.partner_id || f.title.length < 2} onClick={save}>Save</button></>}>
     <div className="stack">
@@ -200,16 +212,18 @@ function AgreementModal({ a, schools, onClose, onDone }: { a: any; schools: any[
       {!!Number(f.students) && !!Number(f.rate) && <p className="muted small" style={{ margin: 0 }}>Each invoice: {f.students} × {fmtMoney(f.rate)} = <b>{fmtMoney(Number(f.students) * Number(f.rate))}</b> per {BILL[f.billing]}.</p>}
       <Field label="Batches run at this school" hint="Their attendance and roll show on the programme."><div style={{ maxHeight: 160, overflow: 'auto', border: '1px solid var(--line, #ddd)', borderRadius: 8, padding: 8 }}>
         {(batches.data ?? []).map((b: any) => <label key={b.id} className="row small" style={{ gap: 6 }}><input type="checkbox" checked={sel.includes(b.id)} onChange={(e) => setSel(e.target.checked ? [...sel, b.id] : sel.filter((x) => x !== b.id))} />{b.name}</label>)}</div></Field>
+      <Field label="Came from a workshop" hint="Links this yearly programme to the school workshop that led to it."><select className="input" value={wsId} onChange={(e) => setWsId(e.target.value)}><option value="">None</option>
+        {(workshops.data ?? []).filter((w: any) => w.status !== 'cancelled' && (!w.partner_id || w.partner_id === f.partner_id)).map((w: any) => <option key={w.id} value={w.id}>{w.school_name}{w.workshop_date ? ` · ${fmtDate(w.workshop_date)}` : ''}</option>)}</select></Field>
       <Field label="Notes"><input className="input" value={f.notes} onChange={set('notes')} placeholder="Two classes a week, school provides the lab" /></Field>
     </div></Modal>;
 }
 function InvoiceModal({ a, onClose, onDone }: { a: any; onClose: () => void; onDone: () => void }) {
   const toast = useToast(); const { busy, run } = useAction();
-  const [label, setLabel] = useState(() => new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })); const [students, setStudents] = useState(String(a.students)); const [amount, setAmount] = useState('');
-  const [due, setDue] = useState(() => new Date(Date.now() + 15 * 86_400_000).toISOString().slice(0, 10));
+  const [label, setLabel] = useState(() => a._label ?? new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })); const [students, setStudents] = useState(String(a.students)); const [amount, setAmount] = useState('');
+  const [due, setDue] = useState(() => a._due ?? new Date(Date.now() + 15 * 86_400_000).toISOString().slice(0, 10));
   const calc = Number(students || 0) * a.rate;
   return <Modal title={`Invoice · ${a.title}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || label.length < 2 || !(amount ? Number(amount) : calc)} onClick={() => run(async () => {
-    const r = await api.post(`/api/ops/agreements/${a.id}/invoices`, { period_label: label, students: Number(students) || undefined, amount: amount ? Number(amount) : undefined, due_date: due }); toast(`Invoice ${r.data.invoice_no} made.`); onDone(); onClose(); })}>Make invoice</button></>}>
+    const r = await api.post(`/api/ops/agreements/${a.id}/invoices`, { period_label: label, students: Number(students) || undefined, amount: amount ? Number(amount) : undefined, due_date: due }); toast(`Invoice ${r.data.invoice_no} made${r.data.gst ? ' with GST' : ''}.`); onDone(); onClose(); })}>Make invoice</button></>}>
     <div className="stack">
       <Field label="For (period)"><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} /></Field>
       <div className="row wrap"><Field label="Students"><input className="input" inputMode="numeric" value={students} onChange={(e) => setStudents(e.target.value.replace(/\D/g, ''))} /></Field><Field label="Amount (₹)" hint={`Leave blank for ${fmtMoney(calc)}`}><input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field><Field label="Due"><input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value)} /></Field></div>

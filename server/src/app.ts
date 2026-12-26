@@ -78,9 +78,13 @@ import { admissionFormsRouter, publicAdmission } from './modules/admissions/form
 import { inventory } from './modules/ops/inventory.js';
 import { payrollRuns } from './modules/ops/payroll.js';
 import { partnerOps } from './modules/ops/partners.js';
+import { partnerBilling } from './modules/ops/partnerbilling.js';
 import { accounts } from './modules/ops/accounts.js';
 import botRoutes from './modules/bots/routes.js';
 import { workshopsRouter } from './modules/ops/workshops.js';
+import { workshopExtras } from './modules/ops/workshopextras.js';
+import { privacyFamilyRouter, privacyRouter } from './modules/privacy/index.js';
+import { orgAlertsRouter } from './modules/system/orgalerts.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
 import lmsManage from './modules/lms/manage.js';
@@ -199,6 +203,10 @@ export function createApp() {
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/crm', crmRoutes);
   app.use('/api/whatsapp', whatsappRoutes);
+  app.use('/api/privacy/family', privacyFamilyRouter); // Phase 54: a parent downloads their child's data or asks for erasure
+  app.use('/api/privacy', privacyRouter);             // Phase 54: children's data requests, erasure, access log, retention review
+  app.use('/api/alerts', orgAlertsRouter);            // Phase 54: alerts for an organization's own admins
+  app.use('/api/workshops', workshopExtras);          // Phase 54: class list + certificates, kits, trainer days away and own workshops
   app.use('/api/workshops', workshopsRouter);         // Phase 53: school workshops (free dates, quote with a Razorpay link, report)
   app.use('/api/bots', botRoutes);                     // Phase 31: no-code WhatsApp bot builder and the team inbox
   app.use('/api/reports', reportRoutes);
@@ -230,6 +238,7 @@ export function createApp() {
   app.use('/api/growth', staffPages);                  // Phase 34: landing pages, campaign attribution
   app.use('/api/ops', inventory);                      // Phase 36: kits and parts per branch
   app.use('/api/ops', payrollRuns);                    // Phase 36: payroll runs and payslips
+  app.use('/api/ops', partnerBilling);                 // Phase 54: GST on school invoices, Razorpay link per invoice, invoices due to raise
   app.use('/api/ops', partnerOps);                     // Phase 36: school programme agreements and invoices
   app.use('/api/ops', accounts);                       // Phase 36: branch dashboard, Tally / Zoho export
   app.use('/api/engage', engageRoutes);                // Phase 38: WhatsApp Engage (numbers, templates, overview, consent)

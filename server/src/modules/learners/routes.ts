@@ -190,7 +190,10 @@ async function getLearner360(req: Request, id: string) {
 }
 
 router.get('/:id', requireAnyPerm('learner:read', 'portal:learner', 'portal:parent'), wrap(async (req, res) => {
-  ok(res, await getLearner360(req, parse(uuid, req.params.id)));
+  const id = parse(uuid, req.params.id); const data = await getLearner360(req, id);
+  // Phase 54: staff opening a child's profile is recorded in the privacy access log (families looking at their own child are not)
+  if (req.user!.permissions.has('learner:read')) await (await import('../privacy/index.js')).logAccess(req, id, 'view', 'Opened the profile');
+  ok(res, data);
 }));
 
 router.get('/:id/timeline', requireAnyPerm('learner:read', 'portal:learner', 'portal:parent'), wrap(async (req, res) => {

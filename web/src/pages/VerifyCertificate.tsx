@@ -21,6 +21,7 @@ export default function VerifyCertificate() {
         <div className="stack">
           <div className={`badge ${q.data.valid ? 'ok' : 'bad'}`} style={{ whiteSpace: 'normal', padding: '10px 14px', fontSize: 15 }} role="status">{q.data.valid ? '✔ This certificate is genuine.' : '✖ This certificate has been revoked and is no longer valid.'}</div>
           <dl className="kv"><dt>Awarded to</dt><dd><b>{q.data.recipient_name}</b></dd><dt>Certificate</dt><dd>{q.data.title}</dd>{q.data.course_name && <><dt>Course</dt><dd>{q.data.course_name}</dd></>}{q.data.batch_name && <><dt>Batch</dt><dd>{q.data.batch_name}</dd></>}<dt>Issued by</dt><dd>{q.data.organization}</dd><dt>Issued on</dt><dd>{fmtDate(q.data.issued_on)}</dd></dl>
+          {q.data.valid && q.data.whatsapp_url && <a className="btn primary" href={q.data.whatsapp_url} target="_blank" rel="noopener noreferrer" style={{ justifySelf: 'start' }}>💬 Ask {q.data.organization} about classes on WhatsApp</a>}
         </div>)}
       {code && <button className="btn" onClick={() => nav('/verify')}>Check another</button>}
     </div></div>

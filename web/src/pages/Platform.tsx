@@ -129,6 +129,7 @@ export function PlatformHealth() {
               </p>
             {h.storage.bucket_configured && (h.storage.files_in_database + h.storage.media_in_database) > 0 && <MoveToBucket count={h.storage.files_in_database + h.storage.media_in_database} onDone={() => q.reload()} />}
             <StorageCheck /></div>}
+          <DbBackup />
           <DriveBackup />
           {h.auth_cache && <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Sign-in cache</h3>
             <p className="small" style={{ margin: 0 }}>{h.auth_cache.ttl_seconds ? <>Each signed-in caller is remembered for {h.auth_cache.ttl_seconds} seconds on this server ({h.auth_cache.entries} now). Sign-out, password and role changes drop it at once.</> : <>Off: every request checks the database (AUTH_CACHE_SECONDS=0).</>}</p>
@@ -171,6 +172,32 @@ function MoveToBucket({ count, onDone }: { count: number; onDone: () => void }) 
     <span className="small muted" style={{ marginLeft: 8 }}>Each copy is read back and checked before the database copy is cleared. Up to 200 per press.</span>
     {msg && <p className="small" style={{ margin: '6px 0 0', color: bad ? 'var(--bad)' : 'var(--ok)' }}>{msg}</p>}
   </div>;
+}
+
+/** Phase 54: the database backup the app makes itself every day (encrypted, copied off the server, read back to check it). */
+function DbBackup() {
+  const q = useFetch(() => api.get('/api/platform/db-backup').then((r) => r.data as any), []);
+  const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
+  const [edit, setEdit] = useState<{ enabled: boolean; hour: number; keep_days: number } | null>(null);
+  const mb = (b: number | null) => (b == null ? '—' : `${(b / 1048576).toFixed(1)} MB`);
+  const run = async () => { setBusy(true); setMsg(null); try { const r = (await api.post('/api/platform/db-backup/run', {})).data; setMsg(r.status === 'ok' ? { text: 'Backup made and read back in full.', bad: false } : { text: r.error ?? 'The backup failed.', bad: true }); q.reload(); } catch (e: any) { setMsg({ text: e?.message ?? 'Failed.', bad: true }); } finally { setBusy(false); } };
+  const save = async () => { try { await api.put('/api/platform/db-backup/settings', edit); setEdit(null); q.reload(); } catch (e: any) { setMsg({ text: e?.message ?? 'Not saved.', bad: true }); } };
+  return <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Database backup</h3>
+    <Async q={q}>{(d: any) => <>
+      {!d.passphrase_set && <p className="small" style={{ margin: 0, color: 'var(--bad, #b42318)' }}>Backups are off: set <code>BACKUP_PASSPHRASE</code> (12+ characters) in the server settings. The backup holds children's personal data, so it is never written unencrypted. Keep the passphrase somewhere safe: without it a backup cannot be restored.</p>}
+      {d.last_ok ? <p className="small" style={{ margin: 0 }}>Last good backup: <b>{fmtDateTime(d.last_ok.finished_at)}</b> ({Math.round(d.last_ok.age_min / 60)} h ago) · {mb(d.last_ok.bytes)} · {d.last_ok.tables_count} tables, {d.last_ok.rows_count} rows · {d.last_ok.remote_key ? <>copy in the file store ({d.offsite})</> : 'on this server only (set up a file storage bucket for an off-site copy)'} · {d.last_ok.verify_status === 'ok' ? '✔ read back in full' : `✖ ${d.last_ok.verify_note ?? 'could not be read back'}`}</p>
+        : <p className="small muted" style={{ margin: 0 }}>No backup has succeeded yet.</p>}
+      {d.last?.status === 'failed' && <p className="small" style={{ margin: '6px 0 0', color: 'var(--bad, #b42318)' }}>Last attempt failed: {d.last.error}</p>}
+      <p className="small muted" style={{ margin: '6px 0 0' }}>{d.settings.enabled ? `Every day after ${d.settings.hour}:00 (India time)` : 'Automatic backups are switched off'}{d.worker ? '' : ' · the automatic run is off on this server (BACKUP_WORKER=false)'} · kept {d.settings.keep_days} days · folder <code>{d.directory}</code>. Restoring is a deliberate step with the restore script (docs/PHASE-54), never a button.</p>
+      {edit ? <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'end', marginTop: 8 }}>
+        <label className="small"><input type="checkbox" checked={edit.enabled} onChange={(e) => setEdit({ ...edit, enabled: e.target.checked })} /> Automatic</label>
+        <label className="small">Hour <input className="input" style={{ width: 70 }} type="number" min={0} max={23} value={edit.hour} onChange={(e) => setEdit({ ...edit, hour: Number(e.target.value) })} /></label>
+        <label className="small">Keep days <input className="input" style={{ width: 80 }} type="number" min={3} max={365} value={edit.keep_days} onChange={(e) => setEdit({ ...edit, keep_days: Number(e.target.value) })} /></label>
+        <button className="btn sm primary" onClick={() => void save()}>Save</button><button className="btn sm" onClick={() => setEdit(null)}>Cancel</button></div>
+      : <div style={{ display: 'flex', gap: 8, marginTop: 10 }}><button className="btn sm primary" disabled={busy || !d.passphrase_set} onClick={() => void run()}>{busy ? 'Backing up…' : 'Back up now'}</button><button className="btn sm" onClick={() => setEdit(d.settings)}>Settings</button></div>}
+      {msg && <p className="small" style={{ margin: '6px 0 0', color: msg.bad ? 'var(--bad, #b42318)' : 'var(--ok, #1a7f37)' }}>{msg.text}</p>}
+      {!!d.recent.length && <details style={{ marginTop: 8 }}><summary className="small muted">Recent backups ({d.recent.length})</summary><table className="t"><tbody>{d.recent.map((b: any) => <tr key={b.id}><td className="small">{fmtDateTime(b.started_at)}</td><td className="small">{b.kind}</td><td className="small">{b.status === 'ok' ? (b.verify_status === 'ok' ? '✔ ok' : '⚠ not verified') : b.status}{b.pruned ? ' · removed (old)' : ''}</td><td className="small right">{mb(b.bytes)}</td><td className="small">{b.offsite ? 'off-site' : ''}</td></tr>)}</tbody></table></details>}
+    </>}</Async></div>;
 }
 
 /** Phase 47: nightly copy of uploaded files to the platform owner's Google Drive. */

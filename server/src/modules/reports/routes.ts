@@ -48,6 +48,7 @@ router.post('/:id/export', limit('export', 12), wrap(async (req, res) => {
   const body = parse(z.object({ format: z.enum(['csv', 'xlsx']), filters: z.record(z.string(), z.unknown()).default({}) }), req.body);
   const { f, rows } = await run(req, r, body.filters, EXPORT_MAX + 1);
   if (rows.length > EXPORT_MAX) throw badRequest(`This report has more than ${EXPORT_MAX.toLocaleString('en-IN')} rows. Narrow it with the filters.`);
+  await (await import('../privacy/index.js')).logAccess(req, null, 'export', `Report "${r.id}" exported (${body.format}, ${rows.length} rows)`);
   await audit({ orgId: orgIdOf(req), actor: req.user, action: 'report.exported', entityType: 'report', entityId: null, next: { report: r.id, format: body.format, rows: rows.length, filters: f }, req });
   const name = `${safeName(r.title)}-${new Date().toISOString().slice(0, 10)}`;
   if (body.format === 'csv') {

@@ -132,6 +132,12 @@ const schema = z.object({
   APP_URL: z.preprocess(blank, z.string().url().optional()),
   // Daily-ish clean-up of expired sessions, unattached uploads and old webhook payloads (see modules/system/maintenance.ts).
   MAINTENANCE: z.enum(['true', 'false']).default('true'),
+  // Phase 54: the app's own daily database backup. BACKUP_DIR is where the files are kept on this server (outside the web root);
+  // BACKUP_PASSPHRASE (12+ characters) encrypts them and is required: the backup holds children's personal data. A copy also goes to the
+  // S3-compatible store when one is set up. BACKUP_WORKER=false switches the automatic run off on this server.
+  BACKUP_DIR: z.preprocess(blank, z.string().max(400).optional()),
+  BACKUP_PASSPHRASE: z.preprocess(blank, z.string().max(200).optional()),
+  BACKUP_WORKER: z.enum(['true', 'false']).default('true'),
   // Phase 46: how long a signed-in caller is remembered between requests on one server (0 = check the database every time).
   AUTH_CACHE_SECONDS: z.coerce.number().int().min(0).max(60).default(10),
   COMMS_WORKER: z.enum(['true', 'false']).default('true'),

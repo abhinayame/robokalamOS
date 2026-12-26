@@ -34,9 +34,10 @@ async function fill(db: Db, req: any, run: any) {
   for (const t of s.teachers) {
     const minutes = Math.round(t.hours * 60); const rate = t.rate_per_hour === null ? null : toPaise(t.rate_per_hour);
     const base = t.estimated_pay === null ? 0 : toPaise(t.estimated_pay); const adj = keep.get(t.teacher_id) ?? [];
-    await exec(`INSERT INTO payroll_lines (id, run_id, teacher_user_id, classes, minutes, rate_paise, base_paise, adjustments, total_paise) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-      ON DUPLICATE KEY UPDATE classes = VALUES(classes), minutes = VALUES(minutes), rate_paise = VALUES(rate_paise), base_paise = VALUES(base_paise), total_paise = VALUES(total_paise)`,
-      [newId(), run.id, t.teacher_id, t.classes_held, minutes, rate, base, JSON.stringify(adj), Math.max(0, base + adj.reduce((x, a) => x + a.amount_paise, 0))], db);
+    const wsPaise = (t as any).workshop_pay == null ? 0 : toPaise((t as any).workshop_pay);   // Phase 54: included in base (classes + workshops)
+    await exec(`INSERT INTO payroll_lines (id, run_id, teacher_user_id, classes, minutes, rate_paise, base_paise, adjustments, total_paise, workshops, workshop_paise) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      ON DUPLICATE KEY UPDATE classes = VALUES(classes), minutes = VALUES(minutes), rate_paise = VALUES(rate_paise), base_paise = VALUES(base_paise), total_paise = VALUES(total_paise), workshops = VALUES(workshops), workshop_paise = VALUES(workshop_paise)`,
+      [newId(), run.id, t.teacher_id, t.classes_held, minutes, rate, base, JSON.stringify(adj), Math.max(0, base + adj.reduce((x, a) => x + a.amount_paise, 0)), (t as any).workshops ?? 0, wsPaise], db);
   }
   await retotal(db, run.id);
 }
@@ -45,7 +46,7 @@ async function runView(orgId: string, id: string) {
   const lines = await query(`SELECT l.*, u.full_name, u.email FROM payroll_lines l JOIN users u ON u.id = l.teacher_user_id WHERE l.run_id = $1 ORDER BY u.full_name`, [id]);
   return { id: r.id, month: r.month, status: r.status, total: money(Number(r.total_paise)), approved_at: r.approved_at, paid_at: r.paid_at,
     lines: lines.map((l) => ({ id: l.id, teacher_id: l.teacher_user_id, name: l.full_name, email: l.email, classes: Number(l.classes), hours: Math.round((Number(l.minutes) / 60) * 100) / 100,
-      rate_per_hour: l.rate_paise === null ? null : money(Number(l.rate_paise)), base: money(Number(l.base_paise)), adjustments: adjOf(l.adjustments).map((a) => ({ label: a.label, amount: money(a.amount_paise) })), total: money(Number(l.total_paise)), paid_reference: l.paid_reference })),
+      rate_per_hour: l.rate_paise === null ? null : money(Number(l.rate_paise)), base: money(Number(l.base_paise)), adjustments: adjOf(l.adjustments).map((a) => ({ label: a.label, amount: money(a.amount_paise) })), workshops: Number(l.workshops ?? 0), workshop_pay: money(Number(l.workshop_paise ?? 0)), total: money(Number(l.total_paise)), paid_reference: l.paid_reference })),
     without_rate: lines.filter((l) => l.rate_paise === null && Number(l.classes) > 0).length };
 }
 

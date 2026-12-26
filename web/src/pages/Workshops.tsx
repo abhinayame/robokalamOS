@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, friendly } from '../api';
 import { useAuth } from '../auth';
 import { Modal, useFetch, useToast } from '../components/ui';
+import { KitsModal, ParentsSettingsModal, StudentsModal, TrainersModal } from './workshopTools';
 
 /** Phase 53: school workshops, from the booking to the report afterwards. */
 export const WS_STATUS: Record<string, string> = { requested: '🕒 Requested', confirmed: '✅ Confirmed', done: '🏁 Done', cancelled: '✖ Cancelled' };
@@ -15,16 +16,21 @@ type Ws = any;
 type ChatOut = { sent: boolean; reason?: string; message?: string };
 
 export function WorkshopForm({ init, close, done }: { init: Partial<Ws>; close: () => void; done: (w: Ws) => void }) {
-  const team = useFetch(() => api.get('/api/bots/team').then((r) => r.data as { id: string; full_name: string }[]), []);
+  // Phase 54: the people who run workshops are the teachers
+  const team = useFetch(() => api.get('/api/workshops/extras/trainers').then((r) => r.data.trainers as { id: string; full_name: string }[]), []);
   const free = useFetch(() => api.get('/api/workshops/free-dates?max=20').then((r) => r.data as { date: string; label: string }[]), []);
   const [f, setF] = useState({ school_name: init.school_name ?? '', partner_id: init.partner_id ?? null, phone: init.phone ?? '', contact_name: init.contact_name ?? '', classes: init.classes ?? '', students_est: init.students_est ?? '',
-    workshop_date: init.workshop_date ?? '', trainer_id: init.trainer_id ?? '', status: init.status ?? 'requested', notes: init.notes ?? '' });
+    workshop_date: init.workshop_date ?? '', trainer_id: init.trainer_id ?? '', status: init.status ?? 'requested', notes: init.notes ?? '', trainer_travel: init.trainer_travel ? String(Number(init.trainer_travel)) : '' });
   const [err, setErr] = useState(''); const [full, setFull] = useState(false); const [busy, setBusy] = useState(false);
+  const [check, setCheck] = useState<{ blocks: string[]; warning: string | null } | null>(null);
+  useEffect(() => { setCheck(null); if (!f.trainer_id || !f.workshop_date) return;
+    let live = true; api.get(`/api/workshops/extras/trainer-check?trainer_id=${f.trainer_id}&date=${f.workshop_date}${init.id ? `&workshop_id=${init.id}` : ''}`).then((r) => { if (live) setCheck(r.data); }).catch(() => undefined);
+    return () => { live = false; }; }, [f.trainer_id, f.workshop_date, init.id]);
   const save = async (force = false) => { setBusy(true); setErr(''); try {
-    const body = { ...f, partner_id: f.partner_id || null, phone: f.phone.trim() || null, contact_name: f.contact_name.trim() || null, classes: f.classes.trim() || null, students_est: f.students_est.trim() || null, workshop_date: f.workshop_date || null, trainer_id: f.trainer_id || null, notes: f.notes.trim() || null, force };
+    const body = { ...f, partner_id: f.partner_id || null, phone: f.phone.trim() || null, contact_name: f.contact_name.trim() || null, classes: f.classes.trim() || null, students_est: f.students_est.trim() || null, workshop_date: f.workshop_date || null, trainer_travel: f.trainer_travel === '' ? null : Number(f.trainer_travel), trainer_id: f.trainer_id || null, notes: f.notes.trim() || null, force };
     const r = init.id ? await api.put(`/api/workshops/${init.id}`, body) : await api.post('/api/workshops', body);
     done(r.data);
-  } catch (e: any) { setFull(e?.code === 'DAY_FULL'); setErr(friendly(e)); } finally { setBusy(false); } };
+  } catch (e: any) { setFull(e?.code === 'DAY_FULL' || e?.code === 'TRAINER_CLASH'); setErr(friendly(e)); } finally { setBusy(false); } };
   const fld = (k: keyof typeof f, label: string, props: Record<string, unknown> = {}) => <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>{label}<input className="rk-input rk-sm" value={String(f[k] ?? '')} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...props} /></label>;
   return <Modal title={init.id ? '🏫 Edit workshop' : '🏫 New workshop'} onClose={close}><div className="rkf-admin" style={{ display: 'grid', gap: 8 }}>
     {fld('school_name', 'School name and town', { autoFocus: true, maxLength: 200 })}
@@ -35,6 +41,8 @@ export function WorkshopForm({ init, close, done }: { init: Partial<Ws>; close: 
       <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>Status<select className="rk-input rk-sm" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>{Object.entries(WS_STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label></div>
     {!!free.data?.length && <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}><span className="rk-hint">Free:</span>{free.data.slice(0, 8).map((d) => <button key={d.date} type="button" className={`rk-chip ${f.workshop_date === d.date ? 'ok' : 'grey'}`} onClick={() => setF({ ...f, workshop_date: d.date })}>{d.label}</button>)}</div>}
     <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>Trainer<select className="rk-input rk-sm" value={f.trainer_id} onChange={(e) => setF({ ...f, trainer_id: e.target.value })}><option value="">Not chosen</option>{(team.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></label>
+    {f.trainer_id && <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>Trainer's travel for this workshop (₹, added to their pay)<input className="rk-input rk-sm" inputMode="decimal" value={f.trainer_travel} onChange={(e) => setF({ ...f, trainer_travel: e.target.value.replace(/[^\d.]/g, '') })} placeholder="0" /></label>}
+    {check && (check.blocks.length > 0 || check.warning) && <div className={`rk-alert ${check.blocks.length ? 'warn' : 'info'}`}>{check.blocks.length ? `This trainer is ${check.blocks.join(' and ')} that day.` : `This trainer ${check.warning}.`}</div>}
     <label className="rk-mini" style={{ display: 'grid', gap: 4 }}>Notes<textarea className="rk-input" rows={2} maxLength={1000} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
     {err && <div className="rk-alert bad">{err}{full && <> <button className="rk-btn ghost xs" disabled={busy} onClick={() => void save(true)}>Book it anyway</button></>}</div>}
     <div style={{ display: 'flex', gap: 8 }}><button className="rk-btn primary sm" disabled={busy || f.school_name.trim().length < 2} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button><button className="rk-btn ghost sm" onClick={close}>Cancel</button></div>
@@ -124,12 +132,13 @@ export default function Workshops() {
   const list = useFetch(() => api.get(`/api/workshops?${tab === 'upcoming' ? 'upcoming=1' : tab === 'all' ? '' : `status=${tab}`}`).then((r) => r.data as Ws[]), [tab]);
   const free = useFetch(() => api.get('/api/workshops/free-dates?max=10').then((r) => r.data as { date: string; label: string; booked: number }[]), []);
   const [edit, setEdit] = useState<Partial<Ws> | null>(null); const [quote, setQuote] = useState<Ws | null>(null); const [report, setReport] = useState<Ws | null>(null); const [settings, setSettings] = useState(false);
+  const [students, setStudents] = useState<Ws | null>(null); const [kits, setKits] = useState<Ws | null>(null); const [trainers, setTrainers] = useState(false); const [parents, setParents] = useState(false);
   const reload = () => { list.reload(); free.reload(); };
   useEffect(() => { if (focus && list.data) document.getElementById(`ws-${focus}`)?.scrollIntoView({ block: 'center' }); }, [focus, list.data]);
   return <div className="rkf-admin">
     <div className="rk-toolbar" style={{ marginBottom: 12 }}>
       <h1 className="rk-display" style={{ margin: 0, fontSize: 28 }}>🏫 School workshops</h1>
-      {manage && <div style={{ display: 'flex', gap: 6 }}><button className="rk-btn ghost sm" onClick={() => setSettings(true)}>⚙ Calendar</button><button className="rk-btn primary sm" onClick={() => setEdit({})}>+ New workshop</button></div>}
+      {manage && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}><button className="rk-btn ghost sm" onClick={() => setTrainers(true)}>🧑‍🏫 Trainers away</button><button className="rk-btn ghost sm" onClick={() => setParents(true)}>🎓 Certificates and parents</button><button className="rk-btn ghost sm" onClick={() => setSettings(true)}>⚙ Calendar</button><button className="rk-btn primary sm" onClick={() => setEdit({})}>+ New workshop</button></div>}
     </div>
     <div className="rk-card" style={{ padding: 14, marginBottom: 12 }}>
       <b>📅 Next free dates</b> <span className="rk-hint">(offered by the booking bot)</span>
@@ -145,12 +154,16 @@ export default function Workshops() {
         <td>{WS_STATUS[w.status]}{w.report_sent_at && <div className="rk-hint">Report sent</div>}</td>
         <td>{PAY[w.pay_status]}{w.quote_total_paise != null && <div className="rk-hint">{w.pay_status === 'paid' ? `${inr(w.paid_paise)} received` : `Quote ${inr(w.quote_total_paise)}`}</div>}</td>
         <td>{w.trainer_name ?? <span className="rk-hint">—</span>}</td>
-        {manage && <td style={{ whiteSpace: 'nowrap' }}><button className="rk-btn ghost xs" onClick={() => setEdit(w)}>Edit</button> {w.status !== 'cancelled' && w.pay_status !== 'paid' && <button className="rk-btn ghost xs" onClick={() => setQuote(w)}>💳 Quote</button>} {w.status !== 'cancelled' && <button className="rk-btn ghost xs" onClick={() => setReport(w)}>📋 Report</button>}</td>}
+        {manage && <td style={{ whiteSpace: 'nowrap' }}><button className="rk-btn ghost xs" onClick={() => setEdit(w)}>Edit</button> {w.status !== 'cancelled' && w.pay_status !== 'paid' && <button className="rk-btn ghost xs" onClick={() => setQuote(w)}>💳 Quote</button>} {w.status !== 'cancelled' && <button className="rk-btn ghost xs" onClick={() => setReport(w)}>📋 Report</button>} {w.status !== 'cancelled' && <button className="rk-btn ghost xs" onClick={() => setStudents(w)}>🎓 Students</button>} {w.status !== 'cancelled' && <button className="rk-btn ghost xs" onClick={() => setKits(w)}>📦 Kits</button>}</td>}
       </tr>)}
         {list.data && !list.data.length && <tr><td colSpan={7} className="rk-hint">No workshops here yet. Principals who book in WhatsApp appear here, or add one with + New workshop.</td></tr>}</tbody></table></div>
     {edit && <WorkshopForm init={edit} close={() => setEdit(null)} done={() => { setEdit(null); reload(); toast('Saved.'); }} />}
     {quote && <QuoteModal w={quote} close={() => setQuote(null)} done={reload} />}
     {report && <ReportModal w={report} close={() => setReport(null)} done={reload} />}
+    {students && <StudentsModal w={students} close={() => setStudents(null)} done={reload} />}
+    {kits && <KitsModal w={kits} close={() => setKits(null)} />}
+    {trainers && <TrainersModal close={() => setTrainers(false)} />}
+    {parents && <ParentsSettingsModal close={() => setParents(false)} />}
     {settings && <SettingsModal close={() => setSettings(false)} done={() => { setSettings(false); reload(); }} />}
   </div>;
 }

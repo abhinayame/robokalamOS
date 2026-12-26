@@ -49,6 +49,13 @@ export async function evaluate(): Promise<RuleResult[]> {
   const q = await queues(); const hb = await heartbeats(); const db = await dbMs();
   const stale = hb.filter((h) => h.age_s > 15 * 60 && h.age_s < 7 * 86_400);   // a worker that ran this week but not in the last 15 minutes
   const rate = total ? (err / total) * 100 : 0;
+  // Phase 54: the database backup the app makes itself, and Razorpay's webhook
+  const bk = await (await import('./dbbackup.js')).backupStatus();
+  const bkAge = bk.last_ok ? bk.last_ok.age_min : null;
+  const rzp = await queryOne(`SELECT (SELECT COUNT(*) FROM webhook_events WHERE provider = 'razorpay' AND received_at > DATE_SUB(NOW(3), INTERVAL 14 DAY)) AS hooks,
+      (SELECT COUNT(*) FROM payment_links WHERE created_at > DATE_SUB(NOW(3), INTERVAL 14 DAY)) + (SELECT COUNT(*) FROM school_workshops WHERE quote_sent_at > DATE_SUB(NOW(3), INTERVAL 14 DAY))
+      + (SELECT COUNT(*) FROM partner_invoices WHERE pay_url IS NOT NULL AND created_at > DATE_SUB(NOW(3), INTERVAL 14 DAY)) AS links`);
+  const hooks = Number(rzp?.hooks ?? 0); const links = Number(rzp?.links ?? 0);
   return [
     { rule: 'server_errors', firing: total >= 20 && rate > 5, value: Math.round(rate * 10) / 10, detail: `${err} of ${total} requests failed with a server error since the last check (${rate.toFixed(1)}%).` },
     { rule: 'database_slow', firing: db > 1000, value: db, detail: `The database took ${db} ms to answer SELECT 1.` },
@@ -56,6 +63,11 @@ export async function evaluate(): Promise<RuleResult[]> {
     { rule: 'whatsapp_stuck', firing: q.campaign_sending_stuck > 0, value: q.campaign_sending_stuck, detail: `${q.campaign_sending_stuck} campaign messages have been "sending" for over 15 minutes.` },
     { rule: 'webhooks_overdue', firing: q.webhook_pending_overdue > 50, value: q.webhook_pending_overdue, detail: `${q.webhook_pending_overdue} webhook deliveries are over 10 minutes late.` },
     { rule: 'workflow_failures', firing: q.workflow_failed_1h > 20, value: q.workflow_failed_1h, detail: `${q.workflow_failed_1h} workflow runs failed in the last hour.` },
+    { rule: 'backup_missing', firing: bk.settings.enabled && (bkAge === null ? bk.recent.length > 0 || !bk.passphrase_set : bkAge > 26 * 60), value: bkAge ?? -1,
+      detail: !bk.passphrase_set ? 'Database backups are not running: BACKUP_PASSPHRASE is not set on the server.' : bkAge === null ? 'No database backup has succeeded yet.' : `The last good database backup is ${Math.round(bkAge / 60)} hours old.` },
+    { rule: 'backup_failed', firing: bk.last?.status === 'failed', value: bk.last?.status === 'failed' ? 1 : 0, detail: bk.last?.status === 'failed' ? `The last database backup failed: ${bk.last.error ?? 'unknown error'}` : 'The last database backup worked.' },
+    { rule: 'backup_unreadable', firing: bk.last_ok?.verify_status === 'failed', value: bk.last_ok?.verify_status === 'failed' ? 1 : 0, detail: bk.last_ok?.verify_status === 'failed' ? `The newest backup could not be read back: ${bk.last_ok.verify_note ?? ''}` : 'The newest backup reads back in full.' },
+    { rule: 'razorpay_webhook_silent', firing: links >= 3 && hooks === 0, value: links, detail: `${links} Razorpay payment links were made in the last 14 days but no Razorpay webhook has arrived, so payments cannot be marked paid. Check the webhook address and secret in Razorpay.` },
     { rule: 'worker_stopped', firing: stale.length > 0, value: stale.length, detail: stale.length ? `No heartbeat for over 15 minutes from: ${stale.map((s) => s.name).join(', ')}.` : 'All workers reported in the last 15 minutes.' },
   ];
 }
@@ -77,6 +89,7 @@ export async function runAlertsOnce() {
         paragraphs: [ch.detail, 'Open Robokalam OS → Platform health for details.'], category: 'transactional', dedupeKey: `ops:${ch.rule}:${ch.to}:${Date.now()}` });
     }
   }
+  await (await import('./orgalerts.js')).runOrgAlertsOnce().catch((e) => logger.warn({ err: e }, 'organization alerts failed'));
   await beat('alerts');
   return { results, changes };
 }
@@ -118,12 +131,15 @@ opsRouter.get('/health', wrap(async (_req, res) => {
     prometheus: { enabled: !!env.METRICS_TOKEN, path: '/metrics' },
     process: { uptime_s: Math.round(process.uptime()), rss_mb: Math.round(process.memoryUsage().rss / 1048576), node: process.version },
     storage: { ...(await (await import('./storage-move.js')).storageStatus()), provider: (await import('../../lib/objstore.js')).storeProvider() },                     // Phase 46: files in the database vs the bucket
-    auth_cache: (await import('../../lib/auth-cache.js')).authCacheStats(),                    // Phase 46: sign-in cache hits on this server
+    auth_cache: (await import('../../lib/auth-cache.js')).authCacheStats(),
+    db_backup: await (await import('./dbbackup.js')).backupStatus(),                          // Phase 54: the app's own database backups                    // Phase 46: sign-in cache hits on this server
   });
 }));
 opsRouter.post('/health/check', wrap(async (_req, res) => ok(res, await runAlertsOnce())));
 // Phase 47: nightly backup of uploaded files to Google Drive (connect, status, run now, disconnect)
 opsRouter.use('/backup', driveRouter);
+// Phase 54: the database backup the app makes every day (status, settings, back up now)
+opsRouter.use('/db-backup', (req, res, next) => { void import('./dbbackup.js').then((m) => m.dbBackupRouter(req, res, next)).catch(next); });
 // Phase 46: check the file storage bucket end to end (write, read, signed links, CORS). Touches only its own test files.
 opsRouter.post('/storage/check', wrap(async (_req, res) => ok(res, await (await import('./storage-check.js')).storageCheck())));
 // Phase 46: copy files kept in the database to the bucket from inside the running app (for hosts like Hostinger's Node.js apps,
