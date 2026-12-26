@@ -36,6 +36,7 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
         if (!l) outcome = (await applyDemoPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method })) ?? (await applyEnrolPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: pay.method }))
           ?? (await (await import('../events/index.js')).applyEventPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || 0, method: pay.method }))   // Phase 45: an event team
           ?? (await (await import('../ops/workshops.js')).applyWorkshopPayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || 0 }))   // Phase 53: a school workshop quote
+          ?? (await (await import('../ops/partnerbilling.js')).applyPartnerInvoicePayment(db, String(link.id), { id: String(pay.id), amount: Number(pay.amount) || 0 }))   // Phase 54: a school contract invoice
           ?? (await (await import('../engage/shop/index.js')).applyServerLinkPaid(String(link.id), { id: String(pay.id), amount: Number(pay.amount) || 0 })) ?? 'unmatched';   // Phase 43: an Engage order   // a paid demo seat (Phase 24)
         else if (l.status === 'paid') outcome = 'duplicate';
         else {
@@ -53,6 +54,7 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
         await expireEnrolLink(db, String(link.id));
         await (await import('../events/index.js')).expireEventLink(db, String(link.id));
         await (await import('../ops/workshops.js')).expireWorkshopLink(db, String(link.id));
+        await (await import('../ops/partnerbilling.js')).expirePartnerInvoiceLink(db, String(link.id));
         outcome = 'applied';
       }
       await exec(`UPDATE webhook_events SET outcome = $1 WHERE provider = 'razorpay' AND event_key = $2`, [outcome, key], db);
@@ -60,6 +62,7 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
     });
     // a paid demo seat: the parent hears it on WhatsApp too (after the commit, and never blocking the webhook's answer)
     if (out === 'demo_paid' && body?.payload?.payment_link?.entity?.id) void (await import('../demo/paycheck.js')).tellPaidOnWhatsApp(String(body.payload.payment_link.entity.id)).catch((e) => logger.warn({ err: e }, 'paid WhatsApp not sent'));
+    if (out === 'partner_invoice_paid' && body?.payload?.payment_link?.entity?.id) void (await import('../ops/partnerbilling.js')).tellPartnerInvoicePaid(String(body.payload.payment_link.entity.id)).catch((e) => logger.warn({ err: e }, 'invoice paid notice not sent'));
     if (out === 'workshop_paid' && body?.payload?.payment_link?.entity?.id) void (await import('../ops/workshops.js')).tellWorkshopPaid(String(body.payload.payment_link.entity.id)).catch((e) => logger.warn({ err: e }, 'workshop paid message not sent'));
     res.json({ ok: true, data: { outcome: out } });
   } catch (e) {

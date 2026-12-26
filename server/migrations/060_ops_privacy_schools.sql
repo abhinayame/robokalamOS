@@ -123,6 +123,9 @@ ALTER TABLE partner_invoices
 
 -- ------------------------------------------------------------------ 6. kits sent to workshops
 ALTER TABLE inventory_moves ADD COLUMN workshop_id VARCHAR(36) NULL, ADD KEY idx_moves_workshop (workshop_id);
+-- the existing kinds stay; kits sent to a school workshop, brought back, damaged or lost there are added
+ALTER TABLE inventory_moves DROP CONSTRAINT chk_moves_kind;
+ALTER TABLE inventory_moves ADD CONSTRAINT chk_moves_kind CHECK (kind IN ('receive','issue','return','adjust','transfer_out','transfer_in','to_workshop','from_workshop','damaged','lost'));
 ALTER TABLE inventory_items ADD COLUMN low_notified_at DATETIME(3) NULL;
 
 -- ------------------------------------------------------------------ 7. trainer schedule and workshop pay

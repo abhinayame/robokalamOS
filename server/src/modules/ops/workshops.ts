@@ -108,15 +108,20 @@ async function checkRefs(orgId: string, b: z.infer<typeof wsBody>) {
   return phone;
 }
 /** A day already holding as many workshops as the team can run: refused unless the person confirms (force). */
-async function checkDay(orgId: string, date: string | null | undefined, status: string, exceptId: string | null, force?: boolean) {
+async function checkDay(orgId: string, date: string | null | undefined, status: string, exceptId: string | null, force?: boolean, trainerId?: string | null) {
   if (!date || !['requested', 'confirmed'].includes(status) || force) return;
+  // Phase 54: the trainer is away that day, or already at another workshop
+  if (trainerId) {
+    const t = await (await import('./workshopextras.js')).trainerCheck(orgId, trainerId, date, exceptId);
+    if (t.blocks.length) throw conflict(`The trainer is ${t.blocks.join(' and ')} on ${date}. Choose another trainer or date, or confirm to book anyway.`, 'TRAINER_CLASH');
+  }
   const s = await workshopSettings(orgId);
   const n = Number((await queryOne(`SELECT COUNT(*) AS n FROM school_workshops WHERE org_id = $1 AND workshop_date = $2 AND status IN ('requested','confirmed') AND id <> $3`, [orgId, date, exceptId ?? '']))?.n ?? 0);
   if (n >= s.per_day) throw conflict(`${date} already has ${n} workshop${n === 1 ? '' : 's'} (you run ${s.per_day} a day). Choose another date, or confirm to book it anyway.`, 'DAY_FULL');
 }
 workshopsRouter.post('/', manage, wrap(async (req, res) => {
   const orgId = orgIdOf(req); const b = parse(wsBody, req.body); const phone = await checkRefs(orgId, b);
-  const status = b.status ?? 'requested'; await checkDay(orgId, b.workshop_date, status, null, b.force);
+  const status = b.status ?? 'requested'; await checkDay(orgId, b.workshop_date, status, null, b.force, b.trainer_id);
   const id = newId();
   await exec(`INSERT INTO school_workshops (id, org_id, partner_id, phone, contact_name, school_name, classes, students_est, workshop_date, trainer_id, status, source, notes, created_by)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'staff',$12,$13)`,
@@ -130,7 +135,7 @@ workshopsRouter.put('/:id', manage, wrap(async (req, res) => {
   const b = parse(wsBody, req.body); const phone = await checkRefs(orgId, b);
   const status = b.status ?? w.status;
   const date = b.workshop_date === undefined ? (w.workshop_date ? isoDay(new Date(w.workshop_date)) : null) : b.workshop_date;
-  await checkDay(orgId, date, status, id, b.force);
+  await checkDay(orgId, date, status, id, b.force, b.trainer_id === undefined ? w.trainer_id : b.trainer_id);
   await exec(`UPDATE school_workshops SET school_name = $3, partner_id = $4, phone = $5, contact_name = $6, classes = $7, students_est = $8, workshop_date = $9, trainer_id = $10, status = $11, notes = $12 WHERE id = $1 AND org_id = $2`,
     [id, orgId, b.school_name, b.partner_id ?? null, phone, b.contact_name ?? null, b.classes ?? null, b.students_est ?? null, date, b.trainer_id ?? null, status, b.notes ?? null]);
   if (status === 'cancelled' && w.provider_link_id && w.pay_status === 'link_sent') { await getPaymentProvider().cancelLink(w.provider_link_id); await exec(`UPDATE school_workshops SET pay_status = 'expired' WHERE id = $1`, [id]); }

@@ -167,5 +167,6 @@ publicVerify.get('/verify/:code', limit('verify', 30), wrap(async (req, res) => 
   const c = await queryOne(`SELECT c.title, c.recipient_name, c.course_name, c.batch_name, c.issued_on, c.revoked_at, o.name AS org_name FROM certificates c JOIN organizations o ON o.id = c.org_id WHERE c.code = $1`, [code]);
   if (!c) throw notFound('Certificate');
   res.set('Cache-Control', 'no-store');
-  ok(res, { valid: !c.revoked_at, status: c.revoked_at ? 'revoked' : 'valid', title: c.title, recipient_name: c.recipient_name, course_name: c.course_name, batch_name: c.batch_name, issued_on: iso(c.issued_on), organization: c.org_name });
+  const extra = await (await import('../ops/workshopextras.js')).verifyExtras(code).catch(() => null);   // Phase 54: workshop certificates offer the parent a WhatsApp chat
+  ok(res, { valid: !c.revoked_at, status: c.revoked_at ? 'revoked' : 'valid', title: c.title, recipient_name: c.recipient_name, course_name: c.course_name, batch_name: c.batch_name, issued_on: iso(c.issued_on), organization: c.org_name, whatsapp_url: extra?.whatsapp_url ?? null });
 }));

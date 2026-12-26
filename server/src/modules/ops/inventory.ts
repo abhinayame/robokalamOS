@@ -22,14 +22,14 @@ async function ownBranch(orgId: string, branchId: string, db?: Db) {
   if (!(await queryOne(`SELECT 1 AS x FROM branches WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [branchId, orgId], db))) throw notFound('Branch');
 }
 /** Change the stock of one item at one place and record why. Never lets stock go below zero. */
-export async function move(db: Db, a: { orgId: string; itemId: string; branchId: string; kind: string; qty: number; learnerId?: string | null; batchId?: string | null; note?: string | null; unitCost?: number | null; userId: string | null }) {
+export async function move(db: Db, a: { orgId: string; itemId: string; branchId: string; kind: string; qty: number; learnerId?: string | null; batchId?: string | null; note?: string | null; unitCost?: number | null; userId: string | null; workshopId?: string | null }) {
   await exec(`INSERT INTO inventory_stock (item_id, branch_id, qty) VALUES ($1,$2,0) ON DUPLICATE KEY UPDATE qty = qty`, [a.itemId, a.branchId], db);
   const s = await queryOne(`SELECT qty FROM inventory_stock WHERE item_id = $1 AND branch_id = $2 FOR UPDATE`, [a.itemId, a.branchId], db);
   const now = Number(s?.qty ?? 0);
   if (now + a.qty < 0) throw conflict(`Only ${now} in stock there.`, 'NOT_ENOUGH_STOCK');
   await exec(`UPDATE inventory_stock SET qty = qty + $3 WHERE item_id = $1 AND branch_id = $2`, [a.itemId, a.branchId, a.qty], db);
-  await exec(`INSERT INTO inventory_moves (id, org_id, item_id, branch_id, kind, qty_change, learner_id, batch_id, unit_cost_paise, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [newId(), a.orgId, a.itemId, a.branchId, a.kind, a.qty, a.learnerId ?? null, a.batchId ?? null, a.unitCost ?? null, a.note ?? null, a.userId], db);
+  await exec(`INSERT INTO inventory_moves (id, org_id, item_id, branch_id, kind, qty_change, learner_id, batch_id, unit_cost_paise, note, created_by, workshop_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [newId(), a.orgId, a.itemId, a.branchId, a.kind, a.qty, a.learnerId ?? null, a.batchId ?? null, a.unitCost ?? null, a.note ?? null, a.userId, a.workshopId ?? null], db);
   return now + a.qty;
 }
 

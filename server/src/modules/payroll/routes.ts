@@ -47,6 +47,22 @@ export async function summary(req: any, m: string) {
     return { teacher_id: r.teacher_id, full_name: r.full_name, email: r.email, batches: Number(r.batches), classes_held: Number(r.classes_held), classes_cancelled: Number(r.classes_cancelled), classes_not_closed: Number(r.classes_not_closed),
       missing_end: Number(r.missing_end), attendance_marked: Number(r.attendance_marked), hours, rate_per_hour: rt, estimated_pay: rt === null ? null : fromPaise(Math.round((minutes * toPaise(rt)) / 60)) };
   });
+  // Phase 54: school workshops the trainer ran this month (marked done), at their workshop fee plus the travel typed on the workshop
+  const monthEnd = `${m}-${new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)), 0)).getUTCDate()}`;
+  const ws = await query(`SELECT w.trainer_id, u.full_name, u.email, COUNT(*) AS n, COALESCE(SUM(w.trainer_travel_paise), 0) AS travel,
+      (SELECT r.workshop_fee_paise FROM teacher_rates r WHERE r.teacher_user_id = w.trainer_id AND r.effective_from <= $3 ORDER BY r.effective_from DESC LIMIT 1) AS fee
+    FROM school_workshops w JOIN users u ON u.id = w.trainer_id WHERE w.org_id = $1 AND w.status = 'done' AND w.workshop_date >= $2 AND w.workshop_date <= $3 GROUP BY w.trainer_id, u.full_name, u.email`, [orgId, `${m}-01`, monthEnd]);
+  const byT = new Map(out.map((r) => [r.teacher_id, r as any]));
+  for (const x of ws) {
+    let r = byT.get(x.trainer_id);
+    if (!r) { r = { teacher_id: x.trainer_id, full_name: x.full_name, email: x.email, batches: 0, classes_held: 0, classes_cancelled: 0, classes_not_closed: 0, missing_end: 0, attendance_marked: 0, hours: 0, rate_per_hour: rate.get(x.trainer_id) ?? null, estimated_pay: null }; out.push(r); byT.set(x.trainer_id, r); }
+    const fee = x.fee == null ? null : Number(x.fee);
+    r.workshops = Number(x.n); r.workshop_fee = fee === null ? null : fromPaise(fee);
+    r.workshop_pay_paise = fee === null ? null : fee * Number(x.n) + Number(x.travel);
+    if (r.workshop_pay_paise !== null) r.estimated_pay = fromPaise((r.estimated_pay === null ? 0 : toPaise(r.estimated_pay)) + r.workshop_pay_paise);
+  }
+  for (const r of out as any[]) { r.workshops ??= 0; r.workshop_pay = r.workshop_pay_paise == null ? (r.workshops ? null : '0.00') : fromPaise(r.workshop_pay_paise); delete r.workshop_pay_paise; }
+  out.sort((a, b) => String(a.full_name).localeCompare(String(b.full_name)));
   const total = out.reduce((s, r) => s + (r.estimated_pay === null ? 0 : toPaise(r.estimated_pay)), 0);
   return { month: m, timezone: org.tz, teachers: out, totals: { classes_held: out.reduce((s, r) => s + r.classes_held, 0), hours: Math.round(out.reduce((s, r) => s + r.hours, 0) * 100) / 100, estimated_pay: fromPaise(total), without_rate: out.filter((r) => r.rate_per_hour === null && r.classes_held > 0).length } };
 }
@@ -65,17 +81,20 @@ router.get('/summary.csv', read, wrap(async (req, res) => {
 router.get('/rates', read, wrap(async (req, res) => {
   const rows = await query(`SELECT u.id AS teacher_id, u.full_name, u.email,
       (SELECT r.rate_per_hour FROM teacher_rates r WHERE r.teacher_user_id = u.id AND r.effective_from <= CURDATE() ORDER BY r.effective_from DESC LIMIT 1) AS rate_per_hour,
-      (SELECT r.effective_from FROM teacher_rates r WHERE r.teacher_user_id = u.id AND r.effective_from <= CURDATE() ORDER BY r.effective_from DESC LIMIT 1) AS effective_from
+      (SELECT r.effective_from FROM teacher_rates r WHERE r.teacher_user_id = u.id AND r.effective_from <= CURDATE() ORDER BY r.effective_from DESC LIMIT 1) AS effective_from,
+      (SELECT r.workshop_fee_paise FROM teacher_rates r WHERE r.teacher_user_id = u.id AND r.effective_from <= CURDATE() ORDER BY r.effective_from DESC LIMIT 1) AS workshop_fee_paise
     FROM users u WHERE u.org_id = $1 AND u.deleted_at IS NULL AND u.status = 'active' AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles ro ON ro.id = ur.role_id WHERE ur.user_id = u.id AND ro.code = 'teacher') ORDER BY u.full_name`, [orgIdOf(req)]);
-  ok(res, rows.map((r) => ({ ...r, rate_per_hour: r.rate_per_hour === null ? null : Number(r.rate_per_hour).toFixed(2) })));
+  ok(res, rows.map((r) => ({ ...r, rate_per_hour: r.rate_per_hour === null ? null : Number(r.rate_per_hour).toFixed(2), workshop_fee: r.workshop_fee_paise == null ? null : fromPaise(Number(r.workshop_fee_paise)), workshop_fee_paise: undefined })));
 }));
 
 router.put('/rates/:teacherId', manage, wrap(async (req, res) => {
   const orgId = orgIdOf(req); const tid = parse(uuid, req.params.teacherId);
-  const b = parse(z.object({ rate_per_hour: z.number().min(0).max(100000).refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, 'Use at most 2 decimal places.'), effective_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.body);
+  const b = parse(z.object({ rate_per_hour: z.number().min(0).max(100000).refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, 'Use at most 2 decimal places.'), effective_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), workshop_fee: z.number().min(0).max(1_000_000).nullish() }), req.body);   // Phase 54: pay per school workshop
   if (!(await queryOne(`SELECT 1 FROM users WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [tid, orgId]))) throw notFound('Teacher');
   const prev = await queryOne(`SELECT rate_per_hour FROM teacher_rates WHERE teacher_user_id = $1 AND effective_from = $2`, [tid, b.effective_from]);
-  await exec(`INSERT INTO teacher_rates (id, org_id, teacher_user_id, rate_per_hour, effective_from, created_by) VALUES ($1,$2,$3,$4,$5,$6) ON DUPLICATE KEY UPDATE rate_per_hour = VALUES(rate_per_hour), created_by = VALUES(created_by)`, [newId(), orgId, tid, b.rate_per_hour, b.effective_from, req.user!.id]);
+  // a screen that does not send the workshop fee keeps the one already set
+  const fee = b.workshop_fee === undefined ? ((await queryOne(`SELECT workshop_fee_paise FROM teacher_rates WHERE teacher_user_id = $1 AND org_id = $2 ORDER BY effective_from <= $3 DESC, effective_from DESC LIMIT 1`, [tid, orgId, b.effective_from]))?.workshop_fee_paise ?? null) : b.workshop_fee === null ? null : toPaise(b.workshop_fee);
+  await exec(`INSERT INTO teacher_rates (id, org_id, teacher_user_id, rate_per_hour, effective_from, created_by, workshop_fee_paise) VALUES ($1,$2,$3,$4,$5,$6,$7) ON DUPLICATE KEY UPDATE rate_per_hour = VALUES(rate_per_hour), created_by = VALUES(created_by), workshop_fee_paise = VALUES(workshop_fee_paise)`, [newId(), orgId, tid, b.rate_per_hour, b.effective_from, req.user!.id, fee]);
   await audit({ orgId, actor: req.user, action: 'payroll.rate_set', entityType: 'user', entityId: tid, previous: prev ?? undefined, next: b, req });
   ok(res, { teacher_id: tid, ...b });
 }));
