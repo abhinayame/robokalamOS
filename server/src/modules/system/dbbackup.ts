@@ -11,6 +11,7 @@ import { backup, verify } from '../../lib/dump.js';
 import { conflict } from '../../lib/errors.js';
 import { ok, parse, wrap } from '../../lib/http.js';
 import { logger } from '../../lib/logger.js';
+import { requireSuperAdmin } from '../../middleware/auth.js';
 import { beat } from './ops.js';
 
 /**
@@ -117,14 +118,14 @@ export function stopBackupWorker() { if (timer) clearInterval(timer); timer = nu
 
 // ------------------------------------------------------------------ Platform → Health → Database backups (super admin; mounted under opsRouter)
 export const dbBackupRouter = Router();
-dbBackupRouter.get('/', wrap(async (_req, res) => ok(res, await backupStatus())));
-dbBackupRouter.put('/settings', wrap(async (req, res) => {
+dbBackupRouter.get('/', requireSuperAdmin, wrap(async (_req, res) => ok(res, await backupStatus())));
+dbBackupRouter.put('/settings', requireSuperAdmin, wrap(async (req, res) => {
   const b = parse(z.object({ enabled: z.boolean(), hour: z.number().int().min(0).max(23), keep_days: z.number().int().min(3).max(365) }), req.body);
   await exec(`UPDATE saas_settings SET backup_enabled = $1, backup_hour = $2, backup_keep_days = $3 WHERE id = 1`, [b.enabled ? 1 : 0, b.hour, b.keep_days]);
   await audit({ orgId: null, actor: req.user, action: 'platform.backup_settings', entityType: 'saas_settings', entityId: '1', next: b, req });
   ok(res, await backupStatus());
 }));
-dbBackupRouter.post('/run', wrap(async (req, res) => {
+dbBackupRouter.post('/run', requireSuperAdmin, wrap(async (req, res) => {
   const r = await runBackup('manual');
   if (!r) throw conflict('A backup is already running. Try again in a few minutes.', 'RUNNING');
   await audit({ orgId: null, actor: req.user, action: 'platform.backup_run', entityType: 'db_backup', entityId: String(r.id), next: { status: r.status }, req });
