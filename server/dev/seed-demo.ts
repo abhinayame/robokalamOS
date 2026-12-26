@@ -9,6 +9,7 @@ import { isProd } from '../src/config/env.js';
 import { migrate } from '../src/db/migrate.js';
 import { exec, newId, pool, queryOne } from '../src/db/pool.js';
 import { hashPassword } from '../src/lib/security.js';
+import { seal } from '../src/modules/engage/secrets.js';
 
 if (isProd) { console.error('Refusing to seed demo data in production.'); process.exit(1); }
 const PW = 'Demo-Pass-12345';
@@ -91,6 +92,9 @@ async function main() {
       await A('post', `/api/parents/${full.parents[0].id}/login`, { password: PW });
     }
   }
+  // A pretend WhatsApp number, so signed test webhooks (e2e/helpers/whatsapp.ts) reach this organization's team inbox.
+  // Its key is not a real Meta key: nothing can be sent with it.
+  await exec(`INSERT INTO wa_connections (id, org_id, provider, label, phone_number_id, waba_id, token_enc, status) VALUES ($1,$2,'meta','Demo test number (sends nothing)','100000000000001','100000000000002',$3,'connected')`, [newId(), org.body.data.organization.id, seal('demo-not-a-real-meta-key')]);
   console.log(`Demo ready: ${n} learners, ${batches.length} batches. Sign in as admin@demo.robokalam.test / ${PW}`);
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; }).finally(() => pool.end());

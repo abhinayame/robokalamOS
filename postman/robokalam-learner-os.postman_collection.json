@@ -10525,7 +10525,7 @@
                   "const j = pm.response.json();",
                   "pm.environment.set('REM_WA_CONFIGURED', String(j.data.whatsapp_configured));",
                   "pm.environment.set('REM_EMAIL_CONFIGURED', String(j.data.email_configured));",
-                  "pm.test('four kinds with their placeholders', () => { pm.expect(j.data.kinds.map(k => k.kind)).to.eql(['fee_due', 'fee_overdue', 'class_upcoming', 'absence']); pm.expect(j.data.kinds[0].tokens).to.include('pay_link'); pm.expect(j.data.kinds[2].tokens).to.include('class_time') });",
+                  "pm.test('the four original kinds with their placeholders', () => { const kinds = j.data.kinds.map(k => k.kind); pm.expect(kinds).to.include.members(['fee_due', 'fee_overdue', 'class_upcoming', 'absence']); pm.expect(j.data.kinds.find(k => k.kind === 'fee_due').tokens).to.include('pay_link'); pm.expect(j.data.kinds.find(k => k.kind === 'class_upcoming').tokens).to.include('class_time') });",
                   "pm.test('flags are booleans', () => { pm.expect(j.data.whatsapp_configured).to.be.a('boolean'); pm.expect(j.data.email_configured).to.be.a('boolean'); pm.expect(j.data.online_payments).to.be.a('boolean') });"
                 ]
               }
@@ -15563,7 +15563,7 @@
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
-                  "pm.test('valid, with only the public fields', () => { pm.expect(j.data).to.include({valid: true, status: 'valid', recipient_name: 'Rahul Kumar', course_name: 'Robotics', batch_name: 'Robotics Batch B', title: 'Certificate of Completion'}); pm.expect(j.data.organization).to.include('Postman Org'); pm.expect(Object.keys(j.data).sort()).to.eql(['batch_name', 'course_name', 'issued_on', 'organization', 'recipient_name', 'status', 'title', 'valid']) });"
+                  "pm.test('valid, with only the public fields', () => { pm.expect(j.data).to.include({valid: true, status: 'valid', recipient_name: 'Rahul Kumar', course_name: 'Robotics', batch_name: 'Robotics Batch B', title: 'Certificate of Completion'}); pm.expect(j.data.organization).to.include('Postman Org'); pm.expect(Object.keys(j.data).sort()).to.eql(['batch_name', 'course_name', 'issued_on', 'organization', 'recipient_name', 'status', 'title', 'valid', 'whatsapp_url']) });"
                 ]
               }
             }

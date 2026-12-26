@@ -1,0 +1,15 @@
+{
+  "name": "robokalam-e2e",
+  "private": true,
+  "description": "Browser tests (Playwright) for Robokalam OS. Runs against a local copy of the app, never the live site.",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:ui": "playwright test --ui",
+    "report": "playwright show-report",
+    "codegen": "playwright codegen http://localhost:5173/login"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}
