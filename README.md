@@ -73,7 +73,8 @@ LMS · virtual classroom · student information system · gamification · parent
 * [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Hostinger runbook, env vars, SSL, backups & restore drill, secret rotation, monitoring
 * [`docs/Robokalam-Learner-OS-Developer-Guide.pptx`](docs/Robokalam-Learner-OS-Developer-Guide.pptx) — 38-slide step-by-step onboarding deck for junior developers (version 2: Phases 1-13)
 * [`docs/SECURITY.md`](docs/SECURITY.md) · [`docs/RUNBOOK.md`](docs/RUNBOOK.md) — security model and operations playbook
-* [`postman/`](postman) — collection + environment (34 requests, 61 assertions)
+* [`postman/`](postman) — collection + environment (301 requests, 563 assertions)
+* [`e2e/`](e2e) — browser tests with Playwright (sign in, learners, inbox media, template preview, permissions)
 
 ## Quick start (development)
 
