@@ -100,7 +100,15 @@ const wsBody = z.object({
   status: z.enum(['requested', 'confirmed', 'done', 'cancelled']).optional(), notes: z.string().trim().max(1000).nullish(),
   force: z.boolean().optional(),
   trainer_travel: z.number().min(0).max(100000).nullish(),   // Phase 54: travel paid to the trainer, in rupees
+  location: z.string().trim().max(1000).nullish(),            // Phase 55: a Google Maps link or "lat, lng" when the workshop is not at the school on file
 });
+/** Phase 55: where the workshop happens, read from a pasted map link. undefined = leave as it is. */
+async function setPlace(id: string, location: string | null | undefined) {
+  if (location === undefined) return;
+  let at: { lat: number; lng: number } | null = null;
+  if (location) { const g = await import('../../lib/geo.js'); if (g.isShortLink(location)) throw badRequest(`That is a short link, which hides the place. ${g.SHORT_LINK_HINT}`); at = g.parseLocation(location); if (!at) throw badRequest(`Could not find the place in that. ${g.SHORT_LINK_HINT}`); }
+  await exec(`UPDATE school_workshops SET lat = $2, lng = $3 WHERE id = $1`, [id, at?.lat ?? null, at?.lng ?? null]);
+}
 async function checkRefs(orgId: string, b: z.infer<typeof wsBody>) {
   if (b.partner_id && !(await queryOne(`SELECT 1 AS x FROM demo_partners WHERE id = $1 AND org_id = $2`, [b.partner_id, orgId]))) throw notFound('School');
   if (b.trainer_id && !(await queryOne(`SELECT 1 AS x FROM users WHERE id = $1 AND org_id = $2 AND status = 'active'`, [b.trainer_id, orgId]))) throw badRequest('Unknown trainer.');
@@ -129,6 +137,9 @@ workshopsRouter.post('/', manage, wrap(async (req, res) => {
     [id, orgId, b.partner_id ?? null, phone, b.contact_name ?? null, b.school_name, b.classes ?? null, b.students_est ?? null, b.workshop_date ?? null, b.trainer_id ?? null, status, b.notes ?? null, req.user!.id]);
   if (phone && b.partner_id) await exec(`UPDATE wa_contacts SET partner_id = COALESCE(partner_id, $3) WHERE org_id = $1 AND phone = $2`, [orgId, phone, b.partner_id]);
   if (b.trainer_travel != null) await exec(`UPDATE school_workshops SET trainer_travel_paise = $2 WHERE id = $1`, [id, Math.round(b.trainer_travel * 100)]);
+  await setPlace(id, b.location);
+  // Phase 55: a workshop moves the school along the sales pipeline
+  if (b.partner_id) await (await import('./schoolpipeline.js')).advanceStage(orgId, b.partner_id, 'workshop');
   await audit({ orgId, actor: req.user, action: 'workshop.created', entityType: 'school_workshop', entityId: id, next: { school: b.school_name, date: b.workshop_date ?? null }, req });
   ok(res, shape(await own(orgId, id)), undefined, 201);
 }));
@@ -140,6 +151,8 @@ workshopsRouter.put('/:id', manage, wrap(async (req, res) => {
   await checkDay(orgId, date, status, id, b.force, b.trainer_id === undefined ? w.trainer_id : b.trainer_id);
   await exec(`UPDATE school_workshops SET school_name = $3, partner_id = $4, phone = $5, contact_name = $6, classes = $7, students_est = $8, workshop_date = $9, trainer_id = $10, status = $11, notes = $12 WHERE id = $1 AND org_id = $2`,
     [id, orgId, b.school_name, b.partner_id ?? null, phone, b.contact_name ?? null, b.classes ?? null, b.students_est ?? null, date, b.trainer_id ?? null, status, b.notes ?? null]);
+  await setPlace(id, b.location);
+  if (b.partner_id && status !== 'cancelled') await (await import('./schoolpipeline.js')).advanceStage(orgId, b.partner_id, 'workshop');
   if (b.trainer_travel !== undefined) await exec(`UPDATE school_workshops SET trainer_travel_paise = $2 WHERE id = $1`, [id, b.trainer_travel == null ? null : Math.round(b.trainer_travel * 100)]);
   if (status === 'cancelled' && w.provider_link_id && w.pay_status === 'link_sent') { await getPaymentProvider().cancelLink(w.provider_link_id); await exec(`UPDATE school_workshops SET pay_status = 'expired' WHERE id = $1`, [id]); }
   await audit({ orgId, actor: req.user, action: 'workshop.updated', entityType: 'school_workshop', entityId: id, previous: { status: w.status, date: w.workshop_date }, next: { status, date }, req });

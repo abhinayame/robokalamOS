@@ -23,7 +23,7 @@ const uri = (mime: string, data: Buffer) => `data:${mime};base64,${data.toString
 /** A learner the caller may see (own, a child, or staff in scope). 404 otherwise, so nothing reveals who exists. */
 async function visible(req: Request, learnerId: string) {
   const p = new Params(); const sc = learnerScope(req.user!, p, 'l');
-  const l = await queryOne(`SELECT l.id, l.full_name FROM learners l WHERE l.id = ${p.add(learnerId)} AND l.org_id = ${p.add(orgIdOf(req))} AND l.deleted_at IS NULL ${sc ? `AND ${sc}` : ''}`, p.values);
+  const l = await queryOne(`SELECT l.id, l.full_name, l.photo_consent FROM learners l WHERE l.id = ${p.add(learnerId)} AND l.org_id = ${p.add(orgIdOf(req))} AND l.deleted_at IS NULL ${sc ? `AND ${sc}` : ''}`, p.values);
   if (!l) throw notFound('Card');
   return l;
 }
@@ -64,7 +64,8 @@ router.get('/cards/:kind/:id.png', limit('share card', 60), wrap(async (req, res
     const it = await queryOne(`SELECT i.learner_id, i.title, i.description, i.status FROM portfolio_items i WHERE i.id = $1 AND i.org_id = $2 AND i.deleted_at IS NULL`, [id, orgId]);
     if (!it) throw notFound('Card'); const l = await visible(req, it.learner_id);
     if (it.status !== 'published') throw conflict('A teacher has to approve a project before it can be shared.', 'NOT_PUBLISHED');
-    const f = await withBytes(await queryOne(`SELECT data, storage_key, mime_type FROM files WHERE owner_type = 'portfolio' AND owner_id = $1 AND deleted_at IS NULL AND mime_type LIKE 'image/%' ORDER BY created_at LIMIT 1`, [id]));
+    // Phase 55: a photo goes on a share card only when the family said yes to photos
+    const f = l.photo_consent !== 'yes' ? null : await withBytes(await queryOne(`SELECT data, storage_key, mime_type FROM files WHERE owner_type = 'portfolio' AND owner_id = $1 AND deleted_at IS NULL AND mime_type LIKE 'image/%' ORDER BY created_at LIMIT 1`, [id]));
     card = { ...base, kind, who: display(l.full_name, q.name), headline: 'Look what I built!', title: it.title, sub: it.description ?? undefined, glyph: 'star', badgeKey: it.title, pictureDataUri: f ? uri(f.mime_type, f.data) : null };
   }
   const png = new Resvg(cardSvg(card), { font: { loadSystemFonts: false, fontFiles: fonts, defaultFontFamily: 'DejaVu Sans' }, fitTo: { mode: 'original' } }).render().asPng();

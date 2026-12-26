@@ -20,7 +20,7 @@ router.use(requireOrg);
  */
 router.post('/',
   limit('upload', 40),
-  requireAnyPerm('classroom:manage', 'classroom:interact', 'lms:learn'),
+  requireAnyPerm('classroom:manage', 'classroom:interact', 'lms:learn', 'expense:manage'),   // Phase 55: expense receipts
   express.raw({ type: () => true, limit: `${env.UPLOAD_MAX_MB}mb` }),
   wrap(async (req, res) => {
     const name = sanitizeName(String(req.query.name ?? ''));
@@ -88,6 +88,10 @@ async function canRead(req: Request, f: { uploader_user_id: string; owner_type: 
     const p = new Params(); const sc = learnerScope(req.user!, p, 'l');
     if (!(await queryOne(`SELECT 1 FROM learners l WHERE l.id = ${p.add(it.learner_id)} AND l.org_id = ${p.add(orgIdOf(req))} ${sc ? `AND ${sc}` : ''}`, p.values))) return false;
     return it.status === 'published' || req.user!.isSuperAdmin || req.user!.permissions.has('portfolio:review') || (req.user!.roles.includes('learner') && req.user!.access.ownLearnerIds.includes(it.learner_id));
+  }
+  if (f.owner_type === 'expense') {   // Phase 55: expense receipts, for those who see the expenses
+    if (!(req.user!.isSuperAdmin || req.user!.permissions.has('expense:manage') || req.user!.permissions.has('ops:read'))) return false;
+    return !!(await queryOne(`SELECT 1 AS x FROM org_expenses WHERE id = $1 AND org_id = $2`, [f.owner_id, orgIdOf(req)]));
   }
   if (f.owner_type === 'lms_lesson' || f.owner_type === 'lms_submission') {
     const u = req.user!; const orgId = orgIdOf(req);

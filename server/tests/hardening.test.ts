@@ -113,6 +113,11 @@ describe('every route says who may call it', () => {
     'modules/polls/routes.ts': 'every route opens the batch through openRoom (404 outside scope); creating and closing need assertManage, voting needs the learner role in that batch',
     'modules/push/routes.ts': 'each person manages only their own devices; endpoints must be real browser push services',
     'modules/system/selftest.ts': 'each handler is behind the system:test permission (spread as a gate) and a 10/min limit',
+    'modules/auth/mfa.ts': 'two-step sign-in (Phase 55): /verify and /setup need the signed 10-minute pass from a correct password (tied to the password hash), wrong codes count to the lock-out; the rest act only on the signed-in person\'s own account (authenticate); the admin router is gated by org:manage',
+    'modules/ops/schoolpipeline.ts: GET /sign/:token': 'public by design (Phase 55): random 32-byte signing link (only its hash is stored, 30-day expiry); shows that one programme\'s terms and a masked contact',
+    'modules/ops/schoolpipeline.ts: POST /sign/:token/code': 'public by design: the signing link; 3 codes per 15 minutes, sent only to the school contact on file',
+    'modules/ops/schoolpipeline.ts: POST /sign/:token': 'public by design: the signing link plus the one-time code sent to the school (5 tries, 10 minutes) and the exact terms fingerprint',
+    'modules/ops/schoolpipeline.ts: GET /sign/:token/pdf': 'public by design: the signing link; the signed copy of that one programme, only once signed',
     'modules/organizations/routes.ts: GET /current': 'returns only the caller\'s own organization',
   };
   it('each route file applies requirePerm / requireAnyPerm / requireSuperAdmin to every handler (or is on the reviewed allow-list)', () => {

@@ -148,3 +148,21 @@ export function prune(dir: string, keep: number) {
   const files = fs.readdirSync(dir).filter((f) => /^robokalam-.*\.sql\.gz(\.enc)?$/.test(f)).map((f) => ({ f, t: fs.statSync(`${dir}/${f}`).mtimeMs })).sort((a, b) => b.t - a.t);
   const old = files.slice(keep); old.forEach((o) => fs.unlinkSync(`${dir}/${o.f}`)); return old.map((o) => o.f);
 }
+
+/** Phase 55 (restore check): make sure a scratch database exists (when the user may create it), and empty it afterwards. */
+export async function ensureDatabase(database: string) {
+  if (!/^[A-Za-z0-9_]{1,64}$/.test(database)) throw new Error('Bad database name.');
+  const c = await mysqlP.createConnection({ ...baseOptions(dbConfig.database) });
+  try { await c.query(`CREATE DATABASE IF NOT EXISTS ${q(database)} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`); } catch { /* no right to create: it must already exist */ } finally { await c.end(); }
+}
+export async function emptyDatabase(database: string) {
+  if (database === dbConfig.database) throw new Error('Refusing to empty the app\'s own database.');
+  const c = await mysqlP.createConnection({ ...baseOptions(database) });
+  try {
+    const [rows] = await c.query(`SELECT TABLE_NAME AS t, TABLE_TYPE AS k FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()`) as [any[], unknown];
+    await c.query('SET FOREIGN_KEY_CHECKS = 0');
+    for (const r of rows) await c.query(`DROP ${r.k === 'VIEW' ? 'VIEW' : 'TABLE'} IF EXISTS ${q(r.t)}`);
+    await c.query('SET FOREIGN_KEY_CHECKS = 1');
+    return rows.length;
+  } finally { await c.end(); }
+}

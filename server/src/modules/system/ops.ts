@@ -52,6 +52,7 @@ export async function evaluate(): Promise<RuleResult[]> {
   // Phase 54: the database backup the app makes itself, and Razorpay's webhook
   const bk = await (await import('./dbbackup.js')).backupStatus();
   const bkAge = bk.last_ok ? bk.last_ok.age_min : null;
+  const rc = await (await import('./dbbackup.js')).restoreCheckStatus();   // Phase 55: the monthly restore check (only when it is set up)
   const rzp = await queryOne(`SELECT (SELECT COUNT(*) FROM webhook_events WHERE provider = 'razorpay' AND received_at > DATE_SUB(NOW(3), INTERVAL 14 DAY)) AS hooks,
       (SELECT COUNT(*) FROM payment_links WHERE created_at > DATE_SUB(NOW(3), INTERVAL 14 DAY)) + (SELECT COUNT(*) FROM school_workshops WHERE quote_sent_at > DATE_SUB(NOW(3), INTERVAL 14 DAY))
       + (SELECT COUNT(*) FROM partner_invoices WHERE pay_url IS NOT NULL AND created_at > DATE_SUB(NOW(3), INTERVAL 14 DAY)) AS links`);
@@ -68,6 +69,9 @@ export async function evaluate(): Promise<RuleResult[]> {
     { rule: 'backup_failed', firing: bk.last?.status === 'failed', value: bk.last?.status === 'failed' ? 1 : 0, detail: bk.last?.status === 'failed' ? `The last database backup failed: ${bk.last.error ?? 'unknown error'}` : 'The last database backup worked.' },
     { rule: 'backup_unreadable', firing: bk.last_ok?.verify_status === 'failed', value: bk.last_ok?.verify_status === 'failed' ? 1 : 0, detail: bk.last_ok?.verify_status === 'failed' ? `The newest backup could not be read back: ${bk.last_ok.verify_note ?? ''}` : 'The newest backup reads back in full.' },
     { rule: 'razorpay_webhook_silent', firing: links >= 3 && hooks === 0, value: links, detail: `${links} Razorpay payment links were made in the last 14 days but no Razorpay webhook has arrived, so payments cannot be marked paid. Check the webhook address and secret in Razorpay.` },
+    { rule: 'restore_check_failed', firing: rc.configured && rc.last?.status === 'failed', value: rc.last?.status === 'failed' ? 1 : 0, detail: rc.last?.status === 'failed' ? `The last restore check failed: ${rc.last.error ?? 'unknown error'}` : 'The last restore check worked.' },
+    { rule: 'restore_check_overdue', firing: rc.configured && bk.last_ok != null && (rc.last_ok_age_days ?? 999) > 35 && (rc.last?.age_days ?? 999) > 1, value: rc.last_ok_age_days ?? -1,
+      detail: rc.last_ok_age_days == null ? 'No restore check has succeeded yet.' : `The last successful restore check was ${rc.last_ok_age_days} days ago.` },
     { rule: 'worker_stopped', firing: stale.length > 0, value: stale.length, detail: stale.length ? `No heartbeat for over 15 minutes from: ${stale.map((s) => s.name).join(', ')}.` : 'All workers reported in the last 15 minutes.' },
   ];
 }

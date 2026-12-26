@@ -105,9 +105,9 @@ const envelope = (company: string, body: string) => `<?xml version="1.0" encodin
 
 accounts.get('/export', read, wrap(async (req, res) => {
   const orgId = orgIdOf(req);
-  const b = parse(z.object({ kind: z.enum(['receipts', 'partner_invoices', 'payroll', 'gst_sales']), format: z.enum(['tally', 'zoho']), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.query);
+  const b = parse(z.object({ kind: z.enum(['receipts', 'partner_invoices', 'payroll', 'gst_sales', 'expenses']), format: z.enum(['tally', 'zoho']), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.query);
   if (b.from > b.to) throw badRequest('"From" must be before "to".');
-  const o = await queryOne(`SELECT name, timezone, gst_legal_name, tally_sales_ledger, ${LEDGERS.join(', ')} FROM organizations WHERE id = $1`, [orgId]); const tz = o?.timezone || 'Asia/Kolkata';
+  const o = await queryOne(`SELECT name, timezone, gst_legal_name, tally_sales_ledger, acct_expense_ledger, ${LEDGERS.join(', ')} FROM organizations WHERE id = $1`, [orgId]); const tz = o?.timezone || 'Asia/Kolkata';
   const from = zonedToUtc(b.from, '00:00', tz); const to = zonedToUtc(new Date(new Date(`${b.to}T00:00:00Z`).getTime() + 86_400_000).toISOString().slice(0, 10), '00:00', tz);
   const localDate = (d: unknown) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(String(d)));
   let body = ''; let rows = 0;
@@ -140,6 +140,17 @@ accounts.get('/export', read, wrap(async (req, res) => {
       ? envelope(o!.name, inv.map((i) => voucher('Sales', i.issued_on, i.invoice_no, `${i.title} · ${i.period_label} · ${i.students} students`, [{ ledger: i.school, amount: Number(i.amount_paise) / 100, debit: true }, { ledger: o!.acct_partner_ledger, amount: Number(i.amount_paise) / 100, debit: false }])).join(''))
       : csv(['Invoice Date', 'Invoice Number', 'Customer Name', 'Due Date', 'Item Name', 'Item Desc', 'Quantity', 'Item Price', 'Account', 'Invoice Status'],
         inv.map((i) => [ymd(i.issued_on), i.invoice_no, i.school, ymd(i.due_date), i.title, i.period_label, i.students || 1, ((Number(i.amount_paise) / (i.students || 1)) / 100).toFixed(2), o!.acct_partner_ledger, i.status === 'paid' ? 'Closed' : 'Open']));
+  } else if (b.kind === 'expenses') {
+    // Phase 55: expenses entered in Operations → Expenses (Payment vouchers: the expense ledger, or one per category, against cash or bank)
+    const ex = await query(`SELECT e.id, e.category, e.amount_paise, e.spent_on, e.paid_from, e.vendor, e.note, b.name AS branch FROM org_expenses e LEFT JOIN branches b ON b.id = e.branch_id
+       WHERE e.org_id = $1 AND e.deleted_at IS NULL AND e.spent_on >= $2 AND e.spent_on <= $3 ORDER BY e.spent_on, e.created_at`, [orgId, b.from, b.to]);
+    rows = ex.length;
+    const led = (c: string) => o!.acct_expense_ledger || `${c[0]!.toUpperCase()}${c.slice(1)} expenses`;
+    const what = (e: any) => [e.vendor, e.note, e.branch ? `Branch: ${e.branch}` : null].filter(Boolean).join(' · ') || e.category;
+    body = b.format === 'tally'
+      ? envelope(o!.name, ex.map((e, k) => voucher('Payment', ymd(e.spent_on), `EXP-${ymd(e.spent_on).replace(/-/g, '')}-${k + 1}`, what(e), [{ ledger: led(e.category), amount: Number(e.amount_paise) / 100, debit: true }, { ledger: e.paid_from === 'cash' ? o!.acct_cash_ledger : o!.acct_bank_ledger, amount: Number(e.amount_paise) / 100, debit: false }])).join(''))
+      : csv(['Expense Date', 'Expense Account', 'Amount', 'Paid Through', 'Vendor', 'Reference#', 'Description'],
+        ex.map((e, k) => [ymd(e.spent_on), led(e.category), (Number(e.amount_paise) / 100).toFixed(2), e.paid_from === 'cash' ? o!.acct_cash_ledger : o!.acct_bank_ledger, e.vendor ?? '', `EXP-${k + 1}`, what(e)]));
   } else {
     const lines = await query(`SELECT l.total_paise, l.paid_reference, r.month, r.paid_at, u.full_name FROM payroll_lines l JOIN payroll_runs r ON r.id = l.run_id JOIN users u ON u.id = l.teacher_user_id
        WHERE r.org_id = $1 AND r.status = 'paid' AND r.paid_at >= $2 AND r.paid_at < $3 AND l.total_paise > 0 ORDER BY r.paid_at, u.full_name`, [orgId, from, to]);

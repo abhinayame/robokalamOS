@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { db as dbConfig, env } from '../../config/env.js';
 import { exec, query, queryOne } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
-import { backup, verify } from '../../lib/dump.js';
+import { backup, emptyDatabase, ensureDatabase, restore, verify } from '../../lib/dump.js';
 import { conflict } from '../../lib/errors.js';
 import { ok, parse, wrap } from '../../lib/http.js';
 import { logger } from '../../lib/logger.js';
@@ -109,16 +109,71 @@ export async function backupTick(now = new Date()) {
   if (await queryOne(`SELECT id FROM db_backups WHERE kind = 'auto' AND started_at >= $1 AND (status IN ('ok','running') OR started_at > DATE_SUB(NOW(3), INTERVAL 1 HOUR))`, [dayStartUtc])) return null;
   return runBackup('auto');
 }
+// ------------------------------------------------------------------ Phase 55: monthly restore check
+/**
+ * Proves the backups can be restored, not only read: the newest good backup is restored in full into RESTORE_CHECK_DATABASE (a scratch
+ * database, emptied first), every table's row count is compared with the backup's, and the scratch database is emptied again. It runs
+ * by itself when the last check is 30 days old (inside the backup worker), or from Platform → Health. The app's own database is never touched.
+ */
+export const restoreCheckDb = () => env.RESTORE_CHECK_DATABASE?.trim() || null;
+export async function runRestoreCheck(kind: 'auto' | 'manual' = 'auto') {
+  const target = restoreCheckDb();
+  if (!target) return { skipped: true, reason: 'RESTORE_CHECK_DATABASE is not set.' } as const;
+  if (target === dbConfig.database) return { skipped: true, reason: 'RESTORE_CHECK_DATABASE must be a separate scratch database, not the app\'s own.' } as const;
+  if (await queryOne(`SELECT id FROM db_restore_checks WHERE status = 'running' AND started_at > DATE_SUB(NOW(3), INTERVAL 3 HOUR)`)) return null;
+  const b = await queryOne(`SELECT id, local_path, rows_count, tables_count FROM db_backups WHERE status = 'ok' AND pruned_at IS NULL AND local_path IS NOT NULL ORDER BY id DESC LIMIT 1`);
+  const id = crypto.randomUUID();
+  await exec(`INSERT INTO db_restore_checks (id, backup_id, kind, status) VALUES ($1,$2,$3,'running')`, [id, b ? String(b.id) : null, kind]);
+  const finish = async (status: 'ok' | 'failed', extra: { tables?: number; rows?: number; error?: string }) => {
+    await exec(`UPDATE db_restore_checks SET status = $2, tables_count = $3, rows_count = $4, error = $5, finished_at = NOW(3) WHERE id = $1`, [id, status, extra.tables ?? null, extra.rows ?? null, extra.error?.slice(0, 500) ?? null]);
+    if (status === 'failed') logger.error({ check: id }, `restore check failed: ${extra.error}`);
+    return { id, status, ...extra };
+  };
+  const pass = passphrase();
+  if (!b || !b.local_path || !fs.existsSync(b.local_path)) return finish('failed', { error: 'No backup file on this server to restore (make a backup first).' });
+  if (!pass) return finish('failed', { error: 'BACKUP_PASSPHRASE is not set, so the backup cannot be opened.' });
+  try {
+    await ensureDatabase(target);
+    await emptyDatabase(target);
+    const r = await restore(b.local_path, { database: target, passphrase: pass, wipe: true });
+    return await finish('ok', { tables: r.tables, rows: r.rows });
+  } catch (e: any) {
+    return await finish('failed', { error: String(e?.message ?? e) });
+  } finally {
+    await emptyDatabase(target).catch((e) => logger.warn({ err: e }, 'could not empty the restore-check database'));
+  }
+}
+export async function restoreCheckStatus() {
+  const last = await queryOne(`SELECT id, backup_id, kind, status, tables_count, rows_count, error, started_at, finished_at, TIMESTAMPDIFF(DAY, started_at, NOW(3)) AS age_days FROM db_restore_checks ORDER BY started_at DESC LIMIT 1`);
+  const lastOk = await queryOne(`SELECT finished_at, TIMESTAMPDIFF(DAY, finished_at, NOW(3)) AS age_days FROM db_restore_checks WHERE status = 'ok' ORDER BY finished_at DESC LIMIT 1`);
+  return { configured: !!restoreCheckDb() && restoreCheckDb() !== dbConfig.database, database: restoreCheckDb(),
+    last: last ? { ...last, tables_count: last.tables_count == null ? null : Number(last.tables_count), rows_count: last.rows_count == null ? null : Number(last.rows_count), age_days: Number(last.age_days) } : null,
+    last_ok_age_days: lastOk ? Number(lastOk.age_days) : null };
+}
+/** Inside the backup tick: a check when none has run for 30 days (and only after today's backup exists). */
+export async function restoreCheckTick() {
+  if (!restoreCheckDb()) return null;
+  const last = await queryOne(`SELECT started_at FROM db_restore_checks WHERE status IN ('ok','running') OR started_at > DATE_SUB(NOW(3), INTERVAL 1 DAY) ORDER BY started_at DESC LIMIT 1`);
+  if (last && new Date(last.started_at).getTime() > Date.now() - 30 * 86_400_000) return null;
+  return runRestoreCheck('auto');
+}
 let timer: NodeJS.Timeout | null = null;
 export function startBackupWorker() {
   if (env.BACKUP_WORKER !== 'true' || timer) return;
-  timer = setInterval(() => { void backupTick().catch((e) => logger.error({ err: e }, 'backup tick failed')); }, 10 * 60_000); timer.unref?.();
+  timer = setInterval(() => { void backupTick().then(() => restoreCheckTick()).catch((e) => logger.error({ err: e }, 'backup tick failed')); }, 10 * 60_000); timer.unref?.();
 }
 export function stopBackupWorker() { if (timer) clearInterval(timer); timer = null; }
 
 // ------------------------------------------------------------------ Platform → Health → Database backups (super admin; mounted under opsRouter)
 export const dbBackupRouter = Router();
-dbBackupRouter.get('/', requireSuperAdmin, wrap(async (_req, res) => ok(res, await backupStatus())));
+dbBackupRouter.get('/', requireSuperAdmin, wrap(async (_req, res) => ok(res, { ...(await backupStatus()), restore_check: await restoreCheckStatus() })));
+dbBackupRouter.post('/restore-check', requireSuperAdmin, wrap(async (req, res) => {
+  const r = await runRestoreCheck('manual');
+  if (!r) throw conflict('A restore check is already running. Try again later.', 'RUNNING');
+  if ('skipped' in r) throw conflict(r.reason, 'NOT_CONFIGURED');
+  await audit({ orgId: null, actor: req.user, action: 'platform.restore_check', entityType: 'db_restore_check', entityId: r.id, next: { status: r.status }, req });
+  ok(res, { ...r, restore_check: await restoreCheckStatus() });
+}));
 dbBackupRouter.put('/settings', requireSuperAdmin, wrap(async (req, res) => {
   const b = parse(z.object({ enabled: z.boolean(), hour: z.number().int().min(0).max(23), keep_days: z.number().int().min(3).max(365) }), req.body);
   await exec(`UPDATE saas_settings SET backup_enabled = $1, backup_hour = $2, backup_keep_days = $3 WHERE id = 1`, [b.enabled ? 1 : 0, b.hour, b.keep_days]);
