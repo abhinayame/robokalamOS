@@ -23,6 +23,7 @@ import { startDeliveryWorker, stopDeliveryWorker } from './modules/engage/develo
 import { startReportWorker, stopReportWorker } from './modules/engage/reports.js';
 import { startBillingWorker, stopBillingWorker } from './modules/billing/index.js';
 import { startOpsMonitor, stopOpsMonitor } from './modules/system/ops.js';
+import { startBackupWorker, stopBackupWorker } from './modules/system/dbbackup.js';
 
 import { startBirthdayWorker, stopBirthdayWorker } from './modules/family/birthdays.js';
 
@@ -51,6 +52,7 @@ async function main() {
   startReportWorker();                   // Phase 43: scheduled reports
   startBillingWorker();                  // Phase 44: usage history
   startOpsMonitor();                     // Phase 44: alert rules
+  startBackupWorker();                   // Phase 54: daily database backup
   startReminders();
   startDemoFunnelWorker();
   startBirthdayWorker();                 // Phase 48: birthday wishes (only schools that turned them on)
@@ -67,7 +69,7 @@ async function main() {
     stopCampaignSender(); stopRateSync(); stopOutreachWorker();
     stopWorkflowWorker();
     stopDeliveryWorker();
-    stopReportWorker(); stopBillingWorker(); stopOpsMonitor();
+    stopReportWorker(); stopBillingWorker(); stopOpsMonitor(); stopBackupWorker();
     stopReminders(); stopDemoFunnelWorker();
     stopEmailWorker();
     stopPushWorker();
