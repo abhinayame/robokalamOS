@@ -33,8 +33,18 @@ export async function leaveDays(orgId: string, emp: { week_offs: string }, from:
 }
 
 // ------------------------------------------------------------------ attendance month view
-export interface DayView { date: string; status: 'present' | 'wfh' | 'leave' | 'half_leave' | 'holiday' | 'weekoff' | 'absent' | 'upcoming' | 'untracked'; late: boolean;
-  first_in: string | null; last_out: string | null; minutes: number; sessions: number; leave_type: string | null; holiday: string | null; open: boolean }
+export interface DayView { date: string; status: 'present' | 'wfh' | 'leave' | 'half_leave' | 'half_day' | 'holiday' | 'weekoff' | 'absent' | 'upcoming' | 'untracked'; late: boolean;
+  first_in: string | null; last_out: string | null; minutes: number; sessions: number; leave_type: string | null; holiday: string | null; open: boolean;
+  /** set when HR chose this day's status on the attendance calendar (it wins over check-ins, leave and holidays) */
+  mark: DayMark | null; mark_note: string | null }
+
+/** What HR can set for a day, and the status each one shows as everywhere else (dashboards, exports, payroll). */
+export const DAY_MARKS = ['present', 'absent', 'half_day', 'early_leave', 'permission', 'on_duty', 'wfh', 'paid_holiday', 'week_off', 'paid_leave', 'unpaid_leave'] as const;
+export type DayMark = typeof DAY_MARKS[number];
+const MARK_STATUS: Record<DayMark, DayView['status']> = {
+  present: 'present', early_leave: 'present', permission: 'present', on_duty: 'present', wfh: 'wfh', absent: 'absent', half_day: 'half_day',
+  paid_holiday: 'holiday', week_off: 'weekoff', paid_leave: 'leave', unpaid_leave: 'leave',
+};
 
 export async function monthView(orgId: string, emp: any, month: string, tz: string, todayYmd: string, db?: Db) {
   const days = monthDays(month); const from = days[0]!; const to = days[days.length - 1]!;
@@ -53,11 +63,13 @@ export async function monthView(orgId: string, emp: any, month: string, tz: stri
   const joined = emp.join_date ? String(emp.join_date instanceof Date ? emp.join_date.toISOString().slice(0, 10) : emp.join_date).slice(0, 10) : null;
   // Days before the person was added to HRMS SJ have no check-ins to go by: they are shown as "before HRMS" and never counted as absent.
   const trackedFrom = emp.created_at ? new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(emp.created_at)) : null;
+  const marks = new Map((await query(`SELECT DATE_FORMAT(work_date, '%Y-%m-%d') AS d, mark, note FROM hr_day_marks WHERE org_id = $1 AND user_id = $2 AND work_date BETWEEN $3 AND $4`,
+    [orgId, emp.user_id, from, to], db)).map((m: any) => [m.d, m]));
   const out: DayView[] = [];
   for (const d of days) {
     const ss = sessions.filter((s: any) => s.d === d);
     const lv = leaves.find((l: any) => d >= l.f && d <= l.t);
-    const v: DayView = { date: d, status: 'absent', late: false, first_in: null, last_out: null, minutes: 0, sessions: ss.length, leave_type: lv?.leave_type ?? null, holiday: hols.get(d) ?? null, open: false };
+    const v: DayView = { date: d, status: 'absent', late: false, first_in: null, last_out: null, minutes: 0, sessions: ss.length, leave_type: lv?.leave_type ?? null, holiday: hols.get(d) ?? null, open: false, mark: null, mark_note: null };
     if (ss.length) {
       v.first_in = localHM(ss[0].check_in_at, tz); const outs = ss.filter((s: any) => s.check_out_at); v.last_out = outs.length ? localHM(outs[outs.length - 1].check_out_at, tz) : null;
       v.minutes = ss.reduce((a: number, s: any) => a + Number(s.minutes ?? 0), 0); v.open = ss.some((s: any) => !s.check_out_at);
@@ -70,6 +82,13 @@ export async function monthView(orgId: string, emp: any, month: string, tz: stri
     else if (offs.has(weekday(d), d)) v.status = 'weekoff';
     else if (d > todayYmd || (joined && d < joined)) v.status = 'upcoming';
     else if (trackedFrom && d < trackedFrom) v.status = 'untracked';
+    const m = marks.get(d);
+    if (m && (DAY_MARKS as readonly string[]).includes(m.mark)) {
+      const mk = m.mark as DayMark; v.mark = mk; v.mark_note = m.note ?? null; v.status = MARK_STATUS[mk];
+      if (v.status !== 'present') v.late = false;
+      v.leave_type = mk === 'unpaid_leave' ? 'unpaid' : mk === 'paid_leave' ? (lv && lv.leave_type !== 'unpaid' ? lv.leave_type : null) : null;
+      if (mk === 'paid_holiday' && !v.holiday) v.holiday = 'Paid holiday';
+    }
     out.push(v);
   }
   const working = out.filter((x) => !hols.has(x.date) && !offs.has(weekday(x.date), x.date) && !(joined && x.date < joined));
@@ -77,7 +96,8 @@ export async function monthView(orgId: string, emp: any, month: string, tz: stri
     working_days: working.length,
     present: out.filter((x) => x.status === 'present').length, wfh: out.filter((x) => x.status === 'wfh').length,
     leave: out.filter((x) => x.status === 'leave').length + out.filter((x) => x.status === 'half_leave').length * 0.5 + out.filter((x) => x.sessions && x.leave_type).length * 0.5,
-    absent: out.filter((x) => x.status === 'absent').length, late: out.filter((x) => x.late).length,
+    absent: out.filter((x) => x.status === 'absent').length, half_day: out.filter((x) => x.status === 'half_day').length, late: out.filter((x) => x.late).length,
+    early_leave: out.filter((x) => x.mark === 'early_leave' || x.mark === 'permission').length, marked: out.filter((x) => x.mark).length,
     minutes: out.reduce((a, x) => a + x.minutes, 0), upcoming: working.filter((x) => x.status === 'upcoming').length, untracked: working.filter((x) => x.status === 'untracked').length,
   };
   return { days: out, totals };
@@ -88,6 +108,13 @@ export async function payDays(orgId: string, emp: any, month: string, tz: string
   const { days, totals } = await monthView(orgId, emp, month, tz, todayYmd, db);
   let present = 0; let paidLeave = 0; let lop = 0; let untracked = 0; let upcoming = totals.upcoming;
   for (const d of days) {
+    if (d.mark) {      // HR's choice for the day decides its pay
+      if (['present', 'early_leave', 'permission', 'on_duty', 'wfh'].includes(d.mark)) present += 1;
+      else if (d.mark === 'half_day') { present += 0.5; lop += 0.5; }
+      else if (d.mark === 'absent' || d.mark === 'unpaid_leave') lop += 1;
+      else if (d.mark === 'paid_leave') paidLeave += 1;
+      continue;
+    }
     if (d.status === 'holiday' || d.status === 'weekoff' || d.status === 'upcoming') continue;
     if (d.status === 'untracked') { present += 1; untracked += 1; continue; }        // before HRMS SJ: paid as worked
     if (d.status === 'absent' && d.date === todayYmd) { upcoming += 1; continue; }      // today is not over yet

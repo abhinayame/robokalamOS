@@ -82,6 +82,7 @@ import Alerts from './pages/Alerts';
 import { ExpensesProfit, FranchisePage, SchoolPipeline, SignPage } from './pages/growthPages';
 import { HrmsHome, MyAnnouncements, MyAttendance, MyDocuments, MyHr, MyLeave, MyPayslips, MyTasks, Recognition } from './pages/hrms/HrSelf';
 import { HrAnnouncements, HrApprovals, HrAttendance, HrDashboard, HrEmployee, HrEmployees, HrTasks } from './pages/hrms/HrAdmin';
+import { HrAttendanceCalendar } from './pages/hrms/HrAttendanceCalendar';
 import { HrAnalytics, HrPayroll, HrSettings } from './pages/hrms/HrMore';
 import { HrTracking, MyTracking } from './pages/hrms/HrTracking';
 import { HrBeats, HrFieldSetup } from './pages/hrms/HrField';
@@ -217,6 +218,7 @@ export default function App() {
         <Route path="hrms/employees" element={<Guard perm="hr:read"><HrEmployees /></Guard>} />
         <Route path="hrms/employees/:userId" element={<Guard perm="hr:read"><HrEmployee /></Guard>} />
         <Route path="hrms/attendance" element={<Guard perm="hr:read"><HrAttendance /></Guard>} />
+        <Route path="hrms/attendance-calendar" element={<Guard perm="hr:read"><HrAttendanceCalendar /></Guard>} />
         <Route path="hrms/approvals" element={<Guard perm="hr:read"><HrApprovals /></Guard>} />
         <Route path="hrms/tasks" element={<Guard perm="hr:read"><HrTasks /></Guard>} />
         <Route path="hrms/payroll" element={<PayrollGuard><HrPayroll /></PayrollGuard>} />
