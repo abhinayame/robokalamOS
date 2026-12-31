@@ -102,6 +102,17 @@ apiV1.post('/messages/template', limit('api send', 120), apiKey('messages:send')
   if (!r.ok) throw new AppError(r.code === 'OPTED_OUT' ? 409 : r.retriable ? 503 : 400, r.code, r.message);
   ok(res, { sent: true, message_id: r.providerId ?? null, status: 'sent', note: 'Delivery and read statuses arrive later from WhatsApp; subscribe to webhooks or check the inbox.' }, undefined, 202);
 }));
+/** Phase 62: an API campaign: a named, approved template; the campaign keeps its own report in Engage. */
+apiV1.post('/campaigns/:name/send', limit('api send', 120), apiKey('messages:send'), wrap(async (req, res) => {
+  const b = parse(z.object({ phone: z.string().trim().min(8).max(24), values: z.array(z.string().max(1000)).max(20).default([]) }), req.body);
+  const orgId = org(req); const phone = toE164(b.phone); if (!phone) throw badRequest('Send the phone with the country code.');
+  const { sendApiCampaign } = await import('./revamp.js');
+  const r = await sendApiCampaign(orgId, String(req.params.name).slice(0, 60), phone, b.values);
+  if (!r.found) throw notFound('API campaign');
+  if (r.paused) throw new AppError(409, 'PAUSED', 'This API campaign is paused in Engage.');
+  if (!r.result.ok) throw new AppError(r.result.code === 'OPTED_OUT' ? 409 : r.result.retriable ? 503 : 400, r.result.code, r.result.message);
+  ok(res, { sent: true, message_id: r.result.providerId ?? null, status: 'sent', note: 'Delivery and read statuses arrive later from WhatsApp.' }, undefined, 202);
+}));
 const shapeOrder = (o: any) => ({ id: o.id, number: o.number, phone: o.phone, name: o.name, items: j(o.items, []), total: Number(o.total), currency: o.currency, status: o.status, payment_method: o.payment_method, pay_url: o.status === 'awaiting_payment' ? o.pay_url : null, paid_amount: o.paid_amount == null ? null : Number(o.paid_amount), paid_at: o.paid_at, source: o.source, created_at: o.created_at });
 apiV1.get('/orders', apiLimit, apiKey('orders:read'), wrap(async (req, res) => {
   const q = parse(z.object({ status: z.string().max(20).optional(), phone: z.string().max(24).optional(), page: z.coerce.number().int().min(1).default(1) }), req.query);

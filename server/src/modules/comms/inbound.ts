@@ -39,7 +39,9 @@ export async function processInbound(messages: InboundMessage[]) {
   return out;
   async function one(m: InboundMessage) {
     const digits = m.phone.replace(/\D/g, ''); if (digits.length < 10) { out.logged++; return; }
-    const e164 = `+${digits}`; const intent = classify(m.text); const key = `meta-in:${m.providerId}`.slice(0, 190);
+    const e164 = `+${digits}`; let intent = classify(m.text);
+    // Phase 62: the organization's own opt-out / opt-in words (on its own number); STOP / START always keep their meaning
+    if (intent === 'other' && m.orgId && !m.replyId) intent = (await (await import('../engage/revamp.js')).customIntent(m.orgId, m.text)) ?? intent; const key = `meta-in:${m.providerId}`.slice(0, 190);
     const fresh = await tx(async (db) => {
       try { await exec(`INSERT INTO webhook_events (provider, event_key, payload, outcome) VALUES ('meta',$1,$2,'inbound')`, [key, JSON.stringify({ phone: e164.replace(/\d(?=\d{4})/g, '•'), intent })], db); return true; }
       catch (e: any) { if (e?.errno === 1062) { out.duplicate++; return false; } throw e; }
@@ -64,6 +66,7 @@ export async function processInbound(messages: InboundMessage[]) {
         return;
       }
     }
+    const replyTo: (readonly [string, 'stop' | 'start'])[] = [];
     await tx(async (db) => {
       const people = (await who(e164, db)).filter((p) => !m.orgId || p.org_id === m.orgId); const orgs = [...new Set(people.map((p) => p.org_id))];
       const body = m.text.slice(0, 1000);
@@ -72,11 +75,11 @@ export async function processInbound(messages: InboundMessage[]) {
       if (!people.length) { await log(m.orgId ?? null, null, 'unknown_number'); out.logged++; return; }
       if (intent === 'stop') {
         for (const o of orgs) { await exec(`INSERT IGNORE INTO whatsapp_optouts (id, org_id, phone, reason) VALUES ($1,$2,$3,'Replied STOP on WhatsApp')`, [newId(), o, e164], db); await consent(db, o, e164, 'opt_out'); await log(o, null, 'opted_out'); }
-        out.opted_out++; return;
+        out.opted_out++; replyTo.push(...orgs.map((o) => [o, 'stop'] as const)); return;
       }
       if (intent === 'start') {
         for (const o of orgs) { await exec(`DELETE FROM whatsapp_optouts WHERE org_id = $1 AND phone = $2`, [o, e164], db); await consent(db, o, e164, 'opt_in'); await log(o, null, 'opted_in'); }
-        out.opted_in++; return;
+        out.opted_in++; replyTo.push(...orgs.map((o) => [o, 'start'] as const)); return;
       }
       // Only STOP and START apply across schools. Anything else is shown only when exactly one school knows this number, so one school never reads another's conversation.
       if (orgs.length > 1) { await log(null, null, 'ambiguous_school'); out.logged++; return; }
@@ -94,6 +97,11 @@ export async function processInbound(messages: InboundMessage[]) {
         await log(p.org_id, p.learner_id, intent === 'interested' ? 'lead_interested' : 'lead_logged'); out.lead_updates++;
       }
     });
+    // Phase 62: the organization's confirmation reply, when it wrote one (only for its own number, or when one organization knows this number)
+    if (replyTo.length === 1 || m.orgId) {
+      const { keywordReply } = await import('../engage/revamp.js');
+      for (const [o, i] of replyTo.filter(([o]) => !m.orgId || o === m.orgId)) await runWithCtx({ orgId: o, connectionId: m.connectionId ?? undefined }, () => keywordReply(o, e164, i)).catch(() => false);
+    }
   }
 }
 /** Phase 38: every opt-in / opt-out is kept with where it came from. */

@@ -23,7 +23,7 @@ export function ContactsTab() {
 
 function ContactList() {
   const { can } = useAuth(); const manage = can('crm:manage'); const nav = useNavigate(); const toast = useToast();
-  const [f, setF] = useState({ q: '', label: '', list: '', consent: '', page: 1 }); const [q, setQ] = useState('');
+  const [f, setF] = useState(() => ({ q: '', label: new URLSearchParams(window.location.search).get('label') ?? '', list: '', consent: '', page: 1 })); const [q, setQ] = useState('');
   const lists = useFetch(() => api.get('/api/engage/lists').then((r) => r.data as any[]), []);
   const rows = useFetch(() => api.get(`/api/engage/contacts${qs({ ...f, size: 50 })}`), [f.q, f.label, f.list, f.consent, f.page]);
   const [sel, setSel] = useState<string[]>([]); const [adding, setAdding] = useState(false); const [importing, setImporting] = useState(false); const [bulk, setBulk] = useState<'' | 'label' | 'list'>('');

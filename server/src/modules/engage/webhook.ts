@@ -11,6 +11,7 @@ import { open } from './secrets.js';
 import { publish } from './events.js';
 import { applyCampaignStatus } from './campaigns.js';
 import { applyCategoryEvent, applyTemplateEvent } from './templates.js';
+import { recordBilling } from './revamp.js';
 
 /**
  * Phase 38: everything Meta sends about WhatsApp, routed to the organization that owns the number:
@@ -47,6 +48,7 @@ export async function handleMetaBody(body: any, fixed: ConnRow | null) {
       for (const st of Array.isArray(v.statuses) ? v.statuses : []) {
         const err = st?.errors?.[0]; const ts = Number(st?.timestamp);
         out.statuses += await applyStatus(String(st?.id ?? ''), String(st?.status ?? ''), ts > 0 ? new Date(ts * 1000) : null, err ? `${err.code ?? ''} ${err.title ?? err.message ?? ''}`.trim().slice(0, 300) : null);
+        if (st?.pricing) await recordBilling(conn?.org_id ?? null, String(st?.id ?? ''), st).catch((e) => logger.warn({ err: e }, 'billing record failed'));   // Phase 62: usage & spend
       }
       for (const m of parseMetaInbound({ entry: [{ changes: [c] }] })) inbound.push(conn ? { ...m, orgId: conn.org_id, connectionId: conn.id } : m);
     } else if (field === 'message_template_status_update') {
