@@ -92,6 +92,7 @@ import { franchise } from './modules/ops/franchise.js';
 import { hrRoutes } from './modules/hr/routes.js';
 import { deviceRouter } from './modules/hr/places.js';
 import { publicHrLetters } from './modules/hr/letters.js';
+import { trackDeviceRouter } from './modules/hr/tracking.js';
 import { orgAlertsRouter } from './modules/system/orgalerts.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
@@ -179,6 +180,7 @@ export function createApp() {
   app.use('/api/public', publicSign);                  // Phase 55: the school signs its programme online
   app.use('/api/public', publicHrLetters);             // Phase 57: a candidate signs their offer letter (private link + e-mailed code)
   app.use('/api/public', deviceRouter);                // Phase 57: attendance machines post to /api/public/hr-device/punches (the machine key is the credential)
+  app.use('/api/public', trackDeviceRouter);           // Phase 58: the staff app posts location to /api/public/hr-track/pings (the per-phone key is the credential)
   app.use('/api/public', publicAdmission);             // Phase 48: the online admission form and the parent's signed copy
   app.use('/api/public', publicEvents);                // Phase 45: competitions and events: public registration
   app.use('/api/public', publicReview);                // Phase 34: the counted Google review link for current families

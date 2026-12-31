@@ -50,6 +50,8 @@ describe('every route says who may call it', () => {
     'modules/hr/letters.ts: POST /hr-letter/:token/decline': 'public by design: the link holder declines their own offer',
     'modules/hr/letters.ts: GET /hr-letter/:token/pdf': 'public by design: the link holder downloads their own letter',
     'modules/hr/places.ts: POST /hr-device/punches': 'machine-to-machine (Phase 57): the hashed X-Device-Key is the credential, per organization, revocable; rate limited',
+    'modules/hr/tracking.ts: GET /hr-track/status': 'the staff app: the per-phone tracking key is the credential and can only send that person\'s location',
+    'modules/hr/tracking.ts: POST /hr-track/pings': 'the staff app: the per-phone tracking key is the credential and can only send that person\'s location',
     'modules/demo/routes.ts: GET /demo/:slug/slots': 'public by design: only for schools that switched the booking page on; lists open future slots with seats left, no personal data',
     'modules/demo/routes.ts: POST /demo/:slug/book': 'public by design: honeypot, 6/min per IP, 4 per phone per day, slot row lock; never returns anything about people already on file',
     'modules/demo/funnel.ts: POST /demo/:slug/enquire': 'public by design (Phase 24): honeypot, 6/min per IP, 4 per phone per day; only for schools that switched the page on; returns nothing about people on file',
