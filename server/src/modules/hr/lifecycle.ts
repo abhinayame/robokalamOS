@@ -572,7 +572,7 @@ export async function runLifecycleOnce(orgFilter?: string) {
       const by = settleBy(e.ed, s.settle_within_days, hol); if (d < addDays(by, -1)) continue;
       const key = `s${d > by ? 'late' : 'due'}${e.ed}`; if (seen(e, key)) continue;
       await tell(orgId, payers, d > by ? `Final settlement overdue: ${e.full_name}` : `Final settlement due by ${by}: ${e.full_name}`,
-        `The law asks for it within ${s.settle_within_days} working day(s) of the last day (${e.ed}).`, `/hrms/settlement/${e.user_id}`);
+        `Your rule (HR → Probation, notice & exits → Rules) is to pay it within ${s.settle_within_days} working day(s) of the last day (${e.ed}).`, '/hrms/money');
       await exec(`UPDATE hr_settlements SET deadline_alerted = TRUE WHERE org_id = $1 AND user_id = $2`, [orgId, e.user_id]);
       await mark(e, key);
     }

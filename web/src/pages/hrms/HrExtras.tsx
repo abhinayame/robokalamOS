@@ -6,6 +6,7 @@ import { Async, Badge, Empty, Field, Modal, StatusBadge, Tabs, useAction, useFet
 import { fmtDate, fmtDateTime, fmtMoney } from '../../format';
 import { FilePick, HR_RED, HrBand, openHrFile, thisMonth, todayYmd } from './HrSelf';
 import { downloadSampleCsv } from '../../sampleCsv';
+import { ReviewFeedback } from './HrLife';
 
 /** Phase 57: HRMS SJ extras: money (claims, advances, settlement), places, letters, onboarding, reviews, training, hiring, org chart, helpdesk. */
 const red = { background: HR_RED, borderColor: HR_RED };
@@ -422,7 +423,7 @@ export function HrReviews() {
   const c = useFetch(() => api.get('/api/hr/people/reviews/cycles').then((r) => r.data), []); const [cycle, setCycle] = useState('');
   useEffect(() => { if (c.data?.length && !cycle) setCycle(c.data[0].id); }, [c.data]);
   const r = useFetch(() => cycle ? api.get(`/api/hr/people/reviews?cycle_id=${cycle}`).then((x) => x.data) : Promise.resolve([]), [cycle]);
-  const [add, setAdd] = useState(false); const [open, setOpen] = useState<any>(null); const { busy, run } = useAction();
+  const [add, setAdd] = useState(false); const [open, setOpen] = useState<any>(null); const [fb, setFb] = useState<any>(null); const { busy, run } = useAction();
   const cur = c.data?.find((x: any) => x.id === cycle);
   return <>
     <HrBand title="Reviews and goals" sub="Each person sets goals and rates themselves; their reporting manager (or HR) rates them; you meet and agree a final rating. Final ratings replace the activity estimate in Analytics." actions={manage && <button className="btn primary" style={red} onClick={() => setAdd(true)}>Start a review cycle</button>} />
@@ -431,8 +432,9 @@ export function HrReviews() {
         {manage && cur?.status === 'open' && <button className="btn" disabled={busy} onClick={() => { if (window.confirm('Close this cycle? Nobody can change it after.')) void run(() => api.post(`/api/hr/people/reviews/cycles/${cycle}/close`).then(c.reload), 'Closed'); }}>Close cycle</button>}</div>
       <Async q={r}>{(rows: any[]) => <div className="card card-pad"><table className="t"><thead><tr><th>Employee</th><th>Reviewer</th><th>Goals</th><th>Self</th><th>Manager</th><th>Final</th><th>Step</th><th /></tr></thead><tbody>
         {rows.map((x) => <tr key={x.id}><td>{x.full_name}<div className="muted small">{x.department ?? ''}</div></td><td>{x.reviewer_name ?? <span className="muted">HR</span>}</td><td>{x.goals.length}{x.goal_score != null && <span className="muted small"> · {x.goal_score}%</span>}</td>
-          <td><Stars n={x.self_rating} /></td><td><Stars n={x.manager_rating} /></td><td><Stars n={x.final_rating} /></td><td><StatusBadge s={x.status} /></td><td className="right"><button className="btn sm" onClick={() => setOpen(x)}>Open</button></td></tr>)}</tbody></table></div>}</Async>
+          <td><Stars n={x.self_rating} /></td><td><Stars n={x.manager_rating} /></td><td><Stars n={x.final_rating} /></td><td><StatusBadge s={x.status} /></td><td className="right nowrap"><button className="btn sm" onClick={() => setFb(x)}>360°</button> <button className="btn sm" onClick={() => setOpen(x)}>Open</button></td></tr>)}</tbody></table></div>}</Async>
     </div>}</Async>
+    {fb && <ReviewFeedback review={fb} onClose={() => setFb(null)} />}
     {add && <NewCycle onClose={() => setAdd(false)} onDone={() => { setCycle(''); c.reload(); }} />}
     {open && <ReviewModal r={open} asHr onClose={() => setOpen(null)} onDone={() => { r.reload(); c.reload(); }} />}
   </>;
@@ -475,16 +477,17 @@ function ReviewModal({ r, asHr, mine, onClose, onDone }: { r: any; asHr?: boolea
   </Modal>;
 }
 export function MyReviews() {
-  const q = useFetch(() => api.get('/api/hr/people/reviews/mine').then((r) => r.data), []); const [open, setOpen] = useState<any>(null);
+  const q = useFetch(() => api.get('/api/hr/people/reviews/mine').then((r) => r.data), []); const [open, setOpen] = useState<any>(null); const [fb, setFb] = useState<{ r: any; self: boolean } | null>(null);
   return <>
     <HrBand title="My reviews" sub="Your goals and reviews, and the reviews you do for your team." />
     <Async q={q}>{(d: any) => <div className="stack">
       <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Mine</h3><table className="t"><thead><tr><th>Cycle</th><th>Goals</th><th>Self</th><th>Manager</th><th>Final</th><th>Step</th><th /></tr></thead><tbody>
-        {d.mine.map((x: any) => <tr key={x.id}><td>{x.cycle_name}</td><td>{x.goals.length}{x.goal_score != null && ` · ${x.goal_score}%`}</td><td><Stars n={x.self_rating} /></td><td><Stars n={x.manager_rating} /></td><td><Stars n={x.final_rating} /></td><td><StatusBadge s={x.status} /></td><td className="right"><button className="btn sm" onClick={() => setOpen({ r: x, mine: true })}>Open</button></td></tr>)}
+        {d.mine.map((x: any) => <tr key={x.id}><td>{x.cycle_name}</td><td>{x.goals.length}{x.goal_score != null && ` · ${x.goal_score}%`}</td><td><Stars n={x.self_rating} /></td><td><Stars n={x.manager_rating} /></td><td><Stars n={x.final_rating} /></td><td><StatusBadge s={x.status} /></td><td className="right nowrap">{x.cycle_status !== 'closed' && <button className="btn sm" onClick={() => setFb({ r: { ...x, full_name: 'you' }, self: true })}>Ask peers</button>} <button className="btn sm" onClick={() => setOpen({ r: x, mine: true })}>Open</button></td></tr>)}
         {!d.mine.length && <tr><td colSpan={7} className="muted">No reviews yet.</td></tr>}</tbody></table></div>
-      {d.to_review.length > 0 && <div className="card card-pad"><h3 style={{ marginTop: 0 }}>To review (my team)</h3><table className="t"><tbody>{d.to_review.map((x: any) => <tr key={x.id}><td>{x.full_name}</td><td>{x.cycle_name}</td><td><StatusBadge s={x.status} /></td><td className="right"><button className="btn sm" onClick={() => setOpen({ r: x, mine: false })}>Open</button></td></tr>)}</tbody></table></div>}
+      {d.to_review.length > 0 && <div className="card card-pad"><h3 style={{ marginTop: 0 }}>To review (my team)</h3><table className="t"><tbody>{d.to_review.map((x: any) => <tr key={x.id}><td>{x.full_name}</td><td>{x.cycle_name}</td><td><StatusBadge s={x.status} /></td><td className="right nowrap"><button className="btn sm" onClick={() => setFb({ r: x, self: false })}>360°</button> <button className="btn sm" onClick={() => setOpen({ r: x, mine: false })}>Open</button></td></tr>)}</tbody></table></div>}
     </div>}</Async>
     {open && <ReviewModal r={open.r} mine={open.mine} onClose={() => setOpen(null)} onDone={q.reload} />}
+    {fb && <ReviewFeedback review={fb.r} self={fb.self} onClose={() => setFb(null)} />}
   </>;
 }
 
@@ -513,38 +516,52 @@ export function HrTraining() {
 // ================================================================== hiring
 const STAGES = ['applied', 'screening', 'interview', 'offer', 'hired', 'rejected', 'withdrawn'];
 export function HrHiring() {
-  const { can } = useAuth(); const manage = can('hr:manage'); const canHire = can('user:manage');
+  const { can, me } = useAuth(); const manage = can('hr:manage'); const canHire = can('user:manage'); const approver = can('hr:payroll_confirm');
+  const careers = me?.organization?.slug ? `${window.location.origin}/careers/${me.organization.slug}` : null;
+  const settings = useFetch(() => api.get('/api/hr/life/settings').then((r) => r.data), []);
   const j = useFetch(() => api.get('/api/hr/hiring/jobs').then((r) => r.data), []); const [job, setJob] = useState(''); const [stage, setStage] = useState('');
   const c = useFetch(() => api.get(`/api/hr/hiring/candidates?${job ? `job_id=${job}&` : ''}${stage ? `stage=${stage}` : ''}`).then((r) => r.data), [job, stage]);
-  const [editJob, setEditJob] = useState<any>(null); const [addCand, setAddCand] = useState(false); const [open, setOpen] = useState<string | null>(null);
+  const [editJob, setEditJob] = useState<any>(null); const [addCand, setAddCand] = useState(false); const [sp, setSp] = useSearchParams(); const [open, setOpenRaw] = useState<string | null>(sp.get('candidate'));
+  const setOpen = (v: string | null) => { setOpenRaw(v); if (!v && sp.has('candidate')) { sp.delete('candidate'); setSp(sp, { replace: true }); } };
   return <>
     <HrBand title="Hiring" sub="Openings, candidates, interviews and offer letters. When the offer is signed, Hire creates the staff login and HR profile in one step." actions={manage && <><button className="btn" onClick={() => setEditJob({ title: '', department: '', location: '', openings: 1, description: '', status: 'open' })}>New opening</button>
       <button className="btn primary" style={red} disabled={!j.data?.jobs.length} onClick={() => setAddCand(true)}>Add a candidate</button></>} />
     <Async q={j}>{(d: any) => <div className="stack">
+      {careers && <div className="card card-pad row gap-s wrap" style={{ alignItems: 'center' }}><b>Careers page</b><a href={careers} target="_blank" rel="noreferrer noopener" className="small">{careers}</a>
+        <span className="muted small">{d.jobs.filter((x: any) => x.is_public && x.status === 'open').length} opening(s) listed. Tick “Show on the careers page” on an opening to list it; applications arrive here as candidates.</span>
+        <button className="btn sm" onClick={() => void navigator.clipboard?.writeText(careers)}>Copy link</button></div>}
       <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))' }}>{STAGES.map((s) => <button type="button" key={s} className={`drill${stage === s ? ' on' : ''}`} onClick={() => setStage(stage === s ? '' : s)}><b>{d.funnel[s]}</b><span>{s}</span></button>)}</div>
       <div className="card card-pad"><table className="t"><thead><tr><th>Opening</th><th>Department</th><th>Openings</th><th>Active candidates</th><th>Hired</th><th>Status</th><th /></tr></thead><tbody>
-        {d.jobs.map((x: any) => <tr key={x.id} style={{ background: job === x.id ? '#fff5f4' : undefined }}><td><button className="btn-link" onClick={() => setJob(job === x.id ? '' : x.id)}><b>{x.title}</b></button>{x.location && <div className="muted small">{x.location}</div>}</td><td>{x.department ?? '—'}</td><td>{x.openings}</td><td>{x.active}</td><td>{x.hired}</td><td><StatusBadge s={x.status} /></td>
+        {d.jobs.map((x: any) => <tr key={x.id} style={{ background: job === x.id ? '#fff5f4' : undefined }}><td><button className="btn-link" onClick={() => setJob(job === x.id ? '' : x.id)}><b>{x.title}</b></button>{x.is_public ? <> <Badge tone="info">on careers page</Badge></> : null}<div className="muted small">{[x.location, JOB_TYPES[x.employment_type], x.salary_range, x.closes_on ? `closes ${fmtDate(String(x.closes_on).slice(0, 10))}` : null].filter(Boolean).join(' · ')}</div></td><td>{x.department ?? '—'}</td><td>{x.openings}</td><td>{x.active}</td><td>{x.hired}</td><td><StatusBadge s={x.status} /></td>
           <td className="right">{manage && <button className="btn sm" onClick={() => setEditJob(x)}>Edit</button>}</td></tr>)}
         {!d.jobs.length && <tr><td colSpan={7} className="muted">No openings yet.</td></tr>}</tbody></table></div>
     </div>}</Async>
     <Async q={c}>{(rows: any[]) => <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Candidates{job || stage ? ' (filtered)' : ''}</h3><table className="t"><thead><tr><th>Name</th><th>Opening</th><th>Stage</th><th>Interviews</th><th>Offer</th><th>Updated</th><th /></tr></thead><tbody>
-      {rows.map((x) => <tr key={x.id}><td><b>{x.full_name}</b><div className="muted small">{x.email ?? ''} {x.phone ?? ''}</div></td><td>{x.job_title}</td><td><StatusBadge s={x.stage} /></td><td>{x.interviews}{x.avg_rating != null && <span className="muted small"> · avg {x.avg_rating}</span>}</td>
-        <td>{x.offer_letter ? <StatusBadge s={x.offer_letter.status} /> : '—'}</td><td>{fmtDate(x.updated_at)}</td><td className="right"><button className="btn sm" onClick={() => setOpen(x.id)}>Open</button></td></tr>)}
+      {rows.map((x) => <tr key={x.id}><td><b>{x.full_name}</b><div className="muted small">{x.email ?? ''} {x.phone ?? ''}{x.source === 'Careers page' ? ' · careers page' : ''}</div></td><td>{x.job_title}</td><td><StatusBadge s={x.stage} /></td><td>{x.interviews}{x.avg_rating != null && <span className="muted small"> · avg {x.avg_rating}</span>}</td>
+        <td>{x.offer_letter ? <StatusBadge s={x.offer_letter.status} /> : x.offer_status ? <Badge tone={OFFER_TONE[x.offer_status]}>{OFFER_LABEL[x.offer_status]}</Badge> : '—'}</td><td>{fmtDate(x.updated_at)}</td><td className="right"><button className="btn sm" onClick={() => setOpen(x.id)}>Open</button></td></tr>)}
       {!rows.length && <tr><td colSpan={7} className="muted">No candidates.</td></tr>}</tbody></table></div>}</Async>
     {editJob && <JobModal j={editJob} onClose={() => setEditJob(null)} onDone={j.reload} />}
     {addCand && j.data && <CandidateModal jobs={j.data.jobs} jobId={job} onClose={() => setAddCand(false)} onDone={() => { c.reload(); j.reload(); }} />}
-    {open && <CandidateDrawer id={open} manage={manage} canHire={canHire} onClose={() => setOpen(null)} onDone={() => { c.reload(); j.reload(); }} />}
+    {open && <CandidateDrawer id={open} manage={manage} canHire={canHire} approver={approver} needsApproval={!!(settings.data as any)?.offer_approval} onClose={() => setOpen(null)} onDone={() => { c.reload(); j.reload(); }} />}
   </>;
 }
+const JOB_TYPES: Record<string, string> = { full_time: 'Full time', part_time: 'Part time', contract: 'Contract', internship: 'Internship' };
+const OFFER_TONE: Record<string, string> = { pending: 'warn', approved: 'ok', rejected: 'bad' };
+const OFFER_LABEL: Record<string, string> = { pending: 'offer waiting for approval', approved: 'offer approved', rejected: 'offer sent back' };
 function JobModal({ j, onClose, onDone }: { j: any; onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ title: j.title, department: j.department ?? '', location: j.location ?? '', openings: String(j.openings), description: j.description ?? '', status: j.status }); const { busy, run } = useAction();
-  return <Modal title={j.id ? 'Edit opening' : 'New opening'} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || f.title.trim().length < 2} onClick={() => void run(async () => { const b = { ...f, openings: Number(f.openings || 1), department: f.department || null, location: f.location || null, description: f.description || null }; if (j.id) await api.put(`/api/hr/hiring/jobs/${j.id}`, b); else await api.post('/api/hr/hiring/jobs', b); onDone(); onClose(); }, 'Saved')}>Save</button></>}>
+  const [f, setF] = useState({ title: j.title, department: j.department ?? '', location: j.location ?? '', openings: String(j.openings), description: j.description ?? '', status: j.status,
+    is_public: !!j.is_public, employment_type: j.employment_type ?? '', salary_range: j.salary_range ?? '', closes_on: j.closes_on ? String(j.closes_on).slice(0, 10) : '' }); const { busy, run } = useAction();
+  return <Modal title={j.id ? 'Edit opening' : 'New opening'} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || f.title.trim().length < 2} onClick={() => void run(async () => { const b = { ...f, openings: Number(f.openings || 1), department: f.department || null, location: f.location || null, description: f.description || null, employment_type: f.employment_type || null, salary_range: f.salary_range || null, closes_on: f.closes_on || null }; if (j.id) await api.put(`/api/hr/hiring/jobs/${j.id}`, b); else await api.post('/api/hr/hiring/jobs', b); onDone(); onClose(); }, 'Saved')}>Save</button></>}>
     <div className="stack">
       <Field label="Title"><input className="input" maxLength={120} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="e.g. Robotics trainer" /></Field>
       <div className="row gap-s"><Field label="Department"><input className="input" maxLength={80} value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })} /></Field><Field label="Location"><input className="input" maxLength={120} value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} /></Field></div>
       <div className="row gap-s"><Field label="Openings"><input className="input" type="number" min={1} max={500} value={f.openings} onChange={(e) => setF({ ...f, openings: e.target.value })} /></Field>
         <Field label="Status"><select className="input" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="open">Open</option><option value="on_hold">On hold</option><option value="closed">Closed</option></select></Field></div>
       <Field label="Description"><textarea className="input" rows={4} maxLength={4000} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
+      <label className="row gap-s"><input type="checkbox" checked={f.is_public} onChange={(e) => setF({ ...f, is_public: e.target.checked })} /> Show on the careers page (anyone with the link can see and apply)</label>
+      {f.is_public && <div className="row gap-s wrap"><Field label="Type"><select className="input" value={f.employment_type} onChange={(e) => setF({ ...f, employment_type: e.target.value })}><option value="">—</option>{Object.entries(JOB_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <Field label="Salary range (optional)"><input className="input" maxLength={60} placeholder="e.g. ₹18,000–25,000 a month" value={f.salary_range} onChange={(e) => setF({ ...f, salary_range: e.target.value })} /></Field>
+        <Field label="Apply by (optional)"><input className="input" type="date" value={f.closes_on} onChange={(e) => setF({ ...f, closes_on: e.target.value })} /></Field></div>}
     </div>
   </Modal>;
 }
@@ -560,7 +577,7 @@ function CandidateModal({ jobs, jobId, onClose, onDone }: { jobs: any[]; jobId: 
     </div>
   </Modal>;
 }
-function CandidateDrawer({ id, manage, canHire, onClose, onDone }: { id: string; manage: boolean; canHire: boolean; onClose: () => void; onDone: () => void }) {
+function CandidateDrawer({ id, manage, canHire, approver, needsApproval, onClose, onDone }: { id: string; manage: boolean; canHire: boolean; approver: boolean; needsApproval: boolean; onClose: () => void; onDone: () => void }) {
   const q = useFetch(() => api.get(`/api/hr/hiring/candidates/${id}`).then((r) => r.data), [id]); const emps = useEmployees(); const { busy, run } = useAction();
   const [iv, setIv] = useState({ scheduled_at: `${todayYmd()}T11:00`, mode: 'in_person', interviewer_id: '' }); const [offer, setOffer] = useState<any>(null); const [issue, setIssue] = useState(false);
   const [hire, setHire] = useState<any>(null); const [hired, setHired] = useState<any>(null); const [reject, setReject] = useState(false);
@@ -568,6 +585,7 @@ function CandidateDrawer({ id, manage, canHire, onClose, onDone }: { id: string;
   return <Modal wide title="Candidate" onClose={onClose} footer={<button className="btn" onClick={onClose}>Close</button>}>
     <Async q={q}>{(d: any) => { const c = d.candidate; const o = offer ?? { basic: c.offer.basic ?? '', hra: c.offer.hra ?? '', allowances: c.offer.allowances ?? '', join_date: c.offer.join_date ?? '' }; return <div className="stack">
       <div className="row wrap" style={{ justifyContent: 'space-between' }}><div><h2 style={{ margin: 0 }}>{c.full_name}</h2><div className="muted">{c.job_title} · {c.email ?? 'no e-mail'} · {c.phone ?? 'no phone'}{c.source ? ` · ${c.source}` : ''}</div></div><StatusBadge s={c.stage} /></div>
+      {c.cover_note && <div className="card card-pad small" style={{ whiteSpace: 'pre-wrap' }}><b>From their application:</b> {c.cover_note}</div>}
       {c.notes && <p className="small">{c.notes}</p>}{c.rejected_reason && <p className="small" style={{ color: HR_RED }}>Not going ahead: {c.rejected_reason}</p>}
       {manage && c.stage !== 'hired' && <div className="row gap-s wrap">{['screening', 'interview', 'offer'].map((s) => <button key={s} className="btn sm" disabled={busy || c.stage === s} onClick={() => void run(() => api.patch(`/api/hr/hiring/candidates/${c.id}`, { stage: s }).then(reload), 'Moved')}>Move to {s}</button>)}
         <button className="btn sm" onClick={() => setReject(true)}>Not going ahead</button>
@@ -583,6 +601,13 @@ function CandidateDrawer({ id, manage, canHire, onClose, onDone }: { id: string;
           <Field label="Joining date"><input className="input" type="date" value={o.join_date} onChange={(e) => setOffer({ ...o, join_date: e.target.value })} /></Field>
           <button className="btn sm" disabled={busy || o.basic === '' || !o.join_date} onClick={() => void run(async () => { await api.patch(`/api/hr/hiring/candidates/${c.id}`, { stage: ['applied', 'screening', 'interview'].includes(c.stage) ? 'offer' : undefined, offer: { basic: Number(o.basic), hra: Number(o.hra || 0), allowances: Number(o.allowances || 0), join_date: o.join_date } }); setOffer(null); reload(); }, 'Offer saved')}>Save offer</button></div>
           : <p>{c.offer.basic != null ? `Basic ${fmtMoney(c.offer.basic)} · HRA ${fmtMoney(c.offer.hra ?? 0)} · Allowances ${fmtMoney(c.offer.allowances ?? 0)} · joins ${fmtDate(c.offer.join_date)}` : 'No offer yet.'}</p>}
+        {c.offer.basic != null && c.stage !== 'hired' && (needsApproval || c.offer_status) && <div className="row gap-s wrap" style={{ alignItems: 'center', marginBottom: 6 }}>
+          {c.offer_status ? <Badge tone={OFFER_TONE[c.offer_status]}>{OFFER_LABEL[c.offer_status]}</Badge> : <Badge tone="warn">needs owner or admin approval before the offer letter</Badge>}
+          {c.offer_note && <span className="muted small">{c.offer_note}</span>}
+          {manage && !approver && c.offer_status !== 'pending' && c.offer_status !== 'approved' && <button className="btn sm" disabled={busy} onClick={() => { const note = window.prompt('Note for the approver (optional)', '') ?? null; void run(async () => { await api.post(`/api/hr/hiring/candidates/${c.id}/offer/request`, { note: note || null }); reload(); }, 'Sent for approval'); }}>Ask for approval</button>}
+          {approver && c.offer_status === 'pending' && <><button className="btn sm primary" style={red} disabled={busy} onClick={() => void run(async () => { await api.post(`/api/hr/hiring/candidates/${c.id}/offer/decide`, { approve: true }); reload(); }, 'Offer approved')}>Approve offer</button>
+            <button className="btn sm" disabled={busy} onClick={() => { const note = window.prompt('Why not? (HR sees this)'); if (note) void run(async () => { await api.post(`/api/hr/hiring/candidates/${c.id}/offer/decide`, { approve: false, note }); reload(); }, 'Sent back'); }}>Send back</button></>}
+        </div>}
         <LetterTable rows={d.letters.map((l: any) => ({ ...l, needs_signature: true }))} manage={manage} onDone={q.reload} />
         <div className="row gap-s wrap">{manage && c.stage !== 'hired' && c.offer.basic != null && <button className="btn sm" disabled={!c.email} title={c.email ? '' : 'Add an e-mail first'} onClick={() => setIssue(true)}>Send offer letter for e-signature</button>}
           {c.stage !== 'hired' && c.offer.basic != null && (canHire ? <button className="btn primary sm" style={red} onClick={() => setHire({ role: 'teacher', reporting_manager_id: '', allow_unsigned: false })}>Hire</button> : <span className="muted small">An owner or admin presses Hire (it creates a staff login).</span>)}

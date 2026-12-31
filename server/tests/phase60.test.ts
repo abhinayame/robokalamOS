@@ -246,3 +246,20 @@ describe('7. careers page and offer approval', () => {
     await w.admin.put('/api/hr/life/settings', { probation_months: 6, notice_days: 30, probation_notice_days: 15, settle_within_days: 2, offer_approval: false });
   });
 });
+
+describe('email worker and unreadable attachments', () => {
+  it('a message whose attachment cannot be read (file store not set up) is retried later and does not stop the other messages', async () => {
+    const { runEmailWorkerOnce } = await import('../src/modules/email/outbox.js');
+    const fileId = (await queryOne(`SELECT UUID() AS id`)).id as string;
+    await exec(`INSERT INTO files (id, org_id, uploader_user_id, original_name, mime_type, size_bytes, sha256, data, storage, storage_key) VALUES ($1,$2,$3,'slip.pdf','application/pdf',10,$4,NULL,'s3',$5)`,
+      [fileId, w.orgId, adminId, 'a'.repeat(64), `${w.orgId}/files/${fileId}`]);
+    const bad = (await queryOne(`SELECT UUID() AS id`)).id as string; const good = (await queryOne(`SELECT UUID() AS id`)).id as string;
+    await exec(`INSERT INTO email_outbox (id, org_id, to_email, subject, body_text, category, attachments, created_at) VALUES ($1,$2,'a@example.test','With file','x','transactional',$3, NOW(3) - INTERVAL 1 SECOND)`, [bad, w.orgId, JSON.stringify([{ file_id: fileId, name: 'slip.pdf' }])]);
+    await exec(`INSERT INTO email_outbox (id, org_id, to_email, subject, body_text, category) VALUES ($1,$2,'b@example.test','Plain','x','transactional')`, [good, w.orgId]);
+    const sent: string[] = []; const provider = { name: 'test', send: async (m: any) => { sent.push(m.subject); return { ok: true as const, id: 'x' }; } };
+    await expect(runEmailWorkerOnce({ provider: provider as any, limit: 200 })).resolves.toBeTruthy();
+    expect(sent).toContain('Plain'); expect(sent).not.toContain('With file');
+    const row = await queryOne(`SELECT status, attempts, last_error, next_attempt_at FROM email_outbox WHERE id = $1`, [bad]);
+    expect(row.status).toBe('pending'); expect(row.attempts).toBe(1); expect(row.last_error).toMatch(/Attachment could not be read/); expect(row.next_attempt_at).not.toBeNull();
+  });
+});
