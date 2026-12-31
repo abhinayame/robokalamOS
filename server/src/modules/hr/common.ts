@@ -35,6 +35,7 @@ export interface HrSettings {
   esi_enabled: boolean; esi_employee_percent: number; esi_employer_percent: number; esi_wage_limit_paise: number;
   bank_file_columns: string[]; encash_divisor: number; comp_off_expiry_days: number; ot_enabled: boolean; ot_multiplier: number;
   payslip_email: boolean; wa_alerts: Partial<Record<WaEvent, string>>;
+  track_ping_seconds: number; track_offline_alert_min: number; track_keep_days: number; track_km_rate_paise: number | null; selfie_check_in: boolean;
 }
 export const WA_EVENTS = ['leave_decided', 'payslip_ready', 'task_assigned'] as const;
 export type WaEvent = (typeof WA_EVENTS)[number];
@@ -62,6 +63,8 @@ export async function settingsOf(orgId: string, db?: Db): Promise<HrSettings> {
     esi_enabled: !!s.esi_enabled, esi_employee_percent: Number(s.esi_employee_percent ?? 0.75), esi_employer_percent: Number(s.esi_employer_percent ?? 3.25), esi_wage_limit_paise: Number(s.esi_wage_limit_paise ?? 2100000),
     bank_file_columns: j<string[]>(s.bank_file_columns, DEFAULT_BANK_COLUMNS), encash_divisor: Number(s.encash_divisor ?? 30), comp_off_expiry_days: Number(s.comp_off_expiry_days ?? 60),
     ot_enabled: !!s.ot_enabled, ot_multiplier: Number(s.ot_multiplier ?? 1), payslip_email: !!s.payslip_email, wa_alerts: j(s.wa_alerts, {}),
+    track_ping_seconds: Number(s.track_ping_seconds ?? 60), track_offline_alert_min: Number(s.track_offline_alert_min ?? 15), track_keep_days: Number(s.track_keep_days ?? 90),
+    track_km_rate_paise: s.track_km_rate_paise == null ? null : Number(s.track_km_rate_paise), selfie_check_in: !!s.selfie_check_in,
   };
 }
 

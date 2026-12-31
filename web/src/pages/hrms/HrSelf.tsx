@@ -38,14 +38,23 @@ function NotEmployee({ company }: { company?: string | null }) {
 // ------------------------------------------------------------------ My HR (home)
 export function MyHr() {
   const prof = useFetch(() => api.get('/api/hr/me').then((r) => r.data), []);
-  return <Async q={prof}>{(p: any) => p.employee ? <MyHome emp={p.employee} wfhNeedsApproval={p.wfh_needs_approval} geofence={p.geofence_mode ?? 'off'} waOffered={!!p.wa_alerts_offered} onSaved={prof.reload} /> : <><HrBand title="My HR" /><NotEmployee company={p.company} /></>}</Async>;
+  return <Async q={prof}>{(p: any) => p.employee ? <MyHome emp={p.employee} wfhNeedsApproval={p.wfh_needs_approval} geofence={p.geofence_mode ?? 'off'} waOffered={!!p.wa_alerts_offered} onSaved={prof.reload} selfie={!!p.selfie_check_in} tracking={p.track_on ? (p.track_consent ? 'on' : 'needs_consent') : 'off'} /> : <><HrBand title="My HR" /><NotEmployee company={p.company} /></>}</Async>;
 }
 /** The phone's location, when the browser gives it (HR may require check-in at a work location). */
 export function currentPosition(): Promise<{ lat: number; lng: number; accuracy: number } | null> {
   if (!('geolocation' in navigator)) return Promise.resolve(null);
   return new Promise((resolve) => navigator.geolocation.getCurrentPosition((p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }), () => resolve(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
 }
-function MyHome({ emp, wfhNeedsApproval, geofence, waOffered, onSaved }: { emp: any; wfhNeedsApproval: boolean; geofence: string; waOffered: boolean; onSaved: () => void }) {
+/** Phase 58: a photo from the front camera (phones open the camera; computers open a file picker). Null if the person cancels. */
+export function takePhoto(): Promise<File | null> {
+  return new Promise((resolve) => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.setAttribute('capture', 'user');
+    i.onchange = () => resolve(i.files?.[0] ?? null); i.addEventListener('cancel', () => resolve(null)); i.click();
+  });
+}
+/** Phase 58: tell the Android staff app (when HRMS SJ runs inside it) that the person checked in or out, so it starts or stops tracking. */
+export const tellStaffApp = () => { try { (window as any).RKStaffApp?.dutyChanged?.(); } catch { /* not in the app */ } };
+function MyHome({ emp, wfhNeedsApproval, geofence, waOffered, onSaved, selfie, tracking }: { emp: any; wfhNeedsApproval: boolean; geofence: string; waOffered: boolean; onSaved: () => void; selfie: boolean; tracking: 'off' | 'on' | 'needs_consent' }) {
   const q = useFetch(() => api.get('/api/hr/me/home').then((r) => r.data), []);
   const { busy, run } = useAction(); const toast = useToast(); const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
@@ -62,17 +71,23 @@ function MyHome({ emp, wfhNeedsApproval, geofence, waOffered, onSaved }: { emp: 
               <div style={{ fontSize: 28, fontWeight: 800 }}>{open ? <>Checked in {open.kind === 'wfh' ? '(home)' : '(office)'} at {timeOf(open.check_in_at)}</> : d.sessions.length ? 'Checked out' : 'Not checked in'}</div>
               <div className="muted">Worked today: <b>{hm(worked)}</b>{d.sessions.length > 1 && ` over ${d.sessions.length} sessions`}</div></div>
             <div className="row gap-s wrap">
-              {open ? <button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} disabled={busy} onClick={() => void run(() => api.post('/api/hr/me/check-out').then(q.reload), 'Checked out')}>Check out</button>
+              {open ? <button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} disabled={busy} onClick={() => void run(() => api.post('/api/hr/me/check-out').then(() => { q.reload(); tellStaffApp(); }), 'Checked out')}>Check out</button>
                 : <>
                   <button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} disabled={busy} onClick={() => void run(async () => {
-                    const pos = geofence === 'off' ? null : await currentPosition();
-                    const r = await api.post('/api/hr/me/check-in', { kind: 'office', ...(pos ?? {}) }); q.reload();
+                    const photo = selfie ? await takePhoto() : null;
+                    if (selfie && !photo) { toast('HR asks for a photo when you check in. Try again and take one.'); return; }
+                    const pos = geofence === 'off' && tracking !== 'on' ? null : await currentPosition();
+                    const r = await api.post('/api/hr/me/check-in', { kind: 'office', ...(pos ?? {}) }); q.reload(); tellStaffApp();
+                    if (photo) await api.upload2(`/api/hr/track-me/selfie/${r.data.id}?name=${encodeURIComponent(photo.name || 'selfie.jpg')}`, photo).catch(() => toast('Checked in, but the photo did not upload.'));
                     toast(r.data?.place?.warning ? `Checked in. HR will see: ${r.data.place.warning}` : 'Checked in');
                   })}>Check in (office)</button>
                   <button className="btn" disabled={busy || !d.wfh_allowed_today} title={d.wfh_allowed_today ? '' : 'Working from home today needs HR approval first'} onClick={() => void run(() => api.post('/api/hr/me/check-in', { kind: 'wfh' }).then(q.reload), 'Checked in from home')}>Check in (from home)</button>
                 </>}
             </div>
           </div>
+          {tracking === 'needs_consent' && <p className="small" style={{ margin: '8px 0 0', color: HR_RED }}>HR switched on location tracking for you. It needs your agreement first: <Link to="/hrms/me/tracking">read how it works</Link>.</p>}
+          {tracking === 'on' && open?.kind === 'office' && <p className="muted small" style={{ margin: '8px 0 0' }}>Your location is shared with HR until you check out. <Link to="/hrms/me/tracking">My tracking & visits</Link></p>}
+          {selfie && !open && <p className="muted small" style={{ margin: '8px 0 0' }}>Office check-in asks for a photo.</p>}
           {geofence !== 'off' && !open && <p className="muted small" style={{ margin: '8px 0 0' }}>Office check-in uses your phone's location{geofence === 'enforce' ? ' and works only at a work location' : ''}. Allow location when the browser asks.</p>}
           {!d.wfh_allowed_today && wfhNeedsApproval && !open && <p className="muted small" style={{ margin: '8px 0 0' }}>Working from home needs HR approval. <Link to="/hrms/me/attendance">Send a WFH request</Link>.</p>}
         </div>
