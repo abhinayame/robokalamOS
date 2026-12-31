@@ -50,8 +50,8 @@ function LiveMap({ onOpen }: { onOpen: (uid: string) => void }) {
     if (!tracked.length) return <Empty icon="📍" title="Nobody is tracked yet">Open People & settings and switch tracking on for field staff. Each person then agrees on their phone and links the staff app.</Empty>;
     return <div className="stack">
       <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
-        {['moving', 'stopped', 'no_signal', 'gps_off', 'no_app', 'off_duty'].map((k) => <div key={k} style={{ cursor: 'pointer', outline: filter === k ? `2px solid ${STATUS[k]!.color}` : undefined }} onClick={() => setFilter(filter === k ? 'on_duty' : k)}>
-          <b style={{ color: STATUS[k]!.color }}>{counts[k]}</b><span>{STATUS[k]!.label}</span></div>)}
+        {['moving', 'stopped', 'no_signal', 'gps_off', 'no_app', 'off_duty'].map((k) => <button type="button" key={k} className={`drill${filter === k ? ' on' : ''}`} title={`Show only: ${STATUS[k]!.label}`} onClick={() => setFilter(filter === k ? 'on_duty' : k)}>
+          <b style={{ color: STATUS[k]!.color }}>{counts[k]}</b><span>{STATUS[k]!.label}</span></button>)}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(280px, 1fr)', gap: 16 }} className="track-grid">
         <div className="card" style={{ padding: 8 }}><TileMap markers={markers} height={520} fitKey={`${filter}${find}${rows.length}`} />

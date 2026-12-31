@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useListSheet } from '../../components/ListSheet';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import { Async, Badge, Field, Modal, StatusBadge, Tabs, useAction, useFetch } from '../../components/ui';
@@ -149,8 +150,12 @@ function AttendanceCharts({ month }: { month: string }) {
 }
 function LeaveCharts({ year }: { year: number }) {
   const q = useFetch(() => api.get(`/api/hr/analytics/leave?year=${year}`).then((r) => r.data), [year]);
+  const [open, sheet] = useListSheet();
   return <Async q={q}>{(d: any) => <div className="stack">
-    <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}><div><b>{d.summary.approved}</b><span>Approved {year}</span></div><div><b>{d.summary.pending}</b><span>Waiting</span></div><div><b>{d.summary.rejected}</b><span>Rejected</span></div><div><b>{d.summary.cancelled}</b><span>Cancelled</span></div></div>
+    {sheet}
+    <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
+      {([['approved', `Approved ${year}`], ['pending', 'Waiting'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled']] as const).map(([k, l]) =>
+        <button key={k} type="button" className="drill" onClick={() => open('leaves_year', k, { year })}><b>{d.summary[k]}</b><span>{l}</span></button>)}</div>
     <div className="grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
       <div className="card card-pad"><h3 style={{ marginTop: 0 }}>By type (approved days)</h3><HBars rows={d.by_type.map((t: any) => ({ label: t.label, value: t.approved_days }))} /></div>
       <div className="card card-pad"><h3 style={{ marginTop: 0 }}>By department</h3><HBars rows={d.by_department.map((t: any) => ({ label: t.department, value: t.days }))} /></div>

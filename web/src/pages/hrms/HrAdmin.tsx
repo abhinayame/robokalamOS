@@ -7,6 +7,7 @@ import { fmtDate, fmtDateTime, fmtMoney } from '../../format';
 import { DAY_TONE, FilePick, HR_RED, HrBand, LEAVE_LABEL, MonthGrid, hm, openHrFile, thisMonth, todayYmd } from './HrSelf';
 import { EmployeeLetters, EmployeePay } from './HrExtras';
 import { EmployeeImport } from './EmployeeImport';
+import { useListSheet } from '../../components/ListSheet';
 
 /** Phase 56: HRMS SJ for HR (hr:read to look, hr:manage to change). */
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -15,18 +16,22 @@ const useSettings = () => useFetch(() => api.get('/api/hr/settings').then((r) =>
 
 // ------------------------------------------------------------------ dashboard
 export function HrDashboard() {
-  const q = useFetch(() => api.get('/api/hr/dashboard').then((r) => r.data), []); const nav = useNavigate();
+  const q = useFetch(() => api.get('/api/hr/dashboard').then((r) => r.data), []); const nav = useNavigate(); const [open, sheet] = useListSheet();
   return <>
     <HrBand title="HR dashboard" sub="Today across every employee, and what is waiting for you." actions={<Link className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} to="/hrms/approvals">Approvals</Link>} />
     <Async q={q}>{(d: any) => d.total === 0 ? <Empty icon="💼" title="No employees yet" action={<Link className="btn primary" to="/hrms/employees">Add employees</Link>}>Add your staff as employees to start tracking attendance, leave and payroll. Staff logins come from Settings → Staff & Roles.</Empty> : <div className="stack">
       {d.holiday && <div className="card card-pad" style={{ background: DAY_TONE.holiday!.bg }}>Today is a holiday: <b>{d.holiday}</b></div>}
       <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
-        <div><b>{d.total}</b><span>Active employees</span></div><div className="hl"><b>{d.present}</b><span>In the office</span></div><div><b>{d.wfh}</b><span>Working from home</span></div>
-        <div><b>{d.on_leave}</b><span>On leave</span></div><div><b>{d.absent}</b><span>Not checked in</span></div><div><b>{d.attendance_rate}%</b><span>Attendance today</span></div>
+        <button type="button" className="drill" onClick={() => open('staff_active')}><b>{d.total}</b><span>Active employees</span></button>
+        <button type="button" className="drill hl" onClick={() => open('staff_came', 'office')}><b>{d.present}</b><span>In the office</span></button>
+        <button type="button" className="drill" onClick={() => open('staff_came', 'wfh')}><b>{d.wfh}</b><span>Working from home</span></button>
+        <button type="button" className="drill" onClick={() => open('staff_on_leave')}><b>{d.on_leave}</b><span>On leave</span></button>
+        <button type="button" className="drill" onClick={() => open('staff_not_in')}><b style={{ color: d.absent ? HR_RED : undefined }}>{d.absent}</b><span>Not checked in</span></button>
+        <button type="button" className="drill" onClick={() => nav('/hrms/attendance')}><b>{d.attendance_rate}%</b><span>Attendance today</span></button>
       </div>
       <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
         {[['leaves', 'Leave requests'], ['requests', 'WFH and corrections'], ['documents', 'Letters to issue'], ['recognitions', 'Recognitions to approve'], ['rewards', 'Rewards to hand over']].map(([k, l]) =>
-          <button key={k} onClick={() => nav(k === 'recognitions' || k === 'rewards' ? '/hrms/recognition' : '/hrms/approvals')} style={{ textAlign: 'left', border: 0, background: 'none', cursor: 'pointer', padding: 0 }}><div><b style={{ color: d.pending[k!] ? HR_RED : undefined }}>{d.pending[k!]}</b><span>{l}</span></div></button>)}
+          <button key={k} type="button" className="drill" onClick={() => (k === 'leaves' || k === 'requests' ? open('approvals') : nav(k === 'recognitions' || k === 'rewards' ? '/hrms/recognition' : '/hrms/approvals'))}><b style={{ color: d.pending[k!] ? HR_RED : undefined }}>{d.pending[k!]}</b><span>{l}</span></button>)}
       </div>
       <div className="grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
         <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Checked in today</h3><table className="t"><tbody>{d.today_rows.map((r: any, i: number) => <tr key={i}><td><b>{r.full_name}</b><div className="muted small">{r.employee_code} · {r.department ?? '—'}</div></td>
@@ -37,6 +42,7 @@ export function HrDashboard() {
           <h3>Work anniversaries this month</h3>{d.work_anniversaries.map((x: any) => <div key={x.full_name} className="small">{x.full_name}: {x.years || '<1'} year(s) on {fmtDate(x.join_date).slice(0, 6)}</div>)}{!d.work_anniversaries.length && <p className="muted">None.</p>}</div>
       </div>
     </div>}</Async>
+    {sheet}
   </>;
 }
 
@@ -178,15 +184,20 @@ function AddAttendanceButton({ userId, onDone }: { userId: string; onDone: () =>
 export function HrAttendance() {
   const [date, setDate] = useState(todayYmd()); const [dept, setDept] = useState(''); const s = useSettings();
   const q = useFetch(() => api.get(`/api/hr/attendance/daily${qs({ date, department: dept })}`).then((r) => r.data), [date, dept]); const nav = useNavigate();
+  const [show, setShow] = useState('');
   return <>
     <HrBand title="Attendance board" sub="Everyone's day at a glance. Late means the first office check-in came after the shift start plus grace."
       actions={<><input className="input" style={{ width: 180 }} type="date" value={date} max={todayYmd()} onChange={(e) => setDate(e.target.value || todayYmd())} aria-label="Date" />
         <select className="input" value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department"><option value="">All departments</option>{(s.data?.departments ?? []).map((d: string) => <option key={d}>{d}</option>)}</select>
         <button className="btn" onClick={() => void api.getFile(`/api/hr/analytics/export/attendance?month=${date.slice(0, 7)}`, `attendance-${date.slice(0, 7)}.csv`)}>Export month CSV</button><Link className="btn" to="/hrms/attendance-calendar">Month calendar</Link></>} />
     <Async q={q}>{(d: any) => <div className="stack">
-      <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}><div><b>{d.summary.total}</b><span>Employees</span></div><div className="hl"><b>{d.summary.present}</b><span>Office</span></div><div><b>{d.summary.wfh}</b><span>Home</span></div><div><b>{d.summary.leave}</b><span>Leave</span></div><div><b>{d.summary.absent}</b><span>Absent</span></div><div><b>{d.summary.late}</b><span>Late</span></div></div>
+      <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
+        {([['', d.summary.total, 'Employees'], ['present', d.summary.present, 'Office'], ['wfh', d.summary.wfh, 'Home'], ['leave', d.summary.leave, 'Leave'], ['absent', d.summary.absent, 'Absent'], ['late', d.summary.late, 'Late']] as [string, number, string][]).map(([k, n, l]) =>
+          <button key={l} type="button" className={`drill${k === 'present' ? ' hl' : ''}${show === k && k ? ' on' : ''}`} title={k ? `Show only: ${l}` : 'Show everyone'} onClick={() => setShow(show === k ? '' : k)}><b>{n}</b><span>{l}</span></button>)}
+      </div>
       <div className="card card-pad"><table className="t"><thead><tr><th>Employee</th><th>Department</th><th>Status</th><th>In</th><th>Out</th><th>Hours</th></tr></thead><tbody>
-        {d.rows.map((r: any) => <tr key={r.user_id} style={{ cursor: 'pointer' }} onClick={() => nav(`/hrms/employees/${r.user_id}`)}><td><b>{r.full_name}</b><div className="muted small">{r.employee_code}</div></td><td>{r.department ?? '—'}</td>
+        {show && <tr><td colSpan={6} className="small" style={{ background: '#f8fafc' }}>Showing only: <b>{show === 'late' ? 'late' : DAY_TONE[show]?.label ?? show}</b> · <button className="btn sm" onClick={() => setShow('')}>Show everyone</button></td></tr>}
+        {d.rows.filter((r: any) => !show || (show === 'late' ? r.late : show === 'leave' ? r.status === 'leave' || r.status === 'half_leave' : r.status === show)).map((r: any) => <tr key={r.user_id} style={{ cursor: 'pointer' }} onClick={() => nav(`/hrms/employees/${r.user_id}`)}><td><b>{r.full_name}</b><div className="muted small">{r.employee_code}</div></td><td>{r.department ?? '—'}</td>
           <td><span style={{ background: DAY_TONE[r.status]!.bg, color: DAY_TONE[r.status]!.fg, padding: '2px 8px', borderRadius: 6 }}>{DAY_TONE[r.status]!.label}{r.leave_type ? ` (${LEAVE_LABEL[r.leave_type]})` : ''}</span> {r.late && <Badge tone="bad">Late</Badge>}</td>
           <td>{r.first_in ?? '—'}</td><td>{r.last_out ?? (r.open ? <b>in now</b> : '—')}</td><td>{r.minutes ? hm(r.minutes) : '—'}</td></tr>)}
         {!d.rows.length && <tr><td colSpan={6} className="muted">No employees{dept ? ' in this department' : ''}.</td></tr>}
