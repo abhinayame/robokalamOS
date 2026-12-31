@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
-import { Async, Badge, Empty, Field, Modal, PageHead, StatusBadge, Tabs, useAction, useFetch } from '../../components/ui';
+import { Async, Badge, Empty, Field, Modal, PageHead, StatusBadge, Tabs, useAction, useFetch, useToast } from '../../components/ui';
 import { fmtDate, fmtDateTime, fmtMoney } from '../../format';
 
 /** Phase 56: HRMS SJ, the employee's own pages. Every staff member with an HR profile uses these. */
@@ -10,7 +10,7 @@ export const HR_RED = '#E8352A';
 export const thisMonth = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 7);
 export const todayYmd = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 export const hm = (min: number) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}m`;
-export const LEAVE_LABEL: Record<string, string> = { earned: 'Earned leave', sick: 'Sick leave', casual: 'Casual leave', maternity: 'Maternity leave', unpaid: 'Unpaid leave' };
+export const LEAVE_LABEL: Record<string, string> = { earned: 'Earned leave', sick: 'Sick leave', casual: 'Casual leave', maternity: 'Maternity leave', comp_off: 'Comp-off', unpaid: 'Unpaid leave' };
 export const DAY_TONE: Record<string, { bg: string; fg: string; label: string }> = {
   present: { bg: '#dcfce7', fg: '#166534', label: 'Present' }, wfh: { bg: '#dbeafe', fg: '#1e40af', label: 'Work from home' }, leave: { bg: '#fef3c7', fg: '#92400e', label: 'Leave' },
   half_leave: { bg: '#fef9c3', fg: '#854d0e', label: 'Half-day leave' }, holiday: { bg: '#f3e8ff', fg: '#6b21a8', label: 'Holiday' }, weekoff: { bg: '#f1f5f9', fg: '#475569', label: 'Week off' },
@@ -38,11 +38,16 @@ function NotEmployee({ company }: { company?: string | null }) {
 // ------------------------------------------------------------------ My HR (home)
 export function MyHr() {
   const prof = useFetch(() => api.get('/api/hr/me').then((r) => r.data), []);
-  return <Async q={prof}>{(p: any) => p.employee ? <MyHome emp={p.employee} wfhNeedsApproval={p.wfh_needs_approval} /> : <><HrBand title="My HR" /><NotEmployee company={p.company} /></>}</Async>;
+  return <Async q={prof}>{(p: any) => p.employee ? <MyHome emp={p.employee} wfhNeedsApproval={p.wfh_needs_approval} geofence={p.geofence_mode ?? 'off'} waOffered={!!p.wa_alerts_offered} onSaved={prof.reload} /> : <><HrBand title="My HR" /><NotEmployee company={p.company} /></>}</Async>;
 }
-function MyHome({ emp, wfhNeedsApproval }: { emp: any; wfhNeedsApproval: boolean }) {
+/** The phone's location, when the browser gives it (HR may require check-in at a work location). */
+export function currentPosition(): Promise<{ lat: number; lng: number; accuracy: number } | null> {
+  if (!('geolocation' in navigator)) return Promise.resolve(null);
+  return new Promise((resolve) => navigator.geolocation.getCurrentPosition((p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }), () => resolve(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
+}
+function MyHome({ emp, wfhNeedsApproval, geofence, waOffered, onSaved }: { emp: any; wfhNeedsApproval: boolean; geofence: string; waOffered: boolean; onSaved: () => void }) {
   const q = useFetch(() => api.get('/api/hr/me/home').then((r) => r.data), []);
-  const { busy, run } = useAction(); const [now, setNow] = useState(Date.now());
+  const { busy, run } = useAction(); const toast = useToast(); const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
   const [profile, setProfile] = useState(false);
   return <>
@@ -59,11 +64,16 @@ function MyHome({ emp, wfhNeedsApproval }: { emp: any; wfhNeedsApproval: boolean
             <div className="row gap-s wrap">
               {open ? <button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} disabled={busy} onClick={() => void run(() => api.post('/api/hr/me/check-out').then(q.reload), 'Checked out')}>Check out</button>
                 : <>
-                  <button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} disabled={busy} onClick={() => void run(() => api.post('/api/hr/me/check-in', { kind: 'office' }).then(q.reload), 'Checked in')}>Check in (office)</button>
+                  <button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} disabled={busy} onClick={() => void run(async () => {
+                    const pos = geofence === 'off' ? null : await currentPosition();
+                    const r = await api.post('/api/hr/me/check-in', { kind: 'office', ...(pos ?? {}) }); q.reload();
+                    toast(r.data?.place?.warning ? `Checked in. HR will see: ${r.data.place.warning}` : 'Checked in');
+                  })}>Check in (office)</button>
                   <button className="btn" disabled={busy || !d.wfh_allowed_today} title={d.wfh_allowed_today ? '' : 'Working from home today needs HR approval first'} onClick={() => void run(() => api.post('/api/hr/me/check-in', { kind: 'wfh' }).then(q.reload), 'Checked in from home')}>Check in (from home)</button>
                 </>}
             </div>
           </div>
+          {geofence !== 'off' && !open && <p className="muted small" style={{ margin: '8px 0 0' }}>Office check-in uses your phone's location{geofence === 'enforce' ? ' and works only at a work location' : ''}. Allow location when the browser asks.</p>}
           {!d.wfh_allowed_today && wfhNeedsApproval && !open && <p className="muted small" style={{ margin: '8px 0 0' }}>Working from home needs HR approval. <Link to="/hrms/me/attendance">Send a WFH request</Link>.</p>}
         </div>
         <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
@@ -83,10 +93,11 @@ function MyHome({ emp, wfhNeedsApproval }: { emp: any; wfhNeedsApproval: boolean
         </div>
       </div>;
     }}</Async>
-    {profile && <ProfileModal emp={emp} onClose={() => setProfile(false)} />}
+    {profile && <ProfileModal emp={emp} waOffered={waOffered} onClose={() => { setProfile(false); onSaved(); }} />}
   </>;
 }
-function ProfileModal({ emp, onClose }: { emp: any; onClose: () => void }) {
+function ProfileModal({ emp, waOffered, onClose }: { emp: any; waOffered: boolean; onClose: () => void }) {
+  const [wa, setWa] = useState(emp.wa_phone ?? emp.phone ?? ''); const [agree, setAgree] = useState(false);
   const [f, setF] = useState({ phone: emp.phone ?? '', address: emp.address ?? '', emergency_contact: emp.emergency_contact ?? '' }); const { busy, run } = useAction();
   const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   return <Modal title="My profile" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Close</button><button className="btn primary" disabled={busy} onClick={() => void run(() => api.put('/api/hr/me', f).then(onClose), 'Saved')}>Save</button></>}>
@@ -97,11 +108,20 @@ function ProfileModal({ emp, onClose }: { emp: any; onClose: () => void }) {
         <tr><td className="muted">Reports to</td><td>{emp.manager_name ?? '—'}</td></tr>
         <tr><td className="muted">Shift</td><td>{emp.shift.name} {emp.shift.start}–{emp.shift.end}, week off {emp.shift.week_offs.map((d: number) => days[d]).join(', ') || 'none'}</td></tr>
         <tr><td className="muted">Monthly pay (gross)</td><td>{fmtMoney(emp.pay.basic + emp.pay.hra + emp.pay.allowances)}</td></tr>
+        <tr><td className="muted">Salary bank account</td><td>{emp.bank_account ? `${emp.bank_account}${emp.bank_ifsc ? ` · ${emp.bank_ifsc}` : ''}` : 'Not added: ask HR'}</td></tr>
       </tbody></table>
       <p className="muted small" style={{ margin: 0 }}>Ask HR to change your department, shift or salary. You can update your own contact details:</p>
       <Field label="Phone"><input className="input" maxLength={20} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
       <Field label="Address"><textarea className="input" rows={2} maxLength={400} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
       <Field label="Emergency contact" hint="Name, relation and phone"><input className="input" maxLength={200} value={f.emergency_contact} onChange={(e) => setF({ ...f, emergency_contact: e.target.value })} /></Field>
+      {waOffered && <div className="card card-pad" style={{ background: '#f8fafc' }}>
+        <b>HR alerts on WhatsApp</b>
+        {emp.wa_alerts_on ? <div className="row gap-s wrap" style={{ marginTop: 6 }}><span>On, to {emp.wa_phone}.</span><button className="btn sm" disabled={busy} onClick={() => void run(() => api.put('/api/hr/me/whatsapp', { on: false }).then(onClose), 'Switched off')}>Switch off</button></div>
+          : <div className="stack" style={{ marginTop: 6 }}><p className="muted small" style={{ margin: 0 }}>Get leave decisions, payslips and new tasks on WhatsApp. Only HR messages; switch off any time.</p>
+            <Field label="WhatsApp number"><input className="input" maxLength={20} value={wa} onChange={(e) => setWa(e.target.value)} /></Field>
+            <label className="row gap-s small"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> I agree to get HR messages on this WhatsApp number.</label>
+            <button className="btn sm" disabled={busy || !agree || wa.replace(/\D/g, '').length < 10} onClick={() => void run(() => api.put('/api/hr/me/whatsapp', { on: true, phone: wa }).then(onClose), 'Switched on')}>Switch on</button></div>}
+      </div>}
     </div>
   </Modal>;
 }
@@ -127,11 +147,12 @@ export function MyAttendance() {
   const [month, setMonth] = useState(thisMonth());
   const q = useFetch(() => api.get(`/api/hr/me/attendance?month=${month}`).then((r) => r.data), [month]);
   const rq = useFetch(() => api.get('/api/hr/me/requests').then((r) => r.data), []);
-  const [ask, setAsk] = useState<'wfh' | 'regularization' | null>(null); const { run } = useAction();
+  const [ask, setAsk] = useState<ReqKind | null>(null); const { run } = useAction();
   return <>
     <HrBand title="My attendance" sub="Each day from your check-ins, approved leave and holidays. A red border means you checked in after your shift start plus grace time."
       actions={<><input className="input" style={{ width: 180 }} type="month" value={month} onChange={(e) => setMonth(e.target.value || thisMonth())} aria-label="Month" />
-        <button className="btn" onClick={() => setAsk('wfh')}>Ask to work from home</button><button className="btn" onClick={() => setAsk('regularization')}>Correct a day</button></>} />
+        <button className="btn" onClick={() => setAsk('wfh')}>Ask to work from home</button><button className="btn" onClick={() => setAsk('regularization')}>Correct a day</button>
+        <button className="btn" onClick={() => setAsk('comp_off')}>Comp-off for a holiday worked</button><button className="btn" onClick={() => setAsk('overtime')}>Claim overtime</button></>} />
     <Async q={q}>{(d: any) => <div className="stack">
       <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
         <div><b>{d.totals.working_days}</b><span>Working days</span></div><div><b>{d.totals.present}</b><span>Office</span></div><div><b>{d.totals.wfh}</b><span>From home</span></div>
@@ -147,14 +168,21 @@ export function MyAttendance() {
     {ask && <RequestModal kind={ask} onClose={() => setAsk(null)} onDone={() => { rq.reload(); q.reload(); }} />}
   </>;
 }
-function RequestModal({ kind, onClose, onDone }: { kind: 'wfh' | 'regularization'; onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ work_date: todayYmd(), check_in: '09:00', check_out: '18:00', reason: '' }); const { busy, run } = useAction();
-  const send = () => run(async () => { await api.post('/api/hr/me/requests', { kind, work_date: f.work_date, reason: f.reason, ...(kind === 'regularization' ? { check_in: f.check_in, check_out: f.check_out } : {}) }); onDone(); onClose(); }, 'Sent to HR');
-  return <Modal title={kind === 'wfh' ? 'Ask to work from home' : 'Correct a day'} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || f.reason.trim().length < 3} onClick={() => void send()}>Send to HR</button></>}>
+type ReqKind = 'wfh' | 'regularization' | 'comp_off' | 'overtime';
+const REQ_TITLE: Record<ReqKind, string> = { wfh: 'Ask to work from home', regularization: 'Correct a day', comp_off: 'Comp-off for working on a holiday or week-off', overtime: 'Claim overtime' };
+function RequestModal({ kind, onClose, onDone }: { kind: ReqKind; onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState({ work_date: todayYmd(), check_in: '09:00', check_out: '18:00', reason: '', days: 1, minutes: 60 }); const { busy, run } = useAction();
+  const send = () => run(async () => { await api.post('/api/hr/me/requests', { kind, work_date: f.work_date, reason: f.reason, ...(kind === 'regularization' ? { check_in: f.check_in, check_out: f.check_out } : {}),
+    ...(kind === 'comp_off' ? { days: f.days } : {}), ...(kind === 'overtime' ? { minutes: f.minutes } : {}) }); onDone(); onClose(); }, 'Sent to HR');
+  return <Modal title={REQ_TITLE[kind]} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || f.reason.trim().length < 3} onClick={() => void send()}>Send to HR</button></>}>
     <div className="stack">
       <Field label="Date"><input className="input" type="date" value={f.work_date} onChange={(e) => setF({ ...f, work_date: e.target.value })} /></Field>
       {kind === 'regularization' && <div className="row gap-s"><Field label="Came in at"><input className="input" type="time" value={f.check_in} onChange={(e) => setF({ ...f, check_in: e.target.value })} /></Field><Field label="Left at"><input className="input" type="time" value={f.check_out} onChange={(e) => setF({ ...f, check_out: e.target.value })} /></Field></div>}
       <Field label="Reason"><textarea className="input" rows={2} maxLength={500} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder={kind === 'wfh' ? 'e.g. internet installation at home' : 'e.g. forgot to check in'} /></Field>
+      {kind === 'comp_off' && <><Field label="Comp-off earned"><select className="input" value={f.days} onChange={(e) => setF({ ...f, days: Number(e.target.value) })}><option value={1}>Full day</option><option value={0.5}>Half day</option></select></Field>
+        <p className="muted small" style={{ margin: 0 }}>Only for a holiday or your week-off when you checked in and out. Once approved, take it as "Comp-off" leave before it expires.</p></>}
+      {kind === 'overtime' && <><Field label="Overtime minutes"><input className="input" type="number" min={15} max={960} step={15} value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} /></Field>
+        <p className="muted small" style={{ margin: 0 }}>Up to the time your check-ins show beyond your shift that day. Approved overtime is paid with that month's salary.</p></>}
       {kind === 'regularization' && <p className="muted small" style={{ margin: 0 }}>When HR approves, these times replace your own check-ins for that day.</p>}
     </div>
   </Modal>;
@@ -299,10 +327,16 @@ export function Payslip({ p }: { p: any }) {
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
       <table className="t"><thead><tr><th>Earnings</th><th className="right">₹</th></tr></thead><tbody>
         <tr><td>Basic</td><td className="right">{fmtMoney(p.earnings.basic)}</td></tr><tr><td>HRA</td><td className="right">{fmtMoney(p.earnings.hra)}</td></tr><tr><td>Allowances</td><td className="right">{fmtMoney(p.earnings.allowances)}</td></tr>
+        {p.earnings.overtime > 0 && <tr><td>Overtime ({hm(p.earnings.overtime_minutes ?? 0)})</td><td className="right">{fmtMoney(p.earnings.overtime)}</td></tr>}
+        {p.earnings.reimbursement > 0 && <tr><td>Expense claims repaid</td><td className="right">{fmtMoney(p.earnings.reimbursement)}</td></tr>}
         <tr><td><b>Gross</b></td><td className="right"><b>{fmtMoney(p.earnings.gross)}</b></td></tr></tbody></table>
       <table className="t"><thead><tr><th>Deductions</th><th className="right">₹</th></tr></thead><tbody>
         <tr><td>Provident fund</td><td className="right">{fmtMoney(p.deductions.pf)}</td></tr><tr><td>Income tax (TDS, estimate)</td><td className="right">{fmtMoney(p.deductions.tds)}</td></tr>
-        <tr><td>Loss of pay</td><td className="right">{fmtMoney(p.deductions.loss_of_pay)}</td></tr><tr><td>Other</td><td className="right">{fmtMoney(p.deductions.other)}</td></tr></tbody></table>
+        <tr><td>Loss of pay</td><td className="right">{fmtMoney(p.deductions.loss_of_pay)}</td></tr>
+        {p.deductions.pt > 0 && <tr><td>Professional tax</td><td className="right">{fmtMoney(p.deductions.pt)}</td></tr>}
+        {p.deductions.esi > 0 && <tr><td>ESI</td><td className="right">{fmtMoney(p.deductions.esi)}</td></tr>}
+        {p.deductions.advance > 0 && <tr><td>Advance / loan instalment</td><td className="right">{fmtMoney(p.deductions.advance)}</td></tr>}
+        <tr><td>Other</td><td className="right">{fmtMoney(p.deductions.other)}</td></tr></tbody></table>
     </div>
     <div className="card card-pad" style={{ background: '#fff5f4', borderColor: HR_RED }}><b>Net pay: {fmtMoney(p.net)}</b>{p.paid_at && <span className="muted"> · paid {fmtDate(p.paid_at)}{p.payment_ref ? `, ref ${p.payment_ref}` : ''}</span>}{p.note && <div className="small muted">{p.note}</div>}</div>
   </div>;
@@ -319,7 +353,8 @@ export function MyPayslips() {
     <HrBand title="My payslips" sub="A payslip appears here once your salary for the month is marked paid." />
     <Async q={q} empty={(r: any[]) => !r.length}>{(r: any[]) => <div className="card card-pad"><table className="t"><thead><tr><th>Month</th><th className="right">Gross</th><th className="right">Net pay</th><th>Paid</th><th /></tr></thead><tbody>
       {r.map((p) => <tr key={p.id}><td>{p.pay_month}</td><td className="right">{fmtMoney(p.gross)}</td><td className="right"><b>{fmtMoney(p.net)}</b></td><td>{fmtDate(p.paid_at)}</td>
-        <td className="right"><button className="btn sm" onClick={() => void run(async () => setOpen((await api.get(`/api/hr/me/payslips/${p.pay_month}`)).data))}>View</button></td></tr>)}
+        <td className="right"><span className="row gap-s" style={{ justifyContent: 'flex-end' }}><button className="btn sm" onClick={() => void run(async () => setOpen((await api.get(`/api/hr/me/payslips/${p.pay_month}`)).data))}>View</button>
+          <button className="btn sm" onClick={() => void run(() => api.getFile(`/api/hr/money/payslips/${p.id}/pdf`, `payslip-${p.pay_month}.pdf`))}>PDF</button></span></td></tr>)}
     </tbody></table></div>}</Async>
     {open && <Modal wide title={`Payslip ${open.month}`} onClose={() => setOpen(null)} footer={<><button className="btn" onClick={() => setOpen(null)}>Close</button><button className="btn primary" onClick={printPayslip}>Print / save PDF</button></>}><Payslip p={open} /></Modal>}
   </>;
