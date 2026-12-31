@@ -9,7 +9,7 @@ const ROLES: [string, string, string][] = [
   ['owner', 'Owner', 'Everything, plus billing and other owners'], ['org_admin', 'Organization admin', 'Everything inside the organization'], ['branch_admin', 'Branch admin', 'One branch'],
   ['teacher', 'Teacher', 'Own batches'], ['counsellor', 'Counsellor', 'Leads and follow-ups'], ['accountant', 'Accountant', 'Fees and payments'],
   ['marketing_manager', 'Marketing manager', 'WhatsApp campaigns, templates, workflows, links'], ['sales_manager', 'Sales manager', 'Shop, orders, contacts'],
-  ['support_manager', 'Support manager', 'Team inbox and AI agents'], ['agent', 'Agent', 'Answers chats in the team inbox'], ['analyst', 'Analyst', 'Reports, read only'], ['developer', 'Developer', 'API keys and webhooks'],
+  ['support_manager', 'Support manager', 'Team inbox and AI agents'], ['agent', 'Agent', 'Answers chats in the team inbox'], ['analyst', 'Analyst', 'Reports, read only'], ['developer', 'Developer', 'API keys and webhooks'], ['hr_manager', 'HR manager', 'HRMS SJ: employees, attendance, leave, payroll drafts'],
 ];
 
 export default function Users() {

@@ -18,9 +18,9 @@ interface Group { label: string; items: Item[] }
 const HUE: Record<string, string> = {
   Overview: '#4f46e5', Learners: '#2563eb', Batches: '#0d9488', Classroom: '#ea580c', 'My learning': '#9333ea', Certificates: '#e11d48',
   Finance: '#a16207', CRM: '#c026d3', 'WhatsApp Engage': '#15803d', Communication: '#0284c7', Insights: '#4338ca', Operations: '#78716c',
-  People: '#b45309', Settings: '#475569', Platform: '#334155',
+  People: '#b45309', 'HRMS SJ': '#E8352A', Settings: '#475569', Platform: '#334155',
 };
-const STAFF = ['super_admin', 'owner', 'org_admin', 'branch_admin', 'counsellor', 'accountant', 'teacher', 'marketing_manager', 'sales_manager', 'support_manager', 'agent', 'analyst', 'developer'];
+const STAFF = ['super_admin', 'owner', 'org_admin', 'branch_admin', 'counsellor', 'accountant', 'teacher', 'marketing_manager', 'sales_manager', 'support_manager', 'agent', 'analyst', 'developer', 'hr_manager'];
 const GROUPS: Group[] = [
   { label: 'Overview', items: [{ to: '/', label: 'Dashboard', icon: '▦', end: true }] },
   { label: 'Learners', items: [
@@ -47,6 +47,25 @@ const GROUPS: Group[] = [
   { label: 'Insights', items: [{ to: '/analytics', label: 'Compare batches', icon: '📈', perm: 'report:read' }, { to: '/reports', label: 'Reports', icon: 'bars', perm: 'report:read' }] },
   { label: 'Operations', items: [{ to: '/ops?tab=branches', label: 'Branches', icon: '🏢', perm: 'ops:read' }, { to: '/holidays', label: 'Holiday calendar', icon: '🏖️', perm: 'calendar:manage' }, { to: '/competitions', label: 'Competitions & events', icon: '🏆', perm: 'events:manage' }, { to: '/ops?tab=stock', label: 'Kits & stock', icon: '📦', perm: 'inventory:read' }, { to: '/ops?tab=schools', label: 'School programmes', icon: '🏫', perm: 'ops:read' }, { to: '/ops?tab=accounts', label: 'Tally / Zoho export', icon: '📒', perm: 'ops:read' }] },
   { label: 'People', items: [{ to: '/teachers', label: 'Teachers', icon: '🎓', perm: 'teacher:read' }, { to: '/payroll', label: 'Teacher pay', icon: '💼', perm: 'payroll:read' }, { to: '/my-workshops', label: 'My school workshops', icon: '🏫', roles: ['teacher'] }] },
+  { label: 'HRMS SJ', items: [
+    { to: '/hrms/me', label: 'My HR', icon: '🏠', perm: 'hr:self', end: true },
+    { to: '/hrms/me/attendance', label: 'My attendance', icon: '🕘', perm: 'hr:self' },
+    { to: '/hrms/me/leave', label: 'My leave', icon: '🏖️', perm: 'hr:self' },
+    { to: '/hrms/me/documents', label: 'My documents', icon: '📄', perm: 'hr:self' },
+    { to: '/hrms/me/tasks', label: 'My tasks', icon: '✅', perm: 'hr:self' },
+    { to: '/hrms/me/payslips', label: 'My payslips', icon: '🧾', perm: 'hr:self' },
+    { to: '/hrms/me/announcements', label: 'Notices & holidays', icon: '📣', perm: 'hr:self' },
+    { to: '/hrms/recognition', label: 'Recognition', icon: '🏅', perm: 'hr:self|hr:read' },
+    { to: '/hrms/dashboard', label: 'HR dashboard', icon: '▦', perm: 'hr:read' },
+    { to: '/hrms/employees', label: 'Employees', icon: '👥', perm: 'hr:read' },
+    { to: '/hrms/attendance', label: 'Attendance board', icon: '🗓️', perm: 'hr:read' },
+    { to: '/hrms/approvals', label: 'Approvals', icon: '✔️', perm: 'hr:read' },
+    { to: '/hrms/tasks', label: 'Team tasks', icon: '📝', perm: 'hr:read' },
+    { to: '/hrms/payroll', label: 'Payroll', icon: '💰', perm: 'hr:read|hr:payroll_confirm' },
+    { to: '/hrms/announcements', label: 'Post notices', icon: '📢', perm: 'hr:read' },
+    { to: '/hrms/analytics', label: 'HR analytics', icon: '📈', perm: 'hr:read' },
+    { to: '/hrms/settings', label: 'HR settings', icon: '⚙️', perm: 'hr:read' },
+  ] },
   { label: 'Settings', items: [
     { to: '/settings/catalog', label: 'Programs & Courses', icon: '📚', perm: 'catalog:read', roles: STAFF },
     { to: '/settings/tags', label: 'Tags', icon: '🏷️', perm: 'tag:read', roles: STAFF },

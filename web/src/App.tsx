@@ -80,6 +80,9 @@ import Workshops from './pages/Workshops';
 import Privacy from './pages/Privacy';
 import Alerts from './pages/Alerts';
 import { ExpensesProfit, FranchisePage, SchoolPipeline, SignPage } from './pages/growthPages';
+import { HrmsHome, MyAnnouncements, MyAttendance, MyDocuments, MyHr, MyLeave, MyPayslips, MyTasks, Recognition } from './pages/hrms/HrSelf';
+import { HrAnnouncements, HrApprovals, HrAttendance, HrDashboard, HrEmployee, HrEmployees, HrTasks } from './pages/hrms/HrAdmin';
+import { HrAnalytics, HrPayroll, HrSettings } from './pages/hrms/HrMore';
 import { SecuritySettings } from './pages/twoStep';
 import { MyWorkshops } from './pages/workshopTools';
 import Engage from './pages/Engage';
@@ -107,6 +110,13 @@ import type { ReactNode } from 'react';
 function Guard({ perm, roles, children }: { perm?: string; roles?: string[]; children: ReactNode }) {
   const { can, hasRole } = useAuth();
   if ((perm && !can(perm)) || (roles && !hasRole(...roles))) return <ErrorState error={new ApiError(403, 'FORBIDDEN', 'Your role does not include this area.')} />;
+  return <>{children}</>;
+}
+
+/** HRMS SJ payroll: HR (hr:read) or the owner/admin who confirms payments (hr:payroll_confirm). */
+function PayrollGuard({ children }: { children: ReactNode }) {
+  const { canAny } = useAuth();
+  if (!canAny('hr:read', 'hr:payroll_confirm')) return <ErrorState error={new ApiError(403, 'FORBIDDEN', 'Your role does not include this area.')} />;
   return <>{children}</>;
 }
 
@@ -183,6 +193,26 @@ export default function App() {
         <Route path="demo/run/:slotId" element={<DemoRun />} />
         <Route path="demo/my" element={<Guard perm="demo:host"><DemoMy /></Guard>} />
         <Route path="payroll" element={<Guard perm="payroll:read"><Payroll /></Guard>} />
+        {/* Phase 56: HRMS SJ. Paths match in any case, so os.robokalam.in/HRMS opens it too. */}
+        <Route path="hrms" element={<HrmsHome />} />
+        <Route path="hrms/me" element={<Guard perm="hr:self"><MyHr /></Guard>} />
+        <Route path="hrms/me/attendance" element={<Guard perm="hr:self"><MyAttendance /></Guard>} />
+        <Route path="hrms/me/leave" element={<Guard perm="hr:self"><MyLeave /></Guard>} />
+        <Route path="hrms/me/documents" element={<Guard perm="hr:self"><MyDocuments /></Guard>} />
+        <Route path="hrms/me/tasks" element={<Guard perm="hr:self"><MyTasks /></Guard>} />
+        <Route path="hrms/me/payslips" element={<Guard perm="hr:self"><MyPayslips /></Guard>} />
+        <Route path="hrms/me/announcements" element={<Guard perm="hr:self"><MyAnnouncements /></Guard>} />
+        <Route path="hrms/recognition" element={<Guard perm="hr:self"><Recognition /></Guard>} />
+        <Route path="hrms/dashboard" element={<Guard perm="hr:read"><HrDashboard /></Guard>} />
+        <Route path="hrms/employees" element={<Guard perm="hr:read"><HrEmployees /></Guard>} />
+        <Route path="hrms/employees/:userId" element={<Guard perm="hr:read"><HrEmployee /></Guard>} />
+        <Route path="hrms/attendance" element={<Guard perm="hr:read"><HrAttendance /></Guard>} />
+        <Route path="hrms/approvals" element={<Guard perm="hr:read"><HrApprovals /></Guard>} />
+        <Route path="hrms/tasks" element={<Guard perm="hr:read"><HrTasks /></Guard>} />
+        <Route path="hrms/payroll" element={<PayrollGuard><HrPayroll /></PayrollGuard>} />
+        <Route path="hrms/announcements" element={<Guard perm="hr:read"><HrAnnouncements /></Guard>} />
+        <Route path="hrms/analytics" element={<Guard perm="hr:read"><HrAnalytics /></Guard>} />
+        <Route path="hrms/settings" element={<Guard perm="hr:read"><HrSettings /></Guard>} />
         <Route path="certificates" element={<Guard perm="cert:read"><Certificates /></Guard>} />
         <Route path="learn" element={<Learn />} />
         <Route path="learn/record" element={<LearningRecord />} />
