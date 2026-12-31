@@ -39,6 +39,7 @@ hiringRouter.get('/jobs', read, wrap(async (req, res) => {
 }));
 hiringRouter.post('/jobs', manage, wrap(async (req, res) => {
   const b = parse(jobBody, req.body); const id = newId(); const orgId = orgIdOf(req);
+  if (b.status === 'open') await (await import('./grow.js')).checkHeadcount(orgId, b.department || null, b.openings, null);   // phase 61: within the approved plan
   await exec(`INSERT INTO hr_jobs (id, org_id, title, department, location, openings, description, status, created_by, is_public, employment_type, salary_range, closes_on) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
     [id, orgId, b.title, b.department || null, b.location || null, b.openings, b.description || null, b.status, req.user!.id, b.is_public, b.employment_type || null, b.salary_range || null, b.closes_on || null]);
   await audit({ orgId, actor: req.user, action: 'hr.job_opened', entityType: 'hr_job', entityId: id, next: { title: b.title }, req });
@@ -48,6 +49,7 @@ hiringRouter.put('/jobs/:id', manage, wrap(async (req, res) => {
   const b = parse(jobBody.extend({ is_public: z.boolean().optional() }), req.body);
   const cur = await queryOne(`SELECT * FROM hr_jobs WHERE id = $1 AND org_id = $2`, [parse(uuid, req.params.id), orgIdOf(req)]); if (!cur) throw notFound('Job');
   const keep = <T>(v: T | undefined, c: T) => (v === undefined ? c : v);
+  if (b.status === 'open') await (await import('./grow.js')).checkHeadcount(orgIdOf(req), b.department || null, b.openings, cur.id);
   await exec(`UPDATE hr_jobs SET title = $2, department = $3, location = $4, openings = $5, description = $6, status = $7, is_public = $8, employment_type = $9, salary_range = $10, closes_on = $11 WHERE id = $1`,
     [cur.id, b.title, b.department || null, b.location || null, b.openings, b.description || null, b.status, keep(b.is_public, !!cur.is_public),
       keep(b.employment_type, cur.employment_type) || null, keep(b.salary_range, cur.salary_range) || null, b.closes_on === undefined ? cur.closes_on : (b.closes_on || null)]);

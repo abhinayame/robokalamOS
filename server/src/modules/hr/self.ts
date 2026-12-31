@@ -318,8 +318,8 @@ export async function payslipOf(orgId: string, p: any) {
   const r = (k: string) => Number(p[k]) / 100;
   return { company: s.company_name || org?.name, company_address: s.company_address, month: p.pay_month, employee: e,
     earnings: { basic: r('basic_paise'), hra: r('hra_paise'), allowances: r('allowances_paise'), gross: r('gross_paise'), overtime: r('ot_paise'), overtime_minutes: Number(p.ot_minutes ?? 0), reimbursement: r('reimbursement_paise'), bonus: r('bonus_paise') },
-    deductions: { pf: r('pf_paise'), tds: r('tds_paise'), loss_of_pay: r('lop_paise'), pt: r('pt_paise'), esi: r('esi_paise'), advance: r('advance_paise'), other: r('other_deduction_paise') },
-    employer: { esi: r('esi_employer_paise') }, payslip_file_id: p.payslip_file_id ?? null, id: p.id,
+    deductions: { pf: r('pf_paise'), tds: r('tds_paise'), loss_of_pay: r('lop_paise'), pt: r('pt_paise'), esi: r('esi_paise'), lwf: r('lwf_paise'), advance: r('advance_paise'), other: r('other_deduction_paise') },
+    employer: { esi: r('esi_employer_paise'), lwf: r('lwf_employer_paise') }, payslip_file_id: p.payslip_file_id ?? null, id: p.id,
     days: { working: Number(p.working_days), present: Number(p.present_days), paid_leave: Number(p.paid_leave_days), loss_of_pay: Number(p.lop_days) },
     net: r('net_paise'), status: p.status, paid_at: p.paid_at, payment_ref: p.payment_ref, note: p.note };
 }
@@ -339,9 +339,9 @@ selfRouter.get('/recognition', wrap(async (req, res) => {
   ok(res, {
     wallet: w, approval_over: s.recognition_approval_over,
     colleagues: await query(`SELECT e.user_id, u.full_name, e.department FROM hr_employees e JOIN users u ON u.id = e.user_id WHERE e.org_id = $1 AND e.status = 'active' AND e.user_id <> $2 ORDER BY u.full_name`, [orgId, me(req)]),
-    received: await query(`SELECT r.id, r.reason, r.value_tag, r.points, r.status, r.created_at, u.full_name AS sender_name FROM hr_recognitions r JOIN users u ON u.id = r.sender_id WHERE r.org_id = $1 AND r.receiver_id = $2 ORDER BY r.created_at DESC LIMIT 50`, [orgId, me(req)]),
+    received: await query(`SELECT r.id, r.reason, r.value_tag, r.points, r.status, r.created_at, IF(r.auto_kind IS NULL, u.full_name, 'Automatic milestone') AS sender_name FROM hr_recognitions r JOIN users u ON u.id = r.sender_id WHERE r.org_id = $1 AND r.receiver_id = $2 ORDER BY r.created_at DESC LIMIT 50`, [orgId, me(req)]),
     sent: await query(`SELECT r.id, r.reason, r.value_tag, r.points, r.status, r.created_at, u.full_name AS receiver_name FROM hr_recognitions r JOIN users u ON u.id = r.receiver_id WHERE r.org_id = $1 AND r.sender_id = $2 ORDER BY r.created_at DESC LIMIT 50`, [orgId, me(req)]),
-    feed: await query(`SELECT r.id, r.reason, r.value_tag, r.points, r.created_at, s.full_name AS sender_name, v.full_name AS receiver_name FROM hr_recognitions r JOIN users s ON s.id = r.sender_id JOIN users v ON v.id = r.receiver_id
+    feed: await query(`SELECT r.id, r.reason, r.value_tag, r.points, r.created_at, IF(r.auto_kind IS NULL, s.full_name, 'Automatic milestone') AS sender_name, v.full_name AS receiver_name FROM hr_recognitions r JOIN users s ON s.id = r.sender_id JOIN users v ON v.id = r.receiver_id
       WHERE r.org_id = $1 AND r.status = 'approved' ORDER BY r.created_at DESC LIMIT 30`, [orgId]),
     leaderboard: await leaderboard(orgId),
     rewards: await query(`SELECT id, name, description, point_cost FROM hr_rewards WHERE org_id = $1 AND active = 1 ORDER BY point_cost`, [orgId]),

@@ -14,6 +14,7 @@ import { hrAlert } from './alerts.js';
 import { startChecklist } from './people.js';
 import { docsOf, shapeEmployee, storeHrFile, uploadMeta } from './self.js';
 import { importEmployees } from './empimport.js';
+import { chainGate } from './chain.js';
 
 /**
  * Phase 56: HRMS SJ for HR (hr:read to look, hr:manage to change). Employees are existing staff users; adding one attaches an HR profile,
@@ -319,10 +320,18 @@ hrRouter.get('/leaves/:id/impact', decider, wrap(async (req, res) => {
   if (!l) throw notFound('Leave'); await mayDecide(req, orgId, l.user_id); ok(res, await leaveImpact(orgId, l));
 }));
 hrRouter.post('/leaves/:id/decide', decider, wrap(async (req, res) => {
-  const b = parse(decision, req.body); const orgId = orgIdOf(req); let leave: any;
+  const b = parse(decision, req.body); ok(res, await decideLeave(req, orgIdOf(req), parse(uuid, req.params.id), b));
+}));
+/** Phase 61: shared by HR's page and the approvals inbox. A multi-step rule, when one applies, decides who may act and when it is final. */
+export async function decideLeave(req: Request, orgId: string, id: string, b: { decision: 'approved' | 'rejected'; note?: string | null }) {
+  const pre = await queryOne(`SELECT l.id, l.user_id, l.days, l.status, l.leave_type, u.full_name FROM hr_leaves l JOIN users u ON u.id = l.user_id WHERE l.id = $1 AND l.org_id = $2`, [id, orgId]);
+  if (!pre) throw notFound('Leave'); if (pre.status !== 'pending') throw conflict('This leave was already decided.', 'DECIDED');
+  const g = await chainGate(req, orgId, 'leave', id, pre.user_id, { days: Number(pre.days) }, b.decision, b.note, `${LEAVE_LABEL[pre.leave_type as LeaveType]} of ${pre.full_name} (${Number(pre.days)} day(s))`);
+  if (!g.final) return { saved: true, waiting_for: g.waiting_for, step_no: g.step_no, of: g.of, warning: null };
+  let leave: any;
   await tx(async (db) => {
-    leave = await queryOne(`SELECT * FROM hr_leaves WHERE id = $1 AND org_id = $2 FOR UPDATE`, [parse(uuid, req.params.id), orgId], db);
-    if (!leave) throw notFound('Leave'); await mayDecide(req, orgId, leave.user_id, db); if (leave.status !== 'pending') throw conflict('This leave was already decided.', 'DECIDED');
+    leave = await queryOne(`SELECT * FROM hr_leaves WHERE id = $1 AND org_id = $2 FOR UPDATE`, [id, orgId], db);
+    if (!leave) throw notFound('Leave'); if (!g.chain) await mayDecide(req, orgId, leave.user_id, db); if (leave.status !== 'pending') throw conflict('This leave was already decided.', 'DECIDED');
     const year = Number(String(leave.from_date instanceof Date ? leave.from_date.toISOString() : leave.from_date).slice(0, 4));
     if (b.decision === 'approved' && leave.leave_type === 'comp_off') await useCompOff(orgId, leave.user_id, leave.id, Number(leave.days), db);
     else if (b.decision === 'approved' && leave.leave_type !== 'unpaid') {
@@ -339,8 +348,11 @@ hrRouter.post('/leaves/:id/decide', decider, wrap(async (req, res) => {
   void hrAlert(orgId, leave.user_id, 'leave_decided', [(await queryOne(`SELECT full_name FROM users WHERE id = $1`, [leave.user_id]))?.full_name ?? '',
     `${LEAVE_LABEL[leave.leave_type as LeaveType]} ${fd(leave.from_date)}${fd(leave.to_date) !== fd(leave.from_date) ? ` to ${fd(leave.to_date)}` : ''}`, b.decision]);
   const impact = b.decision === 'approved' ? await leaveImpact(orgId, leave) : null;
-  ok(res, { saved: true, warning: impact?.warning ?? null });
-}));
+  // Phase 61: classes and workshops of a trainer on leave are offered to free trainers with the right skills
+  let subs: { needs: number; offered: number } | null = null;
+  if (b.decision === 'approved') subs = await (await import('./timex.js')).planSubstitutes(orgId, leave).catch(() => null);
+  return { saved: true, warning: impact?.warning ?? null, substitutes: subs };
+}
 /** HR cancels an approved leave (e.g. the employee came in after all); the days go back. */
 hrRouter.post('/leaves/:id/revoke', manage, wrap(async (req, res) => {
   const orgId = orgIdOf(req); let leave: any;
@@ -354,13 +366,21 @@ hrRouter.post('/leaves/:id/revoke', manage, wrap(async (req, res) => {
     await act(orgId, leave.user_id, uid(req), 'leave_cancelled_by_hr', LEAVE_LABEL[leave.leave_type as LeaveType], db);
   });
   await tell(orgId, [leave.user_id], 'HR cancelled one of your leaves', LEAVE_LABEL[leave.leave_type as LeaveType], '/hrms/me/leave');
+  await (await import('./timex.js')).cancelSubstitutes(orgId, leave.id).catch(() => undefined);
   ok(res, { saved: true });
 }));
 hrRouter.post('/requests/:id/decide', decider, wrap(async (req, res) => {
-  const b = parse(decision, req.body); const orgId = orgIdOf(req); let r: any;
+  const b = parse(decision, req.body); ok(res, await decideRequest(req, orgIdOf(req), parse(uuid, req.params.id), b));
+}));
+export async function decideRequest(req: Request, orgId: string, id: string, b: { decision: 'approved' | 'rejected'; note?: string | null }) {
+  const pre = await queryOne(`SELECT r.id, r.user_id, r.kind, r.status, DATE_FORMAT(r.work_date, '%Y-%m-%d') AS d, u.full_name FROM hr_requests r JOIN users u ON u.id = r.user_id WHERE r.id = $1 AND r.org_id = $2`, [id, orgId]);
+  if (!pre) throw notFound('Request'); if (pre.status !== 'pending') throw conflict('This request was already decided.', 'DECIDED');
+  const g = await chainGate(req, orgId, 'request', id, pre.user_id, {}, b.decision, b.note, `${REQ_LABEL[pre.kind] ?? pre.kind} of ${pre.full_name} for ${pre.d}`);
+  if (!g.final) return { saved: true, waiting_for: g.waiting_for, step_no: g.step_no, of: g.of };
+  let r: any;
   await tx(async (db) => {
-    r = await queryOne(`SELECT *, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, TIME_FORMAT(check_in, '%H:%i') AS ci, TIME_FORMAT(check_out, '%H:%i') AS co FROM hr_requests WHERE id = $1 AND org_id = $2 FOR UPDATE`, [parse(uuid, req.params.id), orgId], db);
-    if (!r) throw notFound('Request'); await mayDecide(req, orgId, r.user_id, db); if (r.status !== 'pending') throw conflict('This request was already decided.', 'DECIDED');
+    r = await queryOne(`SELECT *, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, TIME_FORMAT(check_in, '%H:%i') AS ci, TIME_FORMAT(check_out, '%H:%i') AS co FROM hr_requests WHERE id = $1 AND org_id = $2 FOR UPDATE`, [id, orgId], db);
+    if (!r) throw notFound('Request'); if (!g.chain) await mayDecide(req, orgId, r.user_id, db); if (r.status !== 'pending') throw conflict('This request was already decided.', 'DECIDED');
     await exec(`UPDATE hr_requests SET status = $2, decided_by = $3, decided_at = NOW(3), decision_note = $4 WHERE id = $1`, [r.id, b.decision, uid(req), b.note || null], db);
     if (b.decision === 'approved' && r.kind === 'regularization') {
       const { zonedToUtc } = await import('../attendance/time.js'); const tz = await tzOf(orgId);
@@ -377,8 +397,8 @@ hrRouter.post('/requests/:id/decide', decider, wrap(async (req, res) => {
     await act(orgId, r.user_id, uid(req), `${r.kind}_${b.decision}`, `${REQ_LABEL[r.kind] ?? r.kind} for ${r.d}${r.kind === 'overtime' ? ` (${Math.floor(r.minutes / 60)}h ${r.minutes % 60}m)` : r.kind === 'comp_off' ? ` (${Number(r.days)} day)` : ''}${b.note ? `: ${b.note}` : ''}`, db);
   });
   await tell(orgId, [r.user_id], `Your ${(REQ_LABEL[r.kind] ?? r.kind).toLowerCase()} request was ${b.decision}`, `${r.d}${b.note ? `. ${b.note}` : ''}`, r.kind === 'comp_off' ? '/hrms/me/leave' : '/hrms/me/attendance');
-  ok(res, { saved: true });
-}));
+  return { saved: true };
+}
 hrRouter.post('/doc-requests/:id/decide', manage, wrap(async (req, res) => {
   const b = parse(z.object({ decision: z.enum(['approved', 'rejected']), note: z.string().trim().max(300).nullish() }), req.body); const orgId = orgIdOf(req);
   const r = await queryOne(`SELECT * FROM hr_doc_requests WHERE id = $1 AND org_id = $2`, [parse(uuid, req.params.id), orgId]); if (!r) throw notFound('Document request');

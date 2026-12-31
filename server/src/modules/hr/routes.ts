@@ -13,6 +13,9 @@ import { fieldRouter, fieldSelfRouter } from './field.js';
 import { mySelfRouter, workRouter } from './workforce.js';
 import { lifeMe, lifeRouter } from './lifecycle.js';
 import { talentMe, talentRouter } from './talent.js';
+import { payxMe, payxRouter } from './payx.js';
+import { timexMe, timexRouter } from './timex.js';
+import { growMe, growRouter } from './grow.js';
 
 /** Phase 56: HRMS SJ, mounted at /api/hr. */
 export const hrRoutes = Router();
@@ -36,4 +39,10 @@ hrRoutes.use('/life', lifeRouter);             // Phase 60: Form 16, loans, sala
 hrRoutes.use('/life-me', lifeMe);
 hrRoutes.use('/talent', talentRouter);         // Phase 60: 360° feedback, pulse surveys
 hrRoutes.use('/talent-me', talentMe);
+hrRoutes.use('/payx', payxRouter);             // Phase 61: bank files, statutory challans, 24Q, 12BB, exit letters
+hrRoutes.use('/payx-me', payxMe);
+hrRoutes.use('/timex', timexRouter);           // Phase 61: timesheets, extra time, approval chains, travel, substitutes
+hrRoutes.use('/timex-me', timexMe);
+hrRoutes.use('/grow', growRouter);             // Phase 61: OKRs, 9-box, headcount, skills, milestones, exits, trainer profit
+hrRoutes.use('/grow-me', growMe);
 hrRoutes.use('/', hrRouter);

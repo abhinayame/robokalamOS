@@ -41,7 +41,15 @@ export interface HrSettings {
   tds_old_slabs: { upto: number | null; rate: number }[]; tds_old_rebate_upto_paise: number; tds_old_standard_deduction_paise: number; wa_self_service: boolean; doc_remind_days: number[];
   // phase 60
   probation_months: number; notice_days: number; probation_notice_days: number; settle_within_days: number; offer_approval: boolean;
+  // phase 61
+  bank_layouts: BankLayout[]; bank_debit_account: string | null;
+  pt_state_slabs: Record<string, { slabs: { upto: number | null; amount: number }[]; february_amount: number | null }>;
+  lwf_enabled: boolean; lwf_rules: Record<string, { employee: number; employer: number; months: number[] }>;
+  challan_rates: { pf_admin_percent: number; edli_percent: number }; tan: string | null; ot_min_minutes: number; headcount_enforce: boolean;
+  milestones_on: boolean; milestone_rewards: Record<string, number>;
 }
+/** Phase 61: a bank's bulk-payment layout. The fields come from the salary rows; labels and order are the bank's. */
+export interface BankLayout { id: string; name: string; delimiter: ',' | '|' | '\\t'; header: boolean; columns: { label: string; field: string }[]; codes?: { same: string; neft: string; rtgs: string }; ifsc_prefix?: string | null }
 export const VEHICLES = ['two_wheeler', 'car', 'public'] as const;
 export type Vehicle = (typeof VEHICLES)[number];
 /** Old tax regime defaults (editable in HR settings; an estimate only, confirm with your accountant). */
@@ -81,6 +89,11 @@ export async function settingsOf(orgId: string, db?: Db): Promise<HrSettings> {
     wa_self_service: !!s.wa_self_service, doc_remind_days: String(s.doc_remind_days ?? '30,7,0').split(',').map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 365),
     probation_months: Number(s.probation_months ?? 6), notice_days: Number(s.notice_days ?? 30), probation_notice_days: Number(s.probation_notice_days ?? 15),
     settle_within_days: Number(s.settle_within_days ?? 2), offer_approval: !!s.offer_approval,
+    bank_layouts: j<BankLayout[]>(s.bank_layouts, []), bank_debit_account: s.bank_debit_account ?? null,
+    pt_state_slabs: j(s.pt_state_slabs, {}), lwf_enabled: !!s.lwf_enabled, lwf_rules: j(s.lwf_rules, {}),
+    challan_rates: { pf_admin_percent: 0.5, edli_percent: 0.5, ...j<Partial<{ pf_admin_percent: number; edli_percent: number }>>(s.challan_rates, {}) }, tan: s.tan ?? null,
+    ot_min_minutes: Number(s.ot_min_minutes ?? 30), headcount_enforce: !!s.headcount_enforce,
+    milestones_on: !!s.milestones_on, milestone_rewards: j(s.milestone_rewards, {}),
   };
 }
 
@@ -164,6 +177,19 @@ export function ptPaise(grossPaise: number, month: string, s: Pick<HrSettings, '
   const slab = [...s.pt_slabs].sort((a, b) => (a.upto ?? Infinity) - (b.upto ?? Infinity)).find((x) => x.upto == null || grossPaise <= x.upto * 100);
   const amount = slab ? Math.round(slab.amount * 100) : 0;
   return amount > 0 && month.endsWith('-02') && s.pt_february_amount_paise != null ? s.pt_february_amount_paise : amount;
+}
+/** Phase 61: professional tax by the employee's work state when HR set slabs for it; otherwise the organization's own slabs. */
+export function ptFor(state: string | null | undefined, grossPaise: number, month: string, s: HrSettings) {
+  const st = state ? s.pt_state_slabs[state] : undefined;
+  if (s.pt_enabled && st && st.slabs?.length) return ptPaise(grossPaise, month, { pt_enabled: true, pt_slabs: st.slabs, pt_february_amount_paise: st.february_amount == null ? null : Math.round(st.february_amount * 100) });
+  return ptPaise(grossPaise, month, s);
+}
+/** Phase 61: labour welfare fund for the month: the state's rule (or the "*" rule), only in the months it is due. */
+export function lwfFor(state: string | null | undefined, month: string, earnedPaise: number, s: HrSettings) {
+  if (!s.lwf_enabled || earnedPaise <= 0) return { employee: 0, employer: 0 };
+  const r = (state && s.lwf_rules[state]) || s.lwf_rules['*'];
+  if (!r || !r.months?.includes(Number(month.slice(5, 7)))) return { employee: 0, employer: 0 };
+  return { employee: Math.round(Number(r.employee) * 100), employer: Math.round(Number(r.employer) * 100) };
 }
 /** ESI on the gross actually earned, for people whose full monthly gross is within the wage limit. Employee share and employer share. */
 export function esiPaise(fullGrossPaise: number, earnedPaise: number, s: Pick<HrSettings, 'esi_enabled' | 'esi_employee_percent' | 'esi_employer_percent' | 'esi_wage_limit_paise'>) {

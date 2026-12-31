@@ -6,7 +6,7 @@ import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { toPaise } from '../fees/money.js';
-import { act, esiPaise, hrPeople, pfPaise, ptPaise, settingsOf, tell, toMin, today, tzOf } from './common.js';
+import { act, esiPaise, hrPeople, lwfFor, pfPaise, ptFor, settingsOf, tell, toMin, today, tzOf } from './common.js';
 import { advanceDue, afterPaid, payClaim, recoverAdvances } from './money.js';
 import { payDays } from './logic.js';
 import { payslipOf } from './self.js';
@@ -27,7 +27,7 @@ const rs = (p: unknown) => Number(p ?? 0) / 100;
 const shapeRow = (r: any) => ({ id: r.id, user_id: r.user_id, full_name: r.full_name, employee_code: r.employee_code, department: r.department, designation: r.designation, pay_month: r.pay_month,
   basic: rs(r.basic_paise), hra: rs(r.hra_paise), allowances: rs(r.allowances_paise), gross: rs(r.gross_paise), pf: rs(r.pf_paise), tds: rs(r.tds_paise), other_deduction: rs(r.other_deduction_paise), lop: rs(r.lop_paise),
   working_days: Number(r.working_days), present_days: Number(r.present_days), paid_leave_days: Number(r.paid_leave_days), lop_days: Number(r.lop_days), net: rs(r.net_paise), note: r.note, status: r.status,
-  pt: rs(r.pt_paise), esi: rs(r.esi_paise), esi_employer: rs(r.esi_employer_paise), advance: rs(r.advance_paise), reimbursement: rs(r.reimbursement_paise), ot_minutes: Number(r.ot_minutes ?? 0), ot: rs(r.ot_paise), payslip_file_id: r.payslip_file_id ?? null,
+  pt: rs(r.pt_paise), esi: rs(r.esi_paise), esi_employer: rs(r.esi_employer_paise), lwf: rs(r.lwf_paise), lwf_employer: rs(r.lwf_employer_paise), work_state: r.work_state ?? null, advance: rs(r.advance_paise), reimbursement: rs(r.reimbursement_paise), ot_minutes: Number(r.ot_minutes ?? 0), ot: rs(r.ot_paise), payslip_file_id: r.payslip_file_id ?? null,
   submitted_at: r.submitted_at, paid_at: r.paid_at, payment_ref: r.payment_ref, paid_by_name: r.paid_by_name ?? null });
 
 payrollRouter.get('/', look, wrap(async (req, res) => {
@@ -68,7 +68,7 @@ payrollRouter.post('/generate', manage, wrap(async (req, res) => {
     const withBonus = bonus ? (await yearlyTaxFor(orgId, e.user_id, fy, gross * 12 + bonus, s)).tax : base.tax;
     const tds = Math.round(base.tax / 12) + Math.max(withBonus - base.tax, 0);
     const earned = Math.max(gross - lop, 0);
-    const pt = ptPaise(earned, b.month, s); const esi = esiPaise(gross, earned, s);
+    const pt = ptFor(e.work_state, earned, b.month, s); const esi = esiPaise(gross, earned, s); const lwf = lwfFor(e.work_state, b.month, earned, s);   // phase 61: state PT and LWF
     // overtime approved for the month (when the organization pays it): hourly rate from the gross and the shift length
     let otMin = 0; let ot = 0;
     if (s.ot_enabled) {
@@ -83,14 +83,14 @@ payrollRouter.post('/generate', manage, wrap(async (req, res) => {
     await exec(`UPDATE hr_claims SET payroll_id = $1 WHERE org_id = $2 AND user_id = $3 AND status = 'approved' AND payroll_id IS NULL AND spent_on <= LAST_DAY($4)`, [rowId, orgId, e.user_id, `${b.month}-01`]);
     const reimb = Number((await queryOne(`SELECT COALESCE(SUM(amount_paise),0) AS t FROM hr_claims WHERE payroll_id = $1 AND status = 'approved'`, [rowId])).t);
     const other = Number(cur?.other_deduction_paise ?? 0);
-    const net = Math.max(gross - lop - pf - tds - pt - esi.employee - advance - other + ot + reimb + bonus, 0);
+    const net = Math.max(gross - lop - pf - tds - pt - esi.employee - lwf.employee - advance - other + ot + reimb + bonus, 0);
     const vals = [basic, hra, allow, gross, pf, tds, lop, days.working_days, days.present_days, days.paid_leave_days, days.lop_days, net, pt, esi.employee, esi.employer, advance, reimb, otMin, ot];
     if (cur) await exec(`UPDATE hr_payroll SET basic_paise = $2, hra_paise = $3, allowances_paise = $4, gross_paise = $5, pf_paise = $6, tds_paise = $7, lop_paise = $8, working_days = $9, present_days = $10, paid_leave_days = $11, lop_days = $12, net_paise = $13,
         pt_paise = $14, esi_paise = $15, esi_employer_paise = $16, advance_paise = $17, reimbursement_paise = $18, ot_minutes = $19, ot_paise = $20, generated_by = $21, generated_at = NOW(3) WHERE id = $1`, [cur.id, ...vals, req.user!.id]);
     else await exec(`INSERT INTO hr_payroll (id, org_id, user_id, pay_month, basic_paise, hra_paise, allowances_paise, gross_paise, pf_paise, tds_paise, lop_paise, working_days, present_days, paid_leave_days, lop_days, net_paise,
         pt_paise, esi_paise, esi_employer_paise, advance_paise, reimbursement_paise, ot_minutes, ot_paise, generated_by)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`, [rowId, orgId, e.user_id, b.month, ...vals, req.user!.id]);
-    await exec(`UPDATE hr_payroll SET bonus_paise = $2, tax_regime = $3 WHERE id = $1`, [rowId, bonus, base.regime]);
+    await exec(`UPDATE hr_payroll SET bonus_paise = $2, tax_regime = $3, lwf_paise = $4, lwf_employer_paise = $5, work_state = $6 WHERE id = $1`, [rowId, bonus, base.regime, lwf.employee, lwf.employer, e.work_state ?? null]);
     if (bonus) await exec(`UPDATE hr_bonuses SET payroll_id = $1 WHERE org_id = $2 AND user_id = $3 AND pay_month = $4 AND payroll_id IS NULL`, [rowId, orgId, e.user_id, b.month]);
     made++;
   }
@@ -112,10 +112,10 @@ payrollRouter.patch('/:id', manage, wrap(async (req, res) => {
   const advance = b.advance == null ? Number(r.advance_paise) : toPaise(b.advance);
   if (b.advance != null) { const due = (await advanceDue(orgId, r.user_id, r.pay_month)).reduce((a: number, x: any) => a + x.amount, 0); if (advance > due) throw badRequest(`At most ₹${(due / 100).toLocaleString('en-IN')} of advances can be recovered this month.`); }
   const s = await settingsOf(orgId); const earned = Math.max(gross - lop, 0);
-  const pt = ptPaise(earned, r.pay_month, s); const esi = esiPaise(gross, earned, s);
-  const net = Math.max(gross - lop - Number(r.pf_paise) - tds - pt - esi.employee - advance - other + Number(r.ot_paise) + Number(r.reimbursement_paise) + Number(r.bonus_paise ?? 0), 0);
-  await exec(`UPDATE hr_payroll SET lop_days = $2, lop_paise = $3, tds_paise = $4, other_deduction_paise = $5, net_paise = $6, note = $7, advance_paise = $8, pt_paise = $9, esi_paise = $10, esi_employer_paise = $11 WHERE id = $1`,
-    [r.id, lopDays, lop, tds, other, net, b.note === undefined ? r.note : (b.note || null), advance, pt, esi.employee, esi.employer]);
+  const pt = ptFor(r.work_state, earned, r.pay_month, s); const esi = esiPaise(gross, earned, s); const lwf = lwfFor(r.work_state, r.pay_month, earned, s);
+  const net = Math.max(gross - lop - Number(r.pf_paise) - tds - pt - esi.employee - lwf.employee - advance - other + Number(r.ot_paise) + Number(r.reimbursement_paise) + Number(r.bonus_paise ?? 0), 0);
+  await exec(`UPDATE hr_payroll SET lop_days = $2, lop_paise = $3, tds_paise = $4, other_deduction_paise = $5, net_paise = $6, note = $7, advance_paise = $8, pt_paise = $9, esi_paise = $10, esi_employer_paise = $11, lwf_paise = $12, lwf_employer_paise = $13 WHERE id = $1`,
+    [r.id, lopDays, lop, tds, other, net, b.note === undefined ? r.note : (b.note || null), advance, pt, esi.employee, esi.employer, lwf.employee, lwf.employer]);
   await act(orgId, r.user_id, req.user!.id, 'payroll_adjusted', `${r.pay_month}: net ₹${(net / 100).toFixed(2)}${b.note ? ` (${b.note})` : ''}`);
   await audit({ orgId, actor: req.user, action: 'hr.payroll_adjusted', entityType: 'hr_payroll', entityId: r.id, previous: { net: rs(r.net_paise) }, next: { net: net / 100, ...b }, req });
   ok(res, { saved: true, net: net / 100 });
@@ -191,8 +191,8 @@ recognitionAdmin.get('/', hrRead, wrap(async (req, res) => {
   const totals = await queryOne(`SELECT COUNT(*) AS n, COALESCE(SUM(points),0) AS pts FROM hr_recognitions WHERE org_id = $1 AND status = 'approved'`, [orgId]);
   ok(res, {
     totals: { recognitions: Number(totals.n), points: Number(totals.pts) },
-    pending: await query(`SELECT r.id, r.reason, r.value_tag, r.points, r.created_at, s.full_name AS sender_name, v.full_name AS receiver_name FROM hr_recognitions r JOIN users s ON s.id = r.sender_id JOIN users v ON v.id = r.receiver_id WHERE r.org_id = $1 AND r.status = 'pending' ORDER BY r.created_at`, [orgId]),
-    all: await query(`SELECT r.id, r.reason, r.value_tag, r.points, r.status, r.created_at, s.full_name AS sender_name, v.full_name AS receiver_name FROM hr_recognitions r JOIN users s ON s.id = r.sender_id JOIN users v ON v.id = r.receiver_id WHERE r.org_id = $1 ORDER BY r.created_at DESC LIMIT 200`, [orgId]),
+    pending: await query(`SELECT r.id, r.reason, r.value_tag, r.points, r.created_at, IF(r.auto_kind IS NULL, s.full_name, 'Automatic milestone') AS sender_name, v.full_name AS receiver_name FROM hr_recognitions r JOIN users s ON s.id = r.sender_id JOIN users v ON v.id = r.receiver_id WHERE r.org_id = $1 AND r.status = 'pending' ORDER BY r.created_at`, [orgId]),
+    all: await query(`SELECT r.id, r.reason, r.value_tag, r.points, r.status, r.created_at, IF(r.auto_kind IS NULL, s.full_name, 'Automatic milestone') AS sender_name, v.full_name AS receiver_name FROM hr_recognitions r JOIN users s ON s.id = r.sender_id JOIN users v ON v.id = r.receiver_id WHERE r.org_id = $1 ORDER BY r.created_at DESC LIMIT 200`, [orgId]),
     top_senders: await query(`SELECT u.full_name, COUNT(*) AS count FROM hr_recognitions r JOIN users u ON u.id = r.sender_id WHERE r.org_id = $1 AND r.status = 'approved' GROUP BY u.id, u.full_name ORDER BY count DESC LIMIT 5`, [orgId]),
     top_receivers: await query(`SELECT u.full_name, SUM(r.points) AS points FROM hr_recognitions r JOIN users u ON u.id = r.receiver_id WHERE r.org_id = $1 AND r.status = 'approved' GROUP BY u.id, u.full_name ORDER BY points DESC LIMIT 5`, [orgId]),
     rewards: await query(`SELECT id, name, description, point_cost, active FROM hr_rewards WHERE org_id = $1 ORDER BY active DESC, point_cost`, [orgId]),

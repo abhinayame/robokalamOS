@@ -358,6 +358,7 @@ export function Payslip({ p }: { p: any }) {
         <tr><td>Loss of pay</td><td className="right">{fmtMoney(p.deductions.loss_of_pay)}</td></tr>
         {p.deductions.pt > 0 && <tr><td>Professional tax</td><td className="right">{fmtMoney(p.deductions.pt)}</td></tr>}
         {p.deductions.esi > 0 && <tr><td>ESI</td><td className="right">{fmtMoney(p.deductions.esi)}</td></tr>}
+        {p.deductions.lwf > 0 && <tr><td>Labour welfare fund</td><td className="right">{fmtMoney(p.deductions.lwf)}</td></tr>}
         {p.deductions.advance > 0 && <tr><td>Advance / loan instalment</td><td className="right">{fmtMoney(p.deductions.advance)}</td></tr>}
         <tr><td>Other</td><td className="right">{fmtMoney(p.deductions.other)}</td></tr></tbody></table>
     </div>

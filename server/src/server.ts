@@ -1,6 +1,8 @@
 import { startLmsReminders, stopLmsReminders } from './modules/lms/auto.js';
 import { startPushWorker, stopPushWorker } from './modules/push/service.js';
 import { startEmailWorker, stopEmailWorker } from './modules/email/outbox.js';
+import { startSubstitutesWorker } from './modules/hr/timex.js';
+import { startMilestonesWorker } from './modules/hr/grow.js';
 import { createApp } from './app.js';
 import { db as dbConfig, env } from './config/env.js';
 import { migrate } from './db/migrate.js';
@@ -60,6 +62,8 @@ async function main() {
   startDemoFunnelWorker();
   startBirthdayWorker();                 // Phase 48: birthday wishes (only schools that turned them on)
   startEmailWorker();
+  startSubstitutesWorker();               // Phase 61: take substitutes off batches after the class
+  startMilestonesWorker();                // Phase 61: anniversaries, milestones, certificate expiry
   startPushWorker();
   startLmsReminders();
   void resumeImports().catch((e) => logger.error({ err: e }, 'could not resume imports'));

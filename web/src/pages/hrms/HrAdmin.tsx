@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, qs } from '../../api';
 import { useAuth } from '../../auth';
-import { Async, Badge, Empty, Field, Modal, StatusBadge, Tabs, useAction, useFetch } from '../../components/ui';
+import { Async, Badge, Empty, Field, Modal, StatusBadge, Tabs, useAction, useFetch, useToast } from '../../components/ui';
+import { decidedMsg } from './Hr61';
 import { fmtDate, fmtDateTime, fmtMoney } from '../../format';
 import { DAY_TONE, FilePick, HR_RED, HrBand, LEAVE_LABEL, MonthGrid, hm, openHrFile, thisMonth, todayYmd } from './HrSelf';
 import { EmployeeLetters, EmployeePay } from './HrExtras';
@@ -212,7 +213,7 @@ export function HrAttendance() {
 export function HrApprovals() {
   const { can } = useAuth(); const manage = can('hr:manage');
   const [st, setSt] = useState<'pending' | 'done'>('pending'); const q = useFetch(() => api.get(`/api/hr/approvals?status=${st}`).then((r) => r.data), [st]);
-  const [dec, setDec] = useState<any>(null); const { busy, run } = useAction();
+  const [dec, setDec] = useState<any>(null); const { busy, run } = useAction(); const toast = useToast();
   const btns = (kind: string, id: string) => manage && st === 'pending' && <div className="row gap-s"><button className="btn sm primary" disabled={busy} onClick={() => setDec({ kind, id, decision: 'approved', note: '' })}>Approve</button><button className="btn sm" disabled={busy} onClick={() => setDec({ kind, id, decision: 'rejected', note: '' })}>Reject</button></div>;
   return <>
     <HrBand title="Approvals" sub="Leave, work from home, attendance corrections and letters. The employee is told as soon as you decide." />
@@ -239,7 +240,7 @@ export function HrApprovals() {
         {!d.documents.length && <tr><td colSpan={5} className="muted">None.</td></tr>}
       </tbody></table></div>
     </div>}</Async>
-    {dec && <Modal title={dec.decision === 'approved' ? 'Approve' : 'Reject'} onClose={() => setDec(null)} footer={<><button className="btn" onClick={() => setDec(null)}>Cancel</button><button className="btn primary" disabled={busy} onClick={() => void run(async () => { await api.post(`/api/hr/${dec.kind}/${dec.id}/decide`, { decision: dec.decision, note: dec.note || null }); setDec(null); q.reload(); }, dec.decision === 'approved' ? 'Approved' : 'Rejected')}>{dec.decision === 'approved' ? 'Approve' : 'Reject'}</button></>}>
+    {dec && <Modal title={dec.decision === 'approved' ? 'Approve' : 'Reject'} onClose={() => setDec(null)} footer={<><button className="btn" onClick={() => setDec(null)}>Cancel</button><button className="btn primary" disabled={busy} onClick={() => void run(async () => { const r = await api.post(`/api/hr/${dec.kind}/${dec.id}/decide`, { decision: dec.decision, note: dec.note || null }); setDec(null); q.reload(); toast(decidedMsg(r.data, dec.decision)); })}>{dec.decision === 'approved' ? 'Approve' : 'Reject'}</button></>}>
       {dec.kind === 'leaves' && dec.decision === 'approved' && <LeaveImpact id={dec.id} />}
       <Field label="Note to the employee (optional)"><input className="input" maxLength={300} value={dec.note} onChange={(e) => setDec({ ...dec, note: e.target.value })} /></Field></Modal>}
   </>;
