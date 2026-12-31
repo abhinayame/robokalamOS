@@ -1,4 +1,5 @@
 import { Icon, IconTile, EMOJI_ICON, type Hue } from './Icon';
+import { useSection } from './section';
 import { Sparkline } from './kit';
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { friendly, ApiError } from '../api';
@@ -81,9 +82,12 @@ export const Stat = ({ label, value, sub, icon, hue, trend, onOpen }: { label: s
   if (onOpen) return <button type="button" className="card stat" onClick={onOpen} aria-label={`${label}: show details`}><div className="stat-top"><IconTile name={ic} hue={hu} size="sm" />{trend && <Sparkline points={trend} />}</div><div className="v"><CountUp value={value} /></div><div className="l">{label}</div>{sub && <div className="s">{sub}</div>}<span className="stat-more">See details <Icon name="chevron" size={12} /></span></button>;
   return <div className="card stat"><div className="stat-top"><IconTile name={ic} hue={hu} size="sm" />{trend && <Sparkline points={trend} />}</div><div className="v"><CountUp value={value} /></div><div className="l">{label}</div>{sub && <div className="s">{sub}</div>}</div>;
 };
-export const PageHead = ({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) => (
-  <div className="page-head"><div><h1>{title}</h1>{sub && <p>{sub}</p>}</div><div className="row wrap">{actions}</div></div>
-);
+export const PageHead = ({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) => {
+  const sec = useSection();   // inside the app: a breadcrumb from the menu (Finance › Fees)
+  return <div className={`page-head${sec ? ' sec-head' : ''}`}><div style={{ minWidth: 0 }}>
+    {sec && <div className="hr-crumbs small"><span>{sec.group}</span>{sec.page && sec.page !== title && <><span aria-hidden>›</span><span>{sec.page}</span></>}</div>}
+    <h1>{title}</h1>{sub && <p>{sub}</p>}</div><div className="row wrap">{actions}</div></div>;
+};
 /** A labelled form control. When the child is a single input/select/textarea, the label is tied to it (click to focus, read by screen readers). */
 export const Field = ({ label, error, hint, children, className = '' }: { label: string; error?: string; hint?: string; children: ReactNode; className?: string }) => {
   const auto = useId();

@@ -3,6 +3,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Bell } from './Bell';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { HrModuleBar } from '../pages/hrms/HrShell';
+import { SectionBar, SectionCtx, type Section } from './section';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { Avatar } from './ui';
@@ -133,6 +134,17 @@ export default function Layout(): ReactNode {
 
   const visible = (i: Item) => (i.perm ? canAny(...i.perm.split('|')) : true) && (i.roles ? hasRole(...i.roles) : true) && !(i.to === '/settings/catalog' && !can('catalog:read'));
   const groups = GROUPS.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length);
+  const isActive = (i: Item) => {
+    const [path, search] = i.to.split('?');
+    return i.end ? loc.pathname === path && (loc.search === (search ? `?${search}` : '')) : search ? loc.pathname === path && loc.search === `?${search}` : (loc.pathname === path || loc.pathname.startsWith(`${path}/`)) && !(path === '/batches' && loc.search);
+  };
+  // the menu part the open page belongs to (longest matching link wins), for the page header and the section bar
+  const section: Section | null = (() => {
+    let best: { g: Group; i: Item } | null = null;
+    for (const g of groups) for (const i of g.items) if (isActive(i) && (!best || i.to.length > best.i.to.length)) best = { g, i };
+    if (!best) return null;
+    return { group: best.g.label, page: best.i.label, hue: HUE[best.g.label] ?? '#4f46e5', pages: best.g.items.map((i) => ({ to: i.to, label: i.label, end: i.end })), activeTo: best.i.to };
+  })();
 
   const isStaff = hasRole('super_admin', 'owner', 'org_admin', 'branch_admin', 'counsellor', 'accountant', 'marketing_manager', 'sales_manager', 'support_manager', 'agent', 'analyst', 'developer');
   const isTeacher = hasRole('teacher');
@@ -153,8 +165,7 @@ export default function Layout(): ReactNode {
           <nav key={g.label} className="nav-group hued" aria-label={g.label} style={{ '--g': HUE[g.label] ?? 'var(--brand)' } as CSSProperties}>
             <div className="nav-label">{g.label}</div>
             {g.items.map((i) => {
-              const [path, search] = i.to.split('?');
-              const active = i.end ? loc.pathname === path && (loc.search === (search ? `?${search}` : '')) : search ? loc.pathname === path && loc.search === `?${search}` : (loc.pathname === path || loc.pathname.startsWith(`${path}/`)) && !(path === '/batches' && loc.search);
+              const active = isActive(i);
               return <NavLink key={i.to} to={i.to} title={mini ? i.label : undefined} aria-label={mini ? i.label : undefined} className={`nav-link ${active ? 'active' : ''}`}><span className="nav-ico" aria-hidden><Icon name={iconFor(i.icon)} size={19} /></span><span className="nav-text">{i.label}</span></NavLink>;
             })}
           </nav>
@@ -177,7 +188,8 @@ export default function Layout(): ReactNode {
           {inst.canInstall && !inst.standalone && <button className="btn sm" onClick={inst.install} title="Install this app on your device"><Icon name="download" size={15} /> Install app</button>}
           <button className="btn sm" onClick={() => logout().then(() => nav('/login'))}><Icon name="logout" size={15} /> Sign out</button>
         </header>
-        <main className={`content${isHr ? ' hrms' : ''}`} id="main">{isHr && <HrModuleBar />}<div className="page" key={loc.pathname}><Outlet /></div></main>
+        <main className={`content look${isHr ? ' hrms' : ''}`} id="main" style={{ '--acc': isHr ? '#E8352A' : section?.hue ?? '#4f46e5' } as CSSProperties}>
+          <SectionCtx.Provider value={section}>{isHr ? <HrModuleBar /> : section && <SectionBar s={section} />}<div className="page" key={loc.pathname}><Outlet /></div></SectionCtx.Provider></main>
       </div>
       <nav className="bottom-nav" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }} aria-label="Quick navigation">
         {bottom.map((b) => <NavLink key={b.to} to={b.to} end={b.end} className={({ isActive }) => (isActive ? 'active' : '')}><span className="ico" aria-hidden><Icon name={iconFor(b.icon)} size={22} /></span>{b.label}</NavLink>)}
