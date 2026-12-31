@@ -52,7 +52,7 @@ Set a rate per km in settings. Then **Travel report → Make claims** creates on
 ## The Android app
 
 - Plain Java with only built-in Android APIs: no Google Play services and no extra libraries. The APK is about 30 KB and needs Android 8.0 or newer.
-- It opens `https://os.robokalam.in/hrms` in a WebView, so it uses the same login and screens.
+- On first start it asks for the address of your Robokalam OS (the one staff open in the browser). It checks that the address really is Robokalam OS with HRMS before saving it, by calling the staff-app endpoint, which must answer with a JSON 401. Then it opens `<address>/hrms` in a WebView, so it uses the same login and screens. If the page cannot load later, the same screen appears again so the address can be fixed. Changing the address unlinks the phone, because a phone key belongs to one server.
 - **My tracking & visits → Link this phone** creates a key for that one phone. Only a hash of the key is stored on the server, and each person can link at most 3 phones. The app then asks, step by step, for:
   - location;
   - location "All the time";
@@ -68,7 +68,7 @@ Set a rate per km in settings. Then **Travel report → Make claims** creates on
 
 ```bash
 KEYSTORE=/safe/place/robokalam-staff.jks KEYSTORE_PASS=... ./android/build.sh
-BASE_URL=https://another-os-address.in ./android/build.sh   # for another address
+BASE_URL=https://your-os-address.in ./android/build.sh   # pre-fill the address on first start
 ```
 
 The script downloads Google's Android platform 34 and build-tools 36 into `android/.tools` once. Then it compiles, signs and writes `android/out/robokalam-staff.apk`. Copy that file to `web/public/downloads/`. **Keep the keystore and its password safe and out of git.** Android only installs an update if it is signed with the same key.
