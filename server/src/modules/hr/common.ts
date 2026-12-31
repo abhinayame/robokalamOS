@@ -39,6 +39,8 @@ export interface HrSettings {
   // phase 59
   track_rates_paise: Partial<Record<Vehicle, number>>; daily_summary_manager: boolean; leave_away_warn_pct: number; regularization_limit: number | null; manager_approvals: boolean;
   tds_old_slabs: { upto: number | null; rate: number }[]; tds_old_rebate_upto_paise: number; tds_old_standard_deduction_paise: number; wa_self_service: boolean; doc_remind_days: number[];
+  // phase 60
+  probation_months: number; notice_days: number; probation_notice_days: number; settle_within_days: number; offer_approval: boolean;
 }
 export const VEHICLES = ['two_wheeler', 'car', 'public'] as const;
 export type Vehicle = (typeof VEHICLES)[number];
@@ -77,6 +79,8 @@ export async function settingsOf(orgId: string, db?: Db): Promise<HrSettings> {
     regularization_limit: s.regularization_limit == null ? null : Number(s.regularization_limit), manager_approvals: !!s.manager_approvals,
     tds_old_slabs: j(s.tds_old_slabs, DEFAULT_OLD_SLABS), tds_old_rebate_upto_paise: Number(s.tds_old_rebate_upto_paise ?? 50000000), tds_old_standard_deduction_paise: Number(s.tds_old_standard_deduction_paise ?? 5000000),
     wa_self_service: !!s.wa_self_service, doc_remind_days: String(s.doc_remind_days ?? '30,7,0').split(',').map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 365),
+    probation_months: Number(s.probation_months ?? 6), notice_days: Number(s.notice_days ?? 30), probation_notice_days: Number(s.probation_notice_days ?? 15),
+    settle_within_days: Number(s.settle_within_days ?? 2), offer_approval: !!s.offer_approval,
   };
 }
 
@@ -110,6 +114,12 @@ export async function tell(orgId: string, userIds: string[], title: string, body
 export async function hrPeople(orgId: string): Promise<string[]> {
   return (await query(`SELECT DISTINCT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id JOIN users u ON u.id = ur.user_id
      WHERE ur.org_id = $1 AND r.code IN ('hr_manager','org_admin','owner') AND u.status = 'active' AND u.deleted_at IS NULL`, [orgId])).map((r: any) => r.user_id);
+}
+
+/** Everyone who may confirm payroll (owners and admins by default): they approve salary changes, loans and offers. */
+export async function confirmers(orgId: string): Promise<string[]> {
+  return (await query(`SELECT DISTINCT ur.user_id FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions pe ON pe.id = rp.permission_id JOIN users u ON u.id = ur.user_id
+     WHERE ur.org_id = $1 AND pe.code = 'hr:payroll_confirm' AND u.status = 'active' AND u.deleted_at IS NULL`, [orgId])).map((r: any) => r.user_id);
 }
 
 // ------------------------------------------------------------------ dates

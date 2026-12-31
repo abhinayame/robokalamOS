@@ -27,9 +27,9 @@ export const lettersRouter = Router();
 lettersRouter.use(requireOrg);
 const read = requirePerm('hr:read'); const manage = requirePerm('hr:manage'); const self = requirePerm('hr:self');
 
-export const LETTER_KINDS = ['offer', 'appointment', 'salary_certificate', 'experience', 'relieving', 'address_proof', 'increment', 'other'] as const;
+export const LETTER_KINDS = ['offer', 'appointment', 'salary_certificate', 'experience', 'relieving', 'address_proof', 'increment', 'confirmation', 'other'] as const;
 export const KIND_LABEL: Record<(typeof LETTER_KINDS)[number], string> = { offer: 'Offer letter', appointment: 'Appointment letter', salary_certificate: 'Salary certificate', experience: 'Experience letter',
-  relieving: 'Relieving letter', address_proof: 'Address proof letter', increment: 'Increment letter', other: 'Letter' };
+  relieving: 'Relieving letter', address_proof: 'Address proof letter', increment: 'Increment letter', confirmation: 'Confirmation letter', other: 'Letter' };
 /** Which letter kind answers a document request. */
 export const KIND_FOR_DOC: Record<string, (typeof LETTER_KINDS)[number]> = { 'Experience letter': 'experience', 'Salary certificate': 'salary_certificate', 'Relieving letter': 'relieving',
   'Address proof letter': 'address_proof', 'Employment verification letter': 'experience', 'Offer letter copy': 'offer' };
@@ -107,7 +107,7 @@ export async function ensureTemplates(orgId: string) {
 }
 
 const inr = (paise: number) => (paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
-const fmtDate = (v: unknown) => { if (!v) return ''; const s = String(v instanceof Date ? v.toISOString() : v).slice(0, 10); const d = new Date(`${s}T00:00:00Z`); return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }); };
+export const fmtDate = (v: unknown) => { if (!v) return ''; const s = String(v instanceof Date ? v.toISOString() : v).slice(0, 10); const d = new Date(`${s}T00:00:00Z`); return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }); };
 
 /** Everything a template can use for an employee or a candidate. */
 export async function letterValues(orgId: string, who: { user_id?: string | null; candidate_id?: string | null }) {
@@ -214,6 +214,10 @@ lettersRouter.post('/preview', read, wrap(async (req, res) => {
 lettersRouter.post('/', manage, wrap(async (req, res) => {
   const b = parse(issueBody, req.body); const orgId = orgIdOf(req); const p = await prepare(orgId, b);
   if (p.missing.length) throw badRequest(`Fill in: ${p.missing.join(', ')}.`, { missing: p.missing });
+  if (p.t.kind === 'offer' && b.candidate_id) {     // phase 60: offers may need an owner/admin approval first
+    const { offerCleared } = await import('./hiring.js'); const c = await queryOne(`SELECT id, offer_status FROM hr_candidates WHERE id = $1 AND org_id = $2`, [b.candidate_id, orgId]);
+    if (c) await offerCleared(req, orgId, c);
+  }
   const out = await issueLetter(req, orgId, { kind: p.t.kind, title: b.title || p.t.name, text: p.text, template_id: p.t.id, needs_signature: !!p.t.needs_signature, user_id: b.user_id ?? null, candidate_id: b.candidate_id ?? null, doc_request_id: b.doc_request_id ?? null });
   ok(res, out, undefined, 201);
 }));

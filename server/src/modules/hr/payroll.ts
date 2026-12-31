@@ -47,6 +47,7 @@ payrollRouter.get('/', look, wrap(async (req, res) => {
 payrollRouter.post('/generate', manage, wrap(async (req, res) => {
   const b = parse(z.object({ month: monthQ, user_ids: z.array(uuid).max(1000).optional() }), req.body); const orgId = orgIdOf(req);
   const d = await today(orgId); if (b.month > d.slice(0, 7)) throw badRequest('You cannot prepare payroll for a month that has not started.');
+  await (await import('./lifecycle.js')).applyDueRevisions(orgId, req.user!.id);   // phase 60: approved salary changes whose date has come
   const s = await settingsOf(orgId); const tz = await tzOf(orgId);
   const p = new Params(); let w = `e.org_id = ${p.add(orgId)} AND e.status <> 'exited' AND (e.join_date IS NULL OR e.join_date <= LAST_DAY(${p.add(`${b.month}-01`)}))`;
   if (b.user_ids?.length) w += ` AND e.user_id IN ${p.in(b.user_ids)}`;
