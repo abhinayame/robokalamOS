@@ -89,6 +89,7 @@ import { workshopResults } from './modules/ops/workshopresults.js';
 import { photoConsentRouter, privacyFamilyRouter, privacyRouter } from './modules/privacy/index.js';
 import { mfaAdmin } from './modules/auth/mfa.js';
 import { franchise } from './modules/ops/franchise.js';
+import { hrRoutes } from './modules/hr/routes.js';
 import { orgAlertsRouter } from './modules/system/orgalerts.js';
 import progressRoutes from './modules/progress/routes.js';
 import portfolioRoutes from './modules/portfolio/routes.js';
@@ -213,7 +214,8 @@ export function createApp() {
   app.use('/api/privacy', privacyRouter);
   app.use('/api/photo-consent', photoConsentRouter);
   app.use('/api/security', mfaAdmin);
-  app.use('/api/franchise', franchise);                // Phase 55: franchise centres: totals and royalties for the head office                  // Phase 55: require two-step sign-in for staff   // Phase 55: may the child be in shared photos             // Phase 54: children's data requests, erasure, access log, retention review
+  app.use('/api/franchise', franchise);                // Phase 55: franchise centres: totals and royalties for the head office
+  app.use('/api/hr', hrRoutes);                        // Phase 56: HRMS SJ (employees, attendance, leave, payroll, recognition, analytics)
   app.use('/api/alerts', orgAlertsRouter);            // Phase 54: alerts for an organization's own admins
   app.use('/api/workshops', workshopResults);         // Phase 55: results per school, places and trainer suggestions
   app.use('/api/workshops', workshopExtras);          // Phase 54: class list + certificates, kits, trainer days away and own workshops

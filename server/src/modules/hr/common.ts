@@ -1,0 +1,112 @@
+import { exec, pool, query, queryOne, type Db } from '../../db/pool.js';
+import { badRequest, notFound } from '../../lib/errors.js';
+import { notifyUsers } from '../../lib/notify.js';
+import { todayIn } from '../fees/money.js';
+import { orgInfo } from '../fees/service.js';
+
+/**
+ * Phase 56: HRMS SJ, shared pieces. An employee is a staff user of the organization with an HR profile (hr_employees). Dates are the
+ * organization's local dates; times are stored in UTC and shown in local time.
+ */
+export const LEAVE_TYPES = ['earned', 'sick', 'casual', 'maternity', 'unpaid'] as const;
+export type LeaveType = (typeof LEAVE_TYPES)[number];
+export const LEAVE_LABEL: Record<LeaveType, string> = { earned: 'Earned leave', sick: 'Sick leave', casual: 'Casual leave', maternity: 'Maternity leave', unpaid: 'Unpaid leave' };
+export const DOC_TYPES = ['Experience letter', 'Salary certificate', 'Employment verification letter', 'Address proof letter', 'Relieving letter', 'Offer letter copy', 'Form 16', 'Other'] as const;
+
+/** India new tax regime slabs (FY 2025-26), used only until HR changes them in Settings. Upper limits in rupees; null = no limit. */
+export const DEFAULT_SLABS = [{ upto: 400000, rate: 0 }, { upto: 800000, rate: 5 }, { upto: 1200000, rate: 10 }, { upto: 1600000, rate: 15 },
+  { upto: 2000000, rate: 20 }, { upto: 2400000, rate: 25 }, { upto: null, rate: 30 }];
+export const DEFAULT_DEPARTMENTS = ['Teaching', 'Operations', 'Sales', 'Marketing', 'Finance', 'HR', 'Technology'];
+export const DEFAULT_DESIGNATIONS = ['Robotics trainer', 'Senior trainer', 'Centre manager', 'Counsellor', 'Accountant', 'HR executive', 'Developer'];
+
+const j = <T>(v: unknown, d: T): T => { if (v == null) return d; if (typeof v !== 'string') return v as T; try { return JSON.parse(v) as T; } catch { return d; } };
+
+export interface HrSettings {
+  company_name: string | null; company_email: string | null; company_phone: string | null; company_address: string | null; company_website: string | null;
+  departments: string[]; designations: string[];
+  earned_leave_days: number; sick_leave_days: number; casual_leave_days: number; maternity_leave_days: number;
+  wfh_needs_approval: boolean; pf_percent: number; pf_wage_cap_paise: number | null;
+  tds_slabs: { upto: number | null; rate: number }[]; tds_rebate_upto_paise: number; tds_standard_deduction_paise: number;
+  recognition_allowance: number; recognition_approval_over: number;
+}
+
+export async function settingsOf(orgId: string, db?: Db): Promise<HrSettings> {
+  let s = await queryOne(`SELECT * FROM hr_settings WHERE org_id = $1`, [orgId], db);
+  if (!s) { await exec(`INSERT IGNORE INTO hr_settings (org_id) VALUES ($1)`, [orgId], db); s = await queryOne(`SELECT * FROM hr_settings WHERE org_id = $1`, [orgId], db); }
+  return {
+    company_name: s.company_name, company_email: s.company_email, company_phone: s.company_phone, company_address: s.company_address, company_website: s.company_website,
+    departments: j<string[]>(s.departments, DEFAULT_DEPARTMENTS), designations: j<string[]>(s.designations, DEFAULT_DESIGNATIONS),
+    earned_leave_days: Number(s.earned_leave_days), sick_leave_days: Number(s.sick_leave_days), casual_leave_days: Number(s.casual_leave_days), maternity_leave_days: Number(s.maternity_leave_days),
+    wfh_needs_approval: !!s.wfh_needs_approval, pf_percent: Number(s.pf_percent), pf_wage_cap_paise: s.pf_wage_cap_paise == null ? null : Number(s.pf_wage_cap_paise),
+    tds_slabs: j(s.tds_slabs, DEFAULT_SLABS), tds_rebate_upto_paise: Number(s.tds_rebate_upto_paise), tds_standard_deduction_paise: Number(s.tds_standard_deduction_paise),
+    recognition_allowance: Number(s.recognition_allowance), recognition_approval_over: Number(s.recognition_approval_over),
+  };
+}
+
+export const allotmentOf = (s: HrSettings, t: LeaveType) => t === 'earned' ? s.earned_leave_days : t === 'sick' ? s.sick_leave_days : t === 'casual' ? s.casual_leave_days : t === 'maternity' ? s.maternity_leave_days : 0;
+
+export async function tzOf(orgId: string) { return (await orgInfo(orgId)).tz; }
+export async function today(orgId: string) { return todayIn(await tzOf(orgId)); }
+
+/** The employee's HR profile, or 404. Only active/inactive profiles of this organization. */
+export async function employeeOf(orgId: string, userId: string, db?: Db) {
+  const e = await queryOne(`SELECT e.*, u.full_name, u.email FROM hr_employees e JOIN users u ON u.id = e.user_id WHERE e.org_id = $1 AND e.user_id = $2`, [orgId, userId], db);
+  if (!e) throw notFound('Employee profile');
+  return e;
+}
+/** For the employee's own pages: a clear message when HR has not added them yet. */
+export async function selfOf(orgId: string, userId: string) {
+  const e = await queryOne(`SELECT e.*, u.full_name, u.email FROM hr_employees e JOIN users u ON u.id = e.user_id WHERE e.org_id = $1 AND e.user_id = $2`, [orgId, userId]);
+  if (!e) throw badRequest('HR has not added you as an employee yet. Ask your HR manager to add you in HRMS SJ.');
+  if (e.status === 'exited') throw badRequest('Your employee profile is closed.');
+  return e;
+}
+
+/** One line in the employee's activity timeline. */
+export async function act(orgId: string, userId: string, actorId: string | null, action: string, detail?: string | null, db?: Db) {
+  await exec(`INSERT INTO hr_activity (org_id, user_id, actor_id, action, detail) VALUES ($1,$2,$3,$4,$5)`, [orgId, userId, actorId, action, detail?.slice(0, 500) ?? null], db);
+}
+export async function tell(orgId: string, userIds: string[], title: string, body?: string | null, link = '/hrms') {
+  if (userIds.length) await notifyUsers(pool, { orgId, userIds, kind: 'hr', title, body, link }).catch(() => undefined);
+}
+/** Everyone who runs HR in the organization (to tell them about new requests). */
+export async function hrPeople(orgId: string): Promise<string[]> {
+  return (await query(`SELECT DISTINCT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id JOIN users u ON u.id = ur.user_id
+     WHERE ur.org_id = $1 AND r.code IN ('hr_manager','org_admin','owner') AND u.status = 'active' AND u.deleted_at IS NULL`, [orgId])).map((r: any) => r.user_id);
+}
+
+// ------------------------------------------------------------------ dates
+export const ymd = (d: Date) => d.toISOString().slice(0, 10);
+export const addDays = (date: string, n: number) => { const d = new Date(`${date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return ymd(d); };
+export const weekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
+export const weekOffs = (csv: string | null | undefined) => new Set(String(csv ?? '').split(',').filter((x) => x !== '').map(Number));
+export const monthDays = (m: string) => { const [y, mm] = m.split('-').map(Number); const n = new Date(Date.UTC(y!, mm!, 0)).getUTCDate(); return Array.from({ length: n }, (_, i) => `${m}-${String(i + 1).padStart(2, '0')}`); };
+export async function holidaySet(orgId: string, from: string, to: string, db?: Db) {
+  return new Set((await query(`SELECT DATE_FORMAT(holiday_on, '%Y-%m-%d') AS d FROM hr_holidays WHERE org_id = $1 AND holiday_on BETWEEN $2 AND $3 AND kind <> 'optional'`, [orgId, from, to], db)).map((r: any) => r.d as string));
+}
+/** Working days between two dates (inclusive) for an employee: not a week-off, not a holiday. */
+export function workingDates(from: string, to: string, offs: Set<number>, holidays: Set<string>) {
+  const out: string[] = []; for (let d = from; d <= to; d = addDays(d, 1)) if (!offs.has(weekday(d)) && !holidays.has(d)) out.push(d);
+  return out;
+}
+/** Local HH:MM of a UTC instant. */
+export const localHM = (at: Date | string, tz: string) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(at));
+export const toMin = (hm: string) => { const [h, m] = hm.split(':').map(Number); return h! * 60 + (m ?? 0); };
+
+// ------------------------------------------------------------------ pay
+/** Yearly income tax estimate under the slabs in Settings (with the standard deduction and the rebate limit). Rupee amounts in paise. */
+export function yearlyTaxPaise(grossYearPaise: number, s: Pick<HrSettings, 'tds_slabs' | 'tds_rebate_upto_paise' | 'tds_standard_deduction_paise'>) {
+  const taxable = Math.max(grossYearPaise - s.tds_standard_deduction_paise, 0);
+  if (taxable <= s.tds_rebate_upto_paise) return 0;
+  let tax = 0; let lower = 0;
+  for (const slab of [...s.tds_slabs].sort((a, b) => (a.upto ?? Infinity) - (b.upto ?? Infinity))) {
+    const upper = slab.upto == null ? Infinity : slab.upto * 100;
+    if (taxable > lower) tax += (Math.min(taxable, upper) - lower) * (slab.rate / 100);
+    lower = upper; if (taxable <= upper) break;
+  }
+  return Math.round(tax * 1.04);                     // with 4% health and education cess
+}
+export function pfPaise(basicPaise: number, s: Pick<HrSettings, 'pf_percent' | 'pf_wage_cap_paise'>) {
+  const base = s.pf_wage_cap_paise == null ? basicPaise : Math.min(basicPaise, s.pf_wage_cap_paise);
+  return Math.round(base * s.pf_percent / 100);
+}
