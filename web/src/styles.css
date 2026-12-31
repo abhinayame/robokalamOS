@@ -193,3 +193,4 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .topic-tick.overdue { border-color: var(--warn); background: var(--warn-soft); }
 .syllabus-row { display: grid; grid-template-columns: 28px minmax(0, 1.2fr) minmax(0, 1.6fr) 64px auto; gap: 8px; align-items: center; }
 @media (max-width: 720px) { .syllabus-row { grid-template-columns: 24px minmax(0, 1fr) 56px; } .syllabus-row > :nth-child(3) { grid-column: 2 / -1; } .syllabus-row > :last-child { grid-column: 2 / -1; } }
+@media (max-width: 900px) { .track-grid { grid-template-columns: minmax(0, 1fr) !important; } }

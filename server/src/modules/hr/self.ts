@@ -31,7 +31,8 @@ selfRouter.get('/', wrap(async (req, res) => {
   const s = await settingsOf(orgId);
   if (!e) return ok(res, { employee: null, company: s.company_name });
   ok(res, { employee: { ...shapeEmployee(e), bank_account: mask(e.bank_account_no), bank_ifsc: e.bank_ifsc ?? null, wa_phone: e.wa_phone ?? null, wa_alerts_on: !!e.wa_opt_in_at },
-    company: s.company_name, wfh_needs_approval: s.wfh_needs_approval, geofence_mode: s.geofence_mode, wa_alerts_offered: Object.keys(s.wa_alerts).length > 0 });
+    company: s.company_name, wfh_needs_approval: s.wfh_needs_approval, geofence_mode: s.geofence_mode, wa_alerts_offered: Object.keys(s.wa_alerts).length > 0,
+    selfie_check_in: s.selfie_check_in, track_on: !!e.track_on, track_consent: !!e.track_consent_at });
 }));
 export const shapeEmployee = (e: any, withPay = true) => ({
   user_id: e.user_id, full_name: e.full_name, email: e.email, employee_code: e.employee_code, department: e.department, designation: e.designation,

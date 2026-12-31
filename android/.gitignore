@@ -1,0 +1,5 @@
+.tools/
+build/
+out/
+*.jks
+*.keystore

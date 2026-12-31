@@ -83,6 +83,7 @@ import { ExpensesProfit, FranchisePage, SchoolPipeline, SignPage } from './pages
 import { HrmsHome, MyAnnouncements, MyAttendance, MyDocuments, MyHr, MyLeave, MyPayslips, MyTasks, Recognition } from './pages/hrms/HrSelf';
 import { HrAnnouncements, HrApprovals, HrAttendance, HrDashboard, HrEmployee, HrEmployees, HrTasks } from './pages/hrms/HrAdmin';
 import { HrAnalytics, HrPayroll, HrSettings } from './pages/hrms/HrMore';
+import { HrTracking, MyTracking } from './pages/hrms/HrTracking';
 import { HrHelpdesk, HrHiring, HrLetters, HrMoney, HrOnboarding, HrOrgChart, HrPlaces, HrReviews, HrTraining, MyChecklist, MyClaims, MyHelpdesk, MyInterviews, MyLetters, MyReviews, PublicHrLetter } from './pages/hrms/HrExtras';
 import { SecuritySettings } from './pages/twoStep';
 import { MyWorkshops } from './pages/workshopTools';
@@ -230,6 +231,8 @@ export default function App() {
         <Route path="hrms/letters" element={<Guard perm="hr:read"><HrLetters /></Guard>} />
         <Route path="hrms/helpdesk" element={<Guard perm="hr:read"><HrHelpdesk /></Guard>} />
         <Route path="hrms/places" element={<Guard perm="hr:read"><HrPlaces /></Guard>} />
+        <Route path="hrms/tracking" element={<Guard perm="hr:read"><HrTracking /></Guard>} />
+        <Route path="hrms/me/tracking" element={<Guard perm="hr:self"><MyTracking /></Guard>} />
         <Route path="certificates" element={<Guard perm="cert:read"><Certificates /></Guard>} />
         <Route path="learn" element={<Learn />} />
         <Route path="learn/record" element={<LearningRecord />} />

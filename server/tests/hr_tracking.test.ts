@@ -84,6 +84,14 @@ describe('recording only while checked in at work', () => {
     expect((await appPost(batch)).body.data).toMatchObject({ stored: 0, repeated: 11 });   // the app resends after a network error
     const dev = await queryOne(`SELECT app_version, last_seen_at FROM hr_track_devices WHERE user_id = $1`, [t1Id]); expect(dev.app_version).toBe('1.0.0'); expect(dev.last_seen_at).toBeTruthy();
   });
+  it('accepts the Android app\'s exact format: times in epoch milliseconds, speed in m/s, charging flag, start event', async () => {
+    const at = Date.now() - 9.5 * 60_000;   // where the walk ended, so distances in later tests stay the same
+    const r = await appPost({ points: [{ at, lat: 17.4948, lng: 78.4096, accuracy: 9, speed: 5.5, mock: false, battery: 61, charging: true }],
+      events: [{ at: at - 1000, kind: 'tracking_start' }], app_version: '1.0.0' });
+    expect(r.body.data).toMatchObject({ stored: 1, events: 1, track: true });
+    const p = await queryOne(`SELECT speed_kmh, battery, charging, mock FROM hr_track_points WHERE user_id = $1 AND at = $2`, [t1Id, new Date(at)]);
+    expect(Number(p.speed_kmh)).toBeCloseTo(19.8, 1); expect(Number(p.battery)).toBe(61); expect(!!p.charging).toBe(true); expect(!!p.mock).toBe(false);
+  });
   it('the website can send points too, for the signed-in person only', async () => {
     const r = await t1.post('/api/hr/track-me/pings', { points: [{ at: iso(5 * 60_000), lat: 17.4948, lng: 78.4106, accuracy: 15 }] });
     expect(r.status).toBe(200); expect(r.body.data.stored).toBe(1);

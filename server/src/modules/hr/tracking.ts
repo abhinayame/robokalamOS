@@ -53,7 +53,8 @@ export function analyzeDay(points: TrackPoint[]) {
     const d = haversineKm(last, p) * 1000; const dt = Math.max((p.at.getTime() - last.at.getTime()) / 1000, 1);
     if (d < Math.max(MIN_MOVE, (p.accuracy_m ?? 0) * 0.5)) continue;
     if (d / dt > MAX_SPEED) { jumps++; continue; }
-    metres += d; if (d / dt > 1) movingSec += dt; last = p; path.push(p);
+    // above 1.8 km/h counts as moving, so walking staff count too
+    metres += d; if (d / dt > 0.5) movingSec += dt; last = p; path.push(p);
   }
   const stops: Stop[] = []; let i = 0;
   while (i < good.length) {
@@ -227,7 +228,7 @@ trackSelfRouter.post('/selfie/:attendanceId', limit('upload', 20), express.raw({
   const a = await queryOne(`SELECT id, selfie_file_id, check_in_at FROM hr_attendance WHERE id = $1 AND org_id = $2 AND user_id = $3`, [parse(uuid, req.params.attendanceId), orgId, me(req)]);
   if (!a) throw notFound('Check-in'); if (a.selfie_file_id) throw conflict('A photo is already saved for this check-in.', 'HAS_SELFIE');
   if (Date.now() - new Date(a.check_in_at).getTime() > 15 * 60_000) throw conflict('Add the photo within 15 minutes of checking in.', 'TOO_LATE');
-  const ct = String(req.get('content-type') ?? ''); if (!ct.startsWith('image/')) throw badRequest('Send a photo.');
+  if (!/\.(jpe?g|png|webp|heic|heif)$/i.test(String(req.query.name ?? ''))) throw badRequest('Send a photo (JPG, PNG, WebP or HEIC).');
   const f = await storeHrFile(req, me(req)); await exec(`UPDATE hr_attendance SET selfie_file_id = $2 WHERE id = $1`, [a.id, f.id]);
   ok(res, { file_id: f.id }, undefined, 201);
 }));
