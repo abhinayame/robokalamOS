@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- RKemploy icon: red background with "RK employ · KALAMITE" in white (PNGs per density in res/mipmap-*) -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-  <background android:drawable="@color/hr_red" />
-  <foreground android:drawable="@drawable/ic_fg" />
+  <background android:drawable="@mipmap/ic_launcher_bg" />
+  <foreground android:drawable="@mipmap/ic_launcher_fg" />
 </adaptive-icon>
