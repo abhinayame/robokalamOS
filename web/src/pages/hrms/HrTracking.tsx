@@ -279,7 +279,7 @@ export function MyTracking() {
           {' '}<span className="small">Today: {d.today.km} km · last point {time(d.today.last_at)}</span></p>
         {app ? <AppPanel app={app} st={appState} d={d} onDone={() => { readApp(); q.reload(); }} />
           : <div className="stack">
-            <div className="card card-pad" style={{ background: '#fff5f4', borderColor: HR_RED }}><b>Use the Robokalam Staff app on your Android phone.</b> It keeps sharing in the background while you are checked in, even with the screen off.
+            <div className="card card-pad" style={{ background: '#fff5f4', borderColor: HR_RED }}><b>Use the RKemploy app on your Android phone.</b> It keeps sharing in the background while you are checked in, even with the screen off.
               <ol className="small" style={{ marginBottom: 0 }}><li><a href="/downloads/robokalam-staff.apk" download>Download the app (APK)</a> on your phone and open it. Allow “install unknown apps” if the phone asks.</li>
                 <li>Sign in, open My tracking & visits, and tap <b>Link this phone</b>.</li><li>Allow location <b>“All the time”</b> and let the app ignore battery optimisation, so the phone does not stop it.</li></ol></div>
             {d.track && <div><label className="row gap-s"><input type="checkbox" checked={browserOn} onChange={(e) => setBrowserOn(e.target.checked)} /> Share from this browser while this page stays open</label>

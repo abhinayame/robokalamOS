@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
     private void showSetup(String problem) {
         android.widget.LinearLayout box = new android.widget.LinearLayout(this);
         box.setOrientation(android.widget.LinearLayout.VERTICAL); int pad = (int) (24 * getResources().getDisplayMetrics().density); box.setPadding(pad, pad * 2, pad, pad);
-        android.widget.TextView title = new android.widget.TextView(this); title.setText("Robokalam Staff"); title.setTextSize(24); title.setTextColor(0xFFE8352A);
+        android.widget.TextView title = new android.widget.TextView(this); title.setText("RKemploy"); title.setTextSize(24); title.setTextColor(0xFFE8352A);
         android.widget.TextView info = new android.widget.TextView(this); info.setTextSize(15); info.setPadding(0, pad / 2, 0, pad / 2);
         info.setText("Enter the address of your Robokalam OS, the same one you open in the browser to sign in (for example https://os.yourschool.in). Ask HR if you are not sure.");
         android.widget.TextView err = new android.widget.TextView(this); err.setTextColor(0xFFB91C1C); err.setText(problem == null ? "" : problem);
@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
         PowerManager pm = getSystemService(PowerManager.class);
         if (!pm.isIgnoringBatteryOptimizations(getPackageName())) {
             new AlertDialog.Builder(this).setTitle("Keep sharing while checked in")
-                .setMessage("Some phones stop apps to save battery. Allow Robokalam Staff to run so your location keeps reaching HR while you are at work.")
+                .setMessage("Some phones stop apps to save battery. Allow RKemploy to run so your location keeps reaching HR while you are at work.")
                 .setPositiveButton("Allow", (d, w) -> openSettings("battery")).setNegativeButton("Not now", null).show();
         }
     }

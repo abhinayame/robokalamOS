@@ -5,7 +5,7 @@ Live location, routes, distance, client visits and travel allowance for staff wh
 It has two parts:
 
 1. **The website.** HR's live map and reports, and each employee's own tracking page.
-2. **The Robokalam Staff Android app** (`android/`). This is HRMS SJ inside an app, plus a background service. The service keeps sending the phone's location while the employee is checked in at work, even with the screen off.
+2. **The RKemploy Android app** (named Robokalam Staff before 1.0.2) (`android/`). This is HRMS SJ inside an app, plus a background service. The service keeps sending the phone's location while the employee is checked in at work, even with the screen off.
 
 ## The rules it follows
 

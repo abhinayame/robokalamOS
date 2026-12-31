@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="app_name">Robokalam Staff</string>
+  <string name="app_name">RKemploy</string>
   <!-- the Robokalam OS address offered on first start; empty = the person types it. build.sh fills it when BASE_URL is given -->
   <string name="base_url" translatable="false"></string>
 </resources>
