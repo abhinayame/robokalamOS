@@ -2,6 +2,7 @@ import { BrandMark, useBrand, useInstall } from '../brand';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Bell } from './Bell';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { HrModuleBar } from '../pages/hrms/HrShell';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { Avatar } from './ui';
@@ -124,7 +125,7 @@ export default function Layout(): ReactNode {
   // desktop: the menu can shrink to an icon rail for more room (bot builder, inbox …); remembered per browser
   const [mini, setMini] = useState(() => { try { return localStorage.getItem('rk-nav-mini') === '1'; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem('rk-nav-mini', mini ? '1' : '0'); } catch { /* private mode */ } }, [mini]);
-  const loc = useLocation();
+  const loc = useLocation(); const isHr = /^\/hrms(\/|$)/i.test(loc.pathname);
   const nav = useNavigate();
   const [orgs, setOrgs] = useState<any[]>([]);
   useEffect(() => { setOpen(false); }, [loc.pathname, loc.search]);
@@ -176,7 +177,7 @@ export default function Layout(): ReactNode {
           {inst.canInstall && !inst.standalone && <button className="btn sm" onClick={inst.install} title="Install this app on your device"><Icon name="download" size={15} /> Install app</button>}
           <button className="btn sm" onClick={() => logout().then(() => nav('/login'))}><Icon name="logout" size={15} /> Sign out</button>
         </header>
-        <main className="content" id="main"><div className="page" key={loc.pathname}><Outlet /></div></main>
+        <main className={`content${isHr ? ' hrms' : ''}`} id="main">{isHr && <HrModuleBar />}<div className="page" key={loc.pathname}><Outlet /></div></main>
       </div>
       <nav className="bottom-nav" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }} aria-label="Quick navigation">
         {bottom.map((b) => <NavLink key={b.to} to={b.to} end={b.end} className={({ isActive }) => (isActive ? 'active' : '')}><span className="ico" aria-hidden><Icon name={iconFor(b.icon)} size={22} /></span>{b.label}</NavLink>)}

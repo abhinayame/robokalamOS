@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { HrAvatar, hrWhere } from './HrShell';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { api } from '../../api';
 import { MARK_TONE } from './attTones';
 import { useAuth } from '../../auth';
-import { Async, Badge, Empty, Field, Modal, PageHead, StatusBadge, Tabs, useAction, useFetch, useToast } from '../../components/ui';
+import { Async, Badge, Empty, Field, Modal, StatusBadge, Tabs, useAction, useFetch, useToast } from '../../components/ui';
 import { fmtDate, fmtDateTime, fmtMoney } from '../../format';
 
 /** Phase 56: HRMS SJ, the employee's own pages. Every staff member with an HR profile uses these. */
@@ -26,11 +27,16 @@ export function HrmsHome() {
 }
 
 /** The header strip shared by every HRMS SJ page. */
-export function HrBand({ title, sub, actions }: { title: string; sub?: string; actions?: React.ReactNode }) {
-  return <div style={{ borderLeft: `6px solid ${HR_RED}`, paddingLeft: 12, marginBottom: 4 }}>
-    <div className="small" style={{ color: HR_RED, fontWeight: 800, letterSpacing: '.08em' }}>HRMS SJ</div>
-    <PageHead title={title} sub={sub} actions={actions} />
-  </div>;
+export function HrBand({ title, sub, actions, avatar, meta }: { title: string; sub?: string; actions?: React.ReactNode; avatar?: string; meta?: React.ReactNode }) {
+  const { pathname } = useLocation(); const w = hrWhere(pathname.toLowerCase().replace(/\/$/, ''));
+  return <header className="hr-head">
+    <div className="hr-crumbs small"><span>HRMS SJ</span>{w.module && <><span aria-hidden>›</span><span>{w.module.label}</span></>}{w.page && w.page.label !== title && <><span aria-hidden>›</span><span>{w.page.label}</span></>}</div>
+    <div className="hr-head-row">
+      {avatar && <HrAvatar name={avatar} size={56} />}
+      <div className="grow" style={{ minWidth: 0 }}><h1>{title}</h1>{sub && <p>{sub}</p>}{meta && <div className="hr-head-meta">{meta}</div>}</div>
+      {actions && <div className="hr-head-actions">{actions}</div>}
+    </div>
+  </header>;
 }
 function NotEmployee({ company }: { company?: string | null }) {
   return <Empty icon="💼" title="You are not on HRMS SJ yet">Ask your HR manager to add you as an employee{company ? ` of ${company}` : ''}. Once added, you can check in, apply for leave and see payslips here.</Empty>;
