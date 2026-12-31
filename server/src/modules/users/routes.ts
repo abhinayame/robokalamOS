@@ -12,7 +12,7 @@ import { autoEnrolStaff } from '../lms/auto.js';
 import { assertWithin } from '../billing/plans.js';
 
 /** Staff roles that can be granted through the API (learner/parent logins have their own endpoints). */
-const STAFF_ROLES = ['owner', 'org_admin', 'branch_admin', 'teacher', 'counsellor', 'accountant',
+export const STAFF_ROLES = ['owner', 'org_admin', 'branch_admin', 'teacher', 'counsellor', 'accountant',
   'marketing_manager', 'sales_manager', 'support_manager', 'agent', 'analyst', 'developer', 'hr_manager'] as const;   // Phase 44 added the owner and team roles
 const roleGrant = z.object({ role: z.enum(STAFF_ROLES), branch_id: uuid.nullish() });
 

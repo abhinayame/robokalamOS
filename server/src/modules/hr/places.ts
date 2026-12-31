@@ -146,7 +146,7 @@ export async function takePunches(orgId: string, deviceId: string | null, punche
 placesRouter.post('/punches/import', manage, limit('hr import', 10), express.text({ type: () => true, limit: '2mb' }), wrap(async (req, res) => {
   const text = typeof req.body === 'string' ? req.body : ''; if (!text.trim()) throw badRequest('Send the file contents (CSV: code, date-time).');
   const { parse: parseCsv } = await import('csv-parse/sync');
-  const rows: string[][] = parseCsv(text, { relax_column_count: true, skip_empty_lines: true, trim: true });
+  const rows: string[][] = parseCsv(text, { bom: true, relax_column_count: true, skip_empty_lines: true, trim: true });
   // only a first row without a date in it is a header (codes like EMP-2026-001 are data, not a header)
   const body = rows.filter((r, i) => r.length >= 2 && !(i === 0 && !/\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}/.test(r.slice(1).join(' '))));
   if (body.length > 20_000) throw badRequest('Import at most 20,000 punches at a time.');

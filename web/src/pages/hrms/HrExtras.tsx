@@ -5,6 +5,7 @@ import { useAuth } from '../../auth';
 import { Async, Badge, Empty, Field, Modal, StatusBadge, Tabs, useAction, useFetch } from '../../components/ui';
 import { fmtDate, fmtDateTime, fmtMoney } from '../../format';
 import { FilePick, HR_RED, HrBand, openHrFile, thisMonth, todayYmd } from './HrSelf';
+import { downloadSampleCsv } from '../../sampleCsv';
 
 /** Phase 57: HRMS SJ extras: money (claims, advances, settlement), places, letters, onboarding, reviews, training, hiring, org chart, helpdesk. */
 const red = { background: HR_RED, borderColor: HR_RED };
@@ -244,7 +245,7 @@ export function HrPlaces() {
           <button className="btn" disabled={busy || devName.trim().length < 2} onClick={() => void run(async () => { const r = await api.post('/api/hr/places/devices', { name: devName }); setKey(r.data.key); setDevName(''); q.reload(); })}>Add machine</button></div>}
         {manage && <><h4>Import a punch file</h4><p className="muted small">Two columns: machine number (or employee ID) and date-time, e.g. <code>1002,2026-12-30 09:02</code>. Times without a zone are taken as your organization's local time. Repeats are ignored.</p>
           <textarea className="input" rows={5} value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={'code,datetime\n1002,2026-12-30 09:02\n1002,2026-12-30 17:31'} />
-          <div className="row gap-s" style={{ marginTop: 8 }}><FilePick sm label="Choose CSV file" onFile={(f) => void f.text().then(setCsv)} /><button className="btn sm" disabled={busy || !csv.trim()} onClick={() => void run(async () => { setImp((await api.postText('/api/hr/places/punches/import', csv)).data); setCsv(''); q.reload(); })}>Import</button></div>
+          <div className="row gap-s" style={{ marginTop: 8 }}><FilePick sm label="Choose CSV file" onFile={(f) => void f.text().then(setCsv)} /><button type="button" className="btn sm" onClick={() => downloadSampleCsv('punch-import-sample.csv', ['code', 'datetime'], [['1002', '2026-12-30 09:02'], ['1002', '2026-12-30 17:31'], ['EMP-2026-004', '2026-12-30 09:15']])}>⬇ Sample file</button><button className="btn sm" disabled={busy || !csv.trim()} onClick={() => void run(async () => { setImp((await api.postText('/api/hr/places/punches/import', csv)).data); setCsv(''); q.reload(); })}>Import</button></div>
           {imp && <p className="small">Stored {imp.stored} of {imp.received} punch(es) · {imp.repeated} repeat(s) · {imp.days} day(s) rebuilt{imp.unknown.length ? ` · not matched: ${imp.unknown.join(', ')}` : ''}{imp.bad_time ? ` · ${imp.bad_time} unreadable time(s)` : ''}{imp.missing_out ? ` · ${imp.missing_out} day(s) with no final punch-out` : ''}.</p>}</>}
       </div>
     </div>}</Async>

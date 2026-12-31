@@ -13,6 +13,7 @@ import { balances, ensureBalances, monthView, returnCompOff, useCompOff } from '
 import { hrAlert } from './alerts.js';
 import { startChecklist } from './people.js';
 import { docsOf, shapeEmployee, storeHrFile, uploadMeta } from './self.js';
+import { importEmployees } from './empimport.js';
 
 /**
  * Phase 56: HRMS SJ for HR (hr:read to look, hr:manage to change). Employees are existing staff users; adding one attaches an HR profile,
@@ -69,7 +70,7 @@ hrRouter.get('/staff-without-profile', manage, wrap(async (req, res) => {
     GROUP BY u.id, u.full_name, u.email, u.mobile ORDER BY u.full_name`, [orgIdOf(req)]));
 }));
 const money = z.coerce.number().min(0).max(100_000_000);
-const empBody = z.object({
+export const empBody = z.object({
   employee_code: z.string().trim().max(30).nullish(), department: z.string().trim().max(80).nullish(), designation: z.string().trim().max(80).nullish(), join_date: date.nullish(),
   reporting_manager_id: uuid.nullish(), phone: z.string().trim().max(20).nullish(), address: z.string().trim().max(400).nullish(), emergency_contact: z.string().trim().max(200).nullish(),
   basic: money.default(0), hra: money.default(0), allowances: money.default(0), pf_applicable: z.boolean().default(true),
@@ -81,8 +82,13 @@ export async function nextCode(orgId: string) {
   const r = await queryOne(`SELECT COUNT(*) AS n FROM hr_employees WHERE org_id = $1`, [orgId]);
   for (let i = Number(r.n) + 1; ; i++) { const code = `EMP-${year}-${String(i).padStart(3, '0')}`; if (!(await queryOne(`SELECT 1 AS x FROM hr_employees WHERE org_id = $1 AND employee_code = $2`, [orgId, code]))) return code; }
 }
+export const newEmpBody = empBody.extend({ user_id: uuid, start_onboarding: z.boolean().optional() });
 hrRouter.post('/employees', manage, wrap(async (req, res) => {
-  const b = parse(empBody.extend({ user_id: uuid, start_onboarding: z.boolean().optional() }), req.body); const orgId = orgIdOf(req);
+  ok(res, await addEmployee(req, parse(newEmpBody, req.body)), undefined, 201);
+}));
+/** One employee joins HRMS: the same checks, welcome note, leave balances and onboarding for the form and the bulk import. */
+export async function addEmployee(req: Request, b: z.infer<typeof newEmpBody>) {
+  const orgId = orgIdOf(req);
   const u = await queryOne(`SELECT id, full_name, mobile FROM users WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [b.user_id, orgId]);
   if (!u) throw notFound('Staff login (add the person in Settings → Staff & Roles first)');
   if (await queryOne(`SELECT 1 AS x FROM hr_employees WHERE org_id = $1 AND user_id = $2`, [orgId, b.user_id])) throw conflict('This person is already an employee in HRMS SJ.', 'EXISTS');
@@ -99,8 +105,9 @@ hrRouter.post('/employees', manage, wrap(async (req, res) => {
   await audit({ orgId, actor: req.user, action: 'hr.employee_added', entityType: 'hr_employee', entityId: id, next: { user_id: b.user_id, code }, req });
   await tell(orgId, [b.user_id], 'Welcome to HRMS SJ', `Your employee ID is ${code}. Check in, apply for leave and see payslips under HRMS SJ.`, '/hrms/me');
   const steps = b.start_onboarding === false ? 0 : await startChecklist(orgId, b.user_id, 'onboarding', b.join_date ?? await today(orgId), uid(req)).catch(() => 0);
-  ok(res, { id, employee_code: code, onboarding_steps: steps }, undefined, 201);
-}));
+  return { id, employee_code: code, onboarding_steps: steps };
+}
+hrRouter.post('/employees/import', manage, limit('hr employee import', 20), wrap(async (req, res) => ok(res, await importEmployees(req))));
 hrRouter.get('/employees/:userId', read, wrap(async (req, res) => {
   const orgId = orgIdOf(req); const e = await queryOne(`${LIST_SQL} WHERE e.org_id = $1 AND e.user_id = $2`, [orgId, parse(uuid, req.params.userId)]); if (!e) throw notFound('Employee');
   const d = await today(orgId); const s = await settingsOf(orgId);

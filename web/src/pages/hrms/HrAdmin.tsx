@@ -6,6 +6,7 @@ import { Async, Badge, Empty, Field, Modal, StatusBadge, Tabs, useAction, useFet
 import { fmtDate, fmtDateTime, fmtMoney } from '../../format';
 import { DAY_TONE, FilePick, HR_RED, HrBand, LEAVE_LABEL, MonthGrid, hm, openHrFile, thisMonth, todayYmd } from './HrSelf';
 import { EmployeeLetters, EmployeePay } from './HrExtras';
+import { EmployeeImport } from './EmployeeImport';
 
 /** Phase 56: HRMS SJ for HR (hr:read to look, hr:manage to change). */
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -44,10 +45,11 @@ export function HrEmployees() {
   const { can } = useAuth(); const manage = can('hr:manage');
   const [f, setF] = useState({ q: '', department: '', status: 'active' });
   const q = useFetch(() => api.get(`/api/hr/employees${qs(f)}`).then((r) => r.data), [f.q, f.department, f.status]);
-  const s = useSettings(); const [add, setAdd] = useState(false); const nav = useNavigate();
+  const s = useSettings(); const [add, setAdd] = useState(false); const [imp, setImp] = useState(false); const nav = useNavigate();
   return <>
-    <HrBand title="Employees" sub="Each employee is a staff login with an HR profile. New people are first added in Settings → Staff & Roles, then here, so nobody is duplicated."
+    <HrBand title="Employees" sub="Each employee is a staff login with an HR profile. Add one person, or many at once from a file (download the sample there). Nobody is duplicated."
       actions={<>{manage && <button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} onClick={() => setAdd(true)}>+ Add employee</button>}
+        {manage && <button className="btn" onClick={() => setImp(true)}>⬆ Import from a file</button>}
         <button className="btn" onClick={() => void api.getFile('/api/hr/analytics/export/employees', 'employees.csv')}>Export CSV</button></>} />
     <div className="row gap-s wrap" style={{ marginBottom: 12 }}>
       <input className="input" placeholder="Search name, email or ID" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} style={{ maxWidth: 260 }} />
@@ -59,6 +61,7 @@ export function HrEmployees() {
         <td>{fmtDate(e.join_date)}</td><td className="small">{e.shift.start}–{e.shift.end}</td><td className="right">{fmtMoney(e.pay.basic + e.pay.hra + e.pay.allowances)}</td><td><StatusBadge s={e.status === 'exited' ? 'left' : e.status} /></td></tr>)}
     </tbody></table></div>}</Async>
     {add && s.data && <EmployeeForm settings={s.data} onClose={() => setAdd(false)} onDone={q.reload} />}
+    {imp && <EmployeeImport onClose={() => setImp(false)} onDone={q.reload} />}
   </>;
 }
 function EmployeeForm({ settings, emp, onClose, onDone }: { settings: any; emp?: any; onClose: () => void; onDone: () => void }) {
