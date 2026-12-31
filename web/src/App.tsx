@@ -92,6 +92,8 @@ import { HrLeaveCalendar, HrPayExtras, HrPeopleRules, HrRoster, HrSurveys, HrTar
 import { MyPlan, MyRoster, MySurveys, MyTargets, MyTax, MyTeam } from './pages/hrms/MyField';
 import { OwnerToday } from './pages/OwnerToday';
 import { BranchCompare } from './pages/BranchCompare';
+import { Hr12BB, HrApprovalInbox, HrAttrition, HrBankFile, HrExtraTime, HrHeadcount, HrMilestones, HrNineBox, HrOkrs, HrSkills, HrStatutory, HrSubstitutes, HrTimesheets, HrTrainerProfit, HrTravel } from './pages/hrms/Hr61';
+import { My12BB, MyExitInterview, MyExtraTime, MySkills, MySubstitute, MyTimesheet, MyTravel } from './pages/hrms/My61';
 import { HrHelpdesk, HrHiring, HrLetters, HrMoney, HrOnboarding, HrOrgChart, HrPlaces, HrReviews, HrTraining, MyChecklist, MyClaims, MyHelpdesk, MyInterviews, MyLetters, MyReviews, PublicHrLetter } from './pages/hrms/HrExtras';
 import { SecuritySettings } from './pages/twoStep';
 import { MyWorkshops } from './pages/workshopTools';
@@ -252,6 +254,28 @@ export default function App() {
         <Route path="hrms/targets" element={<Guard perm="hr:read"><HrTargets /></Guard>} />
         <Route path="hrms/surveys" element={<Guard perm="hr:read"><HrSurveys /></Guard>} />
         <Route path="hrms/people-rules" element={<Guard perm="hr:read"><HrPeopleRules /></Guard>} />
+        <Route path="hrms/bank-file" element={<PayrollGuard><HrBankFile /></PayrollGuard>} />
+        <Route path="hrms/statutory" element={<Guard perm="hr:read"><HrStatutory /></Guard>} />
+        <Route path="hrms/12bb" element={<Guard perm="hr:read"><Hr12BB /></Guard>} />
+        <Route path="hrms/timesheets" element={<Guard perm="hr:read"><HrTimesheets /></Guard>} />
+        <Route path="hrms/extra-time" element={<Guard perm="hr:read"><HrExtraTime /></Guard>} />
+        <Route path="hrms/approval-chains" element={<Guard perm="hr:self"><HrApprovalInbox /></Guard>} />
+        <Route path="hrms/travel" element={<Guard perm="hr:read"><HrTravel /></Guard>} />
+        <Route path="hrms/substitutes" element={<Guard perm="hr:read"><HrSubstitutes /></Guard>} />
+        <Route path="hrms/okrs" element={<Guard perm="hr:self"><HrOkrs /></Guard>} />
+        <Route path="hrms/nine-box" element={<Guard perm="hr:read"><HrNineBox /></Guard>} />
+        <Route path="hrms/headcount" element={<Guard perm="hr:read"><HrHeadcount /></Guard>} />
+        <Route path="hrms/skills" element={<Guard perm="hr:read"><HrSkills /></Guard>} />
+        <Route path="hrms/milestones" element={<Guard perm="hr:read"><HrMilestones /></Guard>} />
+        <Route path="hrms/attrition" element={<Guard perm="hr:read"><HrAttrition /></Guard>} />
+        <Route path="hrms/trainer-profit" element={<PayrollGuard><HrTrainerProfit /></PayrollGuard>} />
+        <Route path="hrms/me/timesheet" element={<Guard perm="hr:self"><MyTimesheet /></Guard>} />
+        <Route path="hrms/me/extra-time" element={<Guard perm="hr:self"><MyExtraTime /></Guard>} />
+        <Route path="hrms/me/travel" element={<Guard perm="hr:self"><MyTravel /></Guard>} />
+        <Route path="hrms/me/cover" element={<Guard perm="hr:self"><MySubstitute /></Guard>} />
+        <Route path="hrms/me/12bb" element={<Guard perm="hr:self"><My12BB /></Guard>} />
+        <Route path="hrms/me/skills" element={<Guard perm="hr:self"><MySkills /></Guard>} />
+        <Route path="hrms/me/exit-interview" element={<Guard perm="hr:self"><MyExitInterview /></Guard>} />
         <Route path="hrms/me/plan" element={<Guard perm="hr:self"><MyPlan /></Guard>} />
         <Route path="hrms/me/team" element={<Guard perm="hr:self"><MyTeam /></Guard>} />
         <Route path="hrms/me/roster" element={<Guard perm="hr:self"><MyRoster /></Guard>} />

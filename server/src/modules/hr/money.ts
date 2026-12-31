@@ -1,4 +1,4 @@
-import express, { Router } from 'express';
+import express, { Router, type Request } from 'express';
 import PDFDocument from 'pdfkit';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
@@ -39,15 +39,38 @@ const ymdOf = (v: unknown) => (v ? String(v instanceof Date ? v.toISOString() : 
 export const CLAIM_CATS = ['travel', 'kits', 'food', 'phone', 'stationery', 'fuel', 'toll', 'other'] as const;
 const EXPENSE_CAT: Record<string, string> = { travel: 'travel', kits: 'kits', food: 'other', phone: 'utilities', stationery: 'other', other: 'other' };
 const shapeClaim = (c: any) => ({ id: c.id, user_id: c.user_id, full_name: c.full_name, category: c.category, amount: rs(c.amount_paise), spent_on: ymdOf(c.spent_on), description: c.description, receipt_file_id: c.receipt_file_id,
-  status: c.status, decision_note: c.decision_note, decided_at: c.decided_at, decided_by_name: c.decided_by_name ?? null, pay_month: c.pay_month ?? null, created_at: c.created_at });
-const claimSql = `SELECT c.*, u.full_name, x.full_name AS decided_by_name, p.pay_month FROM hr_claims c JOIN users u ON u.id = c.user_id LEFT JOIN users x ON x.id = c.decided_by LEFT JOIN hr_payroll p ON p.id = c.payroll_id`;
+  status: c.status, decision_note: c.decision_note, decided_at: c.decided_at, decided_by_name: c.decided_by_name ?? null, pay_month: c.pay_month ?? null, created_at: c.created_at,
+  // phase 61: trip, GST details, and what the AI read from the bill photo (staff typed the amounts; this is only for comparing)
+  travel_id: c.travel_id ?? null, gstin: c.gstin ?? null, vendor: c.vendor ?? null, bill_read: billReadOf(c.bill_read, c.amount_paise, c.spent_on) });
+const claimSql = `SELECT c.*, u.full_name, x.full_name AS decided_by_name, p.pay_month, br.result AS bill_read FROM hr_claims c JOIN users u ON u.id = c.user_id LEFT JOIN users x ON x.id = c.decided_by LEFT JOIN hr_payroll p ON p.id = c.payroll_id LEFT JOIN hr_bill_reads br ON br.id = c.bill_read_id`;
+function billReadOf(v: unknown, amountPaise: unknown, spentOn: unknown) {
+  if (v == null) return null; let r: any = v; if (typeof v === 'string') { try { r = JSON.parse(v); } catch { return null; } }
+  if (!r) return null;
+  const amount = r.amount == null ? null : Number(r.amount); const day = ymdOf(spentOn);
+  return { amount, date: r.date ?? null, gstin: r.gstin ?? null, vendor: r.vendor ?? null,
+    differs: (amount != null && Math.round(amount * 100) !== Number(amountPaise)) || (r.date != null && r.date !== day) };
+}
 
 moneyRouter.get('/claims/mine', self, wrap(async (req, res) => ok(res, (await query(`${claimSql} WHERE c.org_id = $1 AND c.user_id = $2 ORDER BY c.created_at DESC LIMIT 200`, [orgIdOf(req), req.user!.id])).map(shapeClaim))));
 moneyRouter.post('/claims/mine', self, limit('hr claim', 20), wrap(async (req, res) => {
-  const b = parse(z.object({ category: z.enum(CLAIM_CATS), amount: z.coerce.number().positive().max(1_000_000), spent_on: date, description: z.string().trim().min(3, 'Say what it was for.').max(500) }), req.body);
+  const b = parse(z.object({ category: z.enum(CLAIM_CATS), amount: z.coerce.number().positive().max(1_000_000), spent_on: date, description: z.string().trim().min(3, 'Say what it was for.').max(500),
+    // phase 61 (all optional): the trip it belongs to, the bill photo that was read, and the bill's GST details
+    travel_id: uuid.nullish(), bill_read_id: uuid.nullish(), vendor: z.string().trim().max(120).nullish(),
+    gstin: z.string().trim().toUpperCase().regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, 'That GST number does not look right (15 characters, like 36ABCDE1234F1Z5).').nullish().or(z.literal('')) }), req.body);
   const orgId = orgIdOf(req); await selfOf(orgId, req.user!.id); const d = await today(orgId);
   if (b.spent_on > d) throw badRequest('The date cannot be in the future.');
-  const id = newId(); await exec(`INSERT INTO hr_claims (id, org_id, user_id, category, amount_paise, spent_on, description) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [id, orgId, req.user!.id, b.category, toPaise(b.amount), b.spent_on, b.description]);
+  if (b.travel_id) {
+    const t = await queryOne(`SELECT status FROM hr_travel WHERE id = $1 AND org_id = $2 AND user_id = $3`, [b.travel_id, orgId, req.user!.id]);
+    if (!t) throw notFound('Trip'); if (t.status !== 'approved') throw badRequest('Bills can be added to an approved trip that is not settled yet.');
+  }
+  let fileId: string | null = null;
+  if (b.bill_read_id) {
+    const br = await queryOne(`SELECT file_id FROM hr_bill_reads WHERE id = $1 AND org_id = $2 AND user_id = $3`, [b.bill_read_id, orgId, req.user!.id]);
+    if (!br) throw notFound('Bill photo'); fileId = br.file_id;
+    if (await queryOne(`SELECT 1 AS x FROM hr_claims WHERE bill_read_id = $1 AND status <> 'cancelled'`, [b.bill_read_id])) throw conflict('That bill is already on another claim.', 'DUPLICATE');
+  }
+  const id = newId(); await exec(`INSERT INTO hr_claims (id, org_id, user_id, category, amount_paise, spent_on, description, receipt_file_id, travel_id, bill_read_id, vendor, gstin) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [id, orgId, req.user!.id, b.category, toPaise(b.amount), b.spent_on, b.description, fileId, b.travel_id ?? null, b.bill_read_id ?? null, b.vendor || null, b.gstin || null]);
   await act(orgId, req.user!.id, req.user!.id, 'claim_submitted', `₹${b.amount.toLocaleString('en-IN')} ${b.category}: ${b.description}`);
   await tell(orgId, (await hrPeople(orgId)).filter((u) => u !== req.user!.id), `Expense claim from ${req.user!.fullName ?? req.user!.email}`, `₹${b.amount.toLocaleString('en-IN')}: ${b.description}`, '/hrms/claims');
   ok(res, { id }, undefined, 201);
@@ -71,16 +94,25 @@ moneyRouter.get('/claims', read, wrap(async (req, res) => {
   ok(res, { rows, totals: { pending: rs(t.pending), approved_to_pay: rs(t.approved) } });
 }));
 moneyRouter.post('/claims/:id/decide', manage, wrap(async (req, res) => {
-  const b = parse(z.object({ decision: z.enum(['approved', 'rejected']), note: z.string().trim().max(300).nullish() }), req.body); const orgId = orgIdOf(req);
-  const c = await queryOne(`SELECT * FROM hr_claims WHERE id = $1 AND org_id = $2`, [parse(uuid, req.params.id), orgId]); if (!c) throw notFound('Claim');
+  const b = parse(z.object({ decision: z.enum(['approved', 'rejected']), note: z.string().trim().max(300).nullish() }), req.body);
+  ok(res, await decideClaim(req, orgIdOf(req), parse(uuid, req.params.id), b));
+}));
+/** Phase 61: shared by HR's page and the approvals inbox; a multi-step rule (e.g. claims of ₹5,000 or more also go to the owner) may apply. */
+export async function decideClaim(req: Request, orgId: string, id: string, b: { decision: 'approved' | 'rejected'; note?: string | null }) {
+  const c = await queryOne(`SELECT c.*, u.full_name FROM hr_claims c JOIN users u ON u.id = c.user_id WHERE c.id = $1 AND c.org_id = $2`, [id, orgId]); if (!c) throw notFound('Claim');
   if (c.status !== 'pending') throw conflict('This claim was already decided.', 'DECIDED');
   if (c.user_id === req.user!.id && !req.user!.permissions.has('hr:payroll_confirm')) throw forbidden('Someone else must approve your own claim.');
-  await exec(`UPDATE hr_claims SET status = $2, decided_by = $3, decided_at = NOW(3), decision_note = $4 WHERE id = $1`, [c.id, b.decision, req.user!.id, b.note || null]);
+  const { chainGate } = await import('./chain.js');
+  const g = await chainGate(req, orgId, 'claim', c.id, c.user_id, { amount_paise: Number(c.amount_paise) }, b.decision, b.note, `Expense claim of ${c.full_name}, ₹${rs(c.amount_paise).toLocaleString('en-IN')}`);
+  if (!g.final) return { saved: true, waiting_for: g.waiting_for, step_no: g.step_no, of: g.of };
+  if (!g.chain && !req.user!.permissions.has('hr:manage')) throw forbidden('Only HR can decide this claim.');
+  const r0: any = await exec(`UPDATE hr_claims SET status = $2, decided_by = $3, decided_at = NOW(3), decision_note = $4 WHERE id = $1 AND status = 'pending'`, [c.id, b.decision, req.user!.id, b.note || null]);
+  if (!r0.affectedRows) throw conflict('This claim was already decided.', 'DECIDED');
   await act(orgId, c.user_id, req.user!.id, `claim_${b.decision}`, `₹${rs(c.amount_paise).toLocaleString('en-IN')}${b.note ? `: ${b.note}` : ''}`);
   await tell(orgId, [c.user_id], `Your expense claim was ${b.decision}`, `₹${rs(c.amount_paise).toLocaleString('en-IN')}${b.decision === 'approved' ? ', paid back with your next salary' : ''}${b.note ? `. ${b.note}` : ''}`, '/hrms/me/claims');
   await audit({ orgId, actor: req.user, action: `hr.claim_${b.decision}`, entityType: 'hr_claim', entityId: c.id, next: { amount: rs(c.amount_paise) }, req });
-  ok(res, { saved: true });
-}));
+  return { saved: true };
+}
 
 // ------------------------------------------------------------------ 13. advances and loans
 const shapeAdv = (a: any) => ({ id: a.id, user_id: a.user_id, full_name: a.full_name, amount: rs(a.amount_paise), instalment: rs(a.instalment_paise), recovered: rs(a.recovered_paise), outstanding: rs(Number(a.amount_paise) - Number(a.recovered_paise)),
@@ -151,7 +183,7 @@ export async function payslipPdf(slip: Awaited<ReturnType<typeof payslipOf>>) {
   if (slip.earnings.overtime) earn.push(['Overtime', slip.earnings.overtime]);
   if (slip.earnings.reimbursement) earn.push(['Expense claims paid back', slip.earnings.reimbursement]);
   if (slip.earnings.bonus) earn.push(['Bonus and incentives', slip.earnings.bonus]);
-  const ded: [string, number][] = [['Loss of pay', slip.deductions.loss_of_pay], ['Provident fund', slip.deductions.pf], ['Professional tax', slip.deductions.pt], ['ESI', slip.deductions.esi],
+  const ded: [string, number][] = [['Loss of pay', slip.deductions.loss_of_pay], ['Provident fund', slip.deductions.pf], ['Professional tax', slip.deductions.pt], ['ESI', slip.deductions.esi], ['Labour welfare fund', (slip.deductions as any).lwf ?? 0],
     ['Income tax (TDS, estimate)', slip.deductions.tds], ['Advance recovery', slip.deductions.advance], ['Other', slip.deductions.other]].filter(([k, v]) => v || ['Loss of pay', 'Provident fund', 'Income tax (TDS, estimate)'].includes(k as string)) as [string, number][];
   const y1 = table('Earnings', earn, 48, top); const y2 = table('Deductions', ded, 310, top);
   doc.y = Math.max(y1, y2) + 10; doc.x = 48;

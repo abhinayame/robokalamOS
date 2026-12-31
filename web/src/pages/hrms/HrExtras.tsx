@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
-import { Async, Badge, Empty, Field, Modal, StatusBadge, Tabs, useAction, useFetch } from '../../components/ui';
+import { Async, Badge, Empty, Field, Modal, StatusBadge, Tabs, useAction, useFetch, useToast } from '../../components/ui';
+import { ReviewOkrs, SettlementLetters, decidedMsg } from './Hr61';
 import { fmtDate, fmtDateTime, fmtMoney } from '../../format';
 import { FilePick, HR_RED, HrBand, openHrFile, thisMonth, todayYmd } from './HrSelf';
 import { downloadSampleCsv } from '../../sampleCsv';
@@ -101,6 +102,7 @@ function Settlement({ x, emp, manage, confirm, busy, run, onDone }: { x: any; em
         {x.status === 'approved' && confirm && <div className="row gap-s wrap" style={{ alignItems: 'flex-end' }}><Field label="Bank / UPI reference"><input className="input" maxLength={80} value={ref} onChange={(e) => setRef(e.target.value)} placeholder='or "nothing to pay"' /></Field>
           <button className="btn primary" style={red} disabled={busy || ref.trim().length < 2} onClick={() => void run(() => api.post(`/api/hr/money/settlements/${emp.user_id}/mark-paid`, { payment_ref: ref }).then(onDone), 'Marked paid. The relieving letter was issued.')}>Mark paid</button></div>}
         {x.status === 'approved' && !confirm && <p className="muted small">Waiting for an owner or admin to pay it.</p>}
+        <SettlementLetters userId={emp.user_id} status={x.status} confirm={confirm} />
         <p className="muted small" style={{ margin: 0 }}>Gratuity uses 15/26 of the monthly basic for each year of service, only after five years, capped at ₹20 lakh. Check it and the tax on the settlement with your accountant. Marking paid issues the relieving letter from your template.</p>
       </div>
     </div>
@@ -157,7 +159,7 @@ function IssueLetter({ preset, onClose, onDone }: { preset: { user_id?: string; 
 
 // ================================================================== claims, advances, settlements (HR)
 export function HrMoney() {
-  const { can } = useAuth(); const manage = can('hr:manage');
+  const { can } = useAuth(); const manage = can('hr:manage'); const toast = useToast();
   const [tab, setTab] = useState<'claims' | 'advances' | 'exits'>('claims'); const [status, setStatus] = useState('pending');
   const cl = useFetch(() => api.get(`/api/hr/money/claims${status ? `?status=${status}` : ''}`).then((r) => r.data), [status]);
   const adv = useFetch(() => api.get('/api/hr/money/advances').then((r) => r.data), []);
@@ -170,10 +172,10 @@ export function HrMoney() {
       <div className="row gap-s"><select className="input" style={{ width: 200 }} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">{[['pending', 'Waiting'], ['approved', 'Approved, not paid'], ['paid', 'Paid'], ['rejected', 'Rejected'], ['', 'All']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
       <Async q={cl}>{(cd: any) => { const rows: any[] = cd.rows; return <div className="stack"><div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}><div><b>{fmtMoney(cd.totals.pending)}</b><span>Waiting for a decision</span></div><div className="hl"><b>{fmtMoney(cd.totals.approved_to_pay)}</b><span>Approved, paid with the next salary</span></div></div>
         <div className="card card-pad"><table className="t"><thead><tr><th>Employee</th><th>What</th><th>Spent on</th><th className="right">Amount</th><th>Receipt</th><th>Status</th><th /></tr></thead><tbody>
-        {rows.map((c) => <tr key={c.id}><td>{c.full_name}</td><td>{CLAIM_CAT[c.category] ?? c.category}<div className="muted small">{c.description}</div></td><td>{fmtDate(c.spent_on)}</td><td className="right">{fmtMoney(c.amount)}</td>
+        {rows.map((c) => <tr key={c.id}><td>{c.full_name}</td><td>{CLAIM_CAT[c.category] ?? c.category}<div className="muted small">{c.description}</div></td><td>{fmtDate(c.spent_on)}</td><td className="right">{fmtMoney(c.amount)}{c.bill_read?.differs && <div className="small" style={{ color: '#b45309' }}>bill read ₹{c.bill_read.amount}</div>}{c.gstin && <div className="muted small">GSTIN {c.gstin}</div>}</td>
           <td>{c.receipt_file_id ? <button className="btn sm" onClick={() => void run(() => openHrFile(c.receipt_file_id, 'receipt'))}>Open</button> : <Badge tone="warn">None</Badge>}</td>
           <td><StatusBadge s={c.status} />{c.pay_month && <div className="muted small">with {c.pay_month} salary</div>}{c.decision_note && <div className="muted small">{c.decision_note}</div>}</td>
-          <td className="right row gap-s">{manage && c.status === 'pending' && <><button className="btn sm" disabled={busy} onClick={() => void run(() => api.post(`/api/hr/money/claims/${c.id}/decide`, { decision: 'approved' }).then(cl.reload), 'Approved')}>Approve</button>
+          <td className="right row gap-s">{manage && c.status === 'pending' && <><button className="btn sm" disabled={busy} onClick={() => void run(async () => { const r = await api.post(`/api/hr/money/claims/${c.id}/decide`, { decision: 'approved' }); cl.reload(); toast(decidedMsg(r.data, 'approved')); })}>Approve</button>
             <button className="btn sm" onClick={() => setDec(c)}>Reject</button></>}</td></tr>)}
         {!rows.length && <tr><td colSpan={7} className="muted">Nothing here.</td></tr>}</tbody></table></div></div>; }}</Async></div>}
     {tab === 'advances' && <div className="stack">{manage && <div><button className="btn primary" style={red} onClick={() => setGive(true)}>Give an advance</button></div>}
@@ -196,7 +198,7 @@ export function MyClaims() {
   return <>
     <HrBand title="My expense claims" sub="Claim money you spent for work. Add a photo of the bill. Approved claims are paid with your next salary." actions={<button className="btn primary" style={red} onClick={() => setAdd(true)}>New claim</button>} />
     <Async q={q}>{(rows: any[]) => <div className="card card-pad"><table className="t"><thead><tr><th>What</th><th>Spent on</th><th className="right">Amount</th><th>Bill</th><th>Status</th><th /></tr></thead><tbody>
-      {rows.map((c) => <tr key={c.id}><td>{CLAIM_CAT[c.category]}<div className="muted small">{c.description}</div></td><td>{fmtDate(c.spent_on)}</td><td className="right">{fmtMoney(c.amount)}</td>
+      {rows.map((c) => <tr key={c.id}><td>{CLAIM_CAT[c.category]}<div className="muted small">{c.description}{c.vendor ? ` · ${c.vendor}` : ''}{c.travel_id ? ' · trip' : ''}</div></td><td>{fmtDate(c.spent_on)}</td><td className="right">{fmtMoney(c.amount)}</td>
         <td>{c.receipt_file_id ? <Badge tone="ok">Added</Badge> : c.status === 'pending' ? <FilePick sm label="Add bill" busy={busy} onFile={(f) => void run(async () => { await api.upload2(`/api/hr/money/claims/mine/${c.id}/receipt?name=${encodeURIComponent(f.name)}`, f); q.reload(); }, 'Bill added')} /> : '—'}</td>
         <td><StatusBadge s={c.status} />{c.pay_month && <div className="muted small">with {c.pay_month} salary</div>}{c.decision_note && <div className="muted small">HR: {c.decision_note}</div>}</td>
         <td className="right">{c.status === 'pending' && <button className="btn sm" disabled={busy} onClick={() => void run(() => api.post(`/api/hr/money/claims/mine/${c.id}/cancel`).then(q.reload), 'Cancelled')}>Cancel</button>}</td></tr>)}
@@ -206,15 +208,40 @@ export function MyClaims() {
   </>;
 }
 function NewClaim({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ category: 'travel', amount: '', spent_on: todayYmd(), description: '' }); const [file, setFile] = useState<File | null>(null); const { busy, run } = useAction();
+  const [f, setF] = useState({ category: 'travel', amount: '', spent_on: todayYmd(), description: '', vendor: '', gstin: '', travel_id: '' }); const [file, setFile] = useState<File | null>(null); const { busy, run } = useAction();
+  // Phase 61: a photo of the bill can be read by the AI service to fill the form; the person checks every value before sending
+  const [read, setRead] = useState<{ id: string; note: string | null; filled: string[] } | null>(null);
+  const trips = useFetch(() => api.get('/api/hr/timex-me/travel').then((r) => (r.data as any[]).filter((t) => t.status === 'approved')), []);
+  const pick = (x: File) => { setFile(x); setRead(null); };
+  const readBill = () => file && void run(async () => {
+    const r = await api.upload2(`/api/hr/timex-me/bill-read?name=${encodeURIComponent(file.name)}`, file);
+    const v = r.read ?? {}; const filled: string[] = []; const next = { ...f };
+    if (v.amount != null) { next.amount = String(v.amount); filled.push('amount'); }
+    if (v.date) { next.spent_on = v.date; filled.push('date'); }
+    if (v.vendor) { next.vendor = v.vendor; filled.push('shop'); }
+    if (v.gstin) { next.gstin = v.gstin; filled.push('GSTIN'); }
+    setF(next); setRead({ id: r.bill_read_id, note: r.note, filled });
+  });
+  const isImage = !!file && /^image\/(jpeg|png|webp)$/.test(file.type);
   return <Modal title="New expense claim" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !Number(f.amount) || f.description.trim().length < 3} onClick={() => void run(async () => {
-    const r = await api.post('/api/hr/money/claims/mine', { ...f, amount: Number(f.amount) }); if (file) await api.upload2(`/api/hr/money/claims/mine/${r.data.id}/receipt?name=${encodeURIComponent(file.name)}`, file); onDone(); onClose(); }, 'Sent to HR')}>Send</button></>}>
+    const body = { category: f.category, amount: Number(f.amount), spent_on: f.spent_on, description: f.description, vendor: f.vendor || null, gstin: f.gstin || null, travel_id: f.travel_id || null, bill_read_id: read?.id ?? null };
+    const r = await api.post('/api/hr/money/claims/mine', body);
+    if (file && !read) await api.upload2(`/api/hr/money/claims/mine/${r.data.id}/receipt?name=${encodeURIComponent(file.name)}`, file);   // a read bill is attached already
+    onDone(); onClose(); }, 'Sent to HR')}>Send</button></>}>
     <div className="stack">
+      <div className="row gap-s wrap"><FilePick label={file ? `Bill: ${file.name}` : 'Add a photo of the bill'} onFile={pick} />
+        {isImage && !read && <button className="btn" disabled={busy} onClick={readBill}>{busy ? 'Reading…' : 'Read the bill for me'}</button>}</div>
+      {read && <div className="card card-pad" style={{ background: '#fff7ed', borderColor: '#fed7aa' }}>
+        <b>{read.filled.length ? `Filled from the bill: ${read.filled.join(', ')}` : 'Nothing was filled in'}</b><div className="muted small">{read.note}</div></div>}
       <div className="row gap-s"><Field label="Type"><select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{Object.entries(CLAIM_CAT).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
         <Field label="Amount, ₹"><input className="input" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value.replace(/[^\d.]/g, '') })} /></Field></div>
       <Field label="Date spent"><input className="input" type="date" max={todayYmd()} value={f.spent_on} onChange={(e) => setF({ ...f, spent_on: e.target.value })} /></Field>
       <Field label="What was it for?"><input className="input" maxLength={500} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="e.g. auto to Sunrise School for the workshop" /></Field>
-      <div className="row gap-s"><FilePick label={file ? `Bill: ${file.name}` : 'Add a photo of the bill'} onFile={setFile} /></div>
+      <div className="row gap-s"><Field label="Shop / vendor (optional)"><input className="input" maxLength={120} value={f.vendor} onChange={(e) => setF({ ...f, vendor: e.target.value })} /></Field>
+        <Field label="Seller GSTIN (optional)"><input className="input" maxLength={15} value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase().replace(/\s/g, '') })} /></Field></div>
+      <Async q={trips} rows={1}>{(rows: any[]) => rows.length ? <Field label="Part of a trip? (optional)" hint="Bills of a trip are settled against its travel advance.">
+        <select className="input" value={f.travel_id} onChange={(e) => setF({ ...f, travel_id: e.target.value })}><option value="">No</option>
+          {rows.map((t) => <option key={t.id} value={t.id}>{t.to_place}, {fmtDate(t.depart_on)}</option>)}</select></Field> : null}</Async>
     </div>
   </Modal>;
 }
@@ -464,6 +491,7 @@ function ReviewModal({ r, asHr, mine, onClose, onDone }: { r: any; asHr?: boolea
           <Field label="Target"><input className="input" maxLength={300} value={goal.target} onChange={(e) => setGoal({ ...goal, target: e.target.value })} /></Field>
           <Field label="Weight"><input className="input" style={{ width: 70 }} type="number" min={1} max={10} value={goal.weight} onChange={(e) => setGoal({ ...goal, weight: e.target.value })} /></Field>
           <button className="btn sm" disabled={busy || goal.title.trim().length < 2} onClick={() => void run(async () => { await api.post(`/api/hr/people/reviews/${x.id}/goals`, { ...goal, weight: Number(goal.weight), target: goal.target || null }); setGoal({ title: '', target: '', weight: '1' }); await refresh(); })}>Add</button></div>}</div>
+      <ReviewOkrs reviewId={x.id} />
       <div style={grid(220)}>
         <div className="card card-pad"><b>Self review</b><div><Stars n={x.self_rating} /></div><div className="small">{x.self_note ?? ''}</div></div>
         <div className="card card-pad"><b>Manager review</b><div><Stars n={x.manager_rating} /></div><div className="small">{x.manager_note ?? ''}</div></div>
