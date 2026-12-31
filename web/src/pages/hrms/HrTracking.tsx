@@ -198,7 +198,8 @@ function Setup() {
   </div>;
 }
 function SettingsCard({ x, manage, onDone }: { x: any; manage: boolean; onDone: () => void }) {
-  const [f, setF] = useState({ ping_seconds: String(x.ping_seconds), offline_alert_min: String(x.offline_alert_min), keep_days: String(x.keep_days), km_rate: x.km_rate == null ? '' : String(x.km_rate), selfie_check_in: !!x.selfie_check_in });
+  const [f, setF] = useState({ ping_seconds: String(x.ping_seconds), offline_alert_min: String(x.offline_alert_min), keep_days: String(x.keep_days), km_rate: x.km_rate == null ? '' : String(x.km_rate), selfie_check_in: !!x.selfie_check_in,
+    two_wheeler: x.vehicle_rates?.two_wheeler == null ? '' : String(x.vehicle_rates.two_wheeler), car: x.vehicle_rates?.car == null ? '' : String(x.vehicle_rates.car), public: x.vehicle_rates?.public == null ? '' : String(x.vehicle_rates.public), daily_summary_manager: !!x.daily_summary_manager });
   const { busy, run } = useAction(); const n = (k: keyof typeof f) => (e: any) => setF({ ...f, [k]: e.target.value.replace(/[^\d.]/g, '') });
   return <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Settings</h3>
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
@@ -207,8 +208,17 @@ function SettingsCard({ x, manage, onDone }: { x: any; manage: boolean; onDone: 
       <Field label="Delete location history after (days)" hint="Keep only as long as you need. 7 to 400."><input className="input" disabled={!manage} inputMode="numeric" value={f.keep_days} onChange={n('keep_days')} /></Field>
       <Field label="Travel allowance, ₹ per km" hint="Empty = not used. Used for the monthly allowance claims."><input className="input" disabled={!manage} inputMode="decimal" value={f.km_rate} onChange={n('km_rate')} /></Field>
     </div>
+    <h4 style={{ margin: '10px 0 4px' }}>Rate by vehicle (₹ per km)</h4>
+    <p className="muted small" style={{ margin: '0 0 6px' }}>Set each employee's vehicle in Field setup → People. Empty uses the rate above. Staff marked “No allowance” get nothing.</p>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+      <Field label="Two-wheeler"><input className="input" disabled={!manage} inputMode="decimal" value={f.two_wheeler} onChange={n('two_wheeler')} /></Field>
+      <Field label="Car"><input className="input" disabled={!manage} inputMode="decimal" value={f.car} onChange={n('car')} /></Field>
+      <Field label="Bus / auto / train"><input className="input" disabled={!manage} inputMode="decimal" value={f.public} onChange={n('public')} /></Field>
+    </div>
     <label className="row gap-s" style={{ marginTop: 8 }}><input type="checkbox" disabled={!manage} checked={f.selfie_check_in} onChange={(e) => setF({ ...f, selfie_check_in: e.target.checked })} /> Ask for a photo (selfie) at office check-in</label>
-    {manage && <button className="btn primary" style={{ ...red, marginTop: 8 }} disabled={busy} onClick={() => void run(() => api.put('/api/hr/tracking/settings', { ping_seconds: Number(f.ping_seconds), offline_alert_min: Number(f.offline_alert_min), keep_days: Number(f.keep_days), km_rate: f.km_rate === '' ? null : Number(f.km_rate), selfie_check_in: f.selfie_check_in }).then(onDone), 'Saved')}>Save settings</button>}
+    <label className="row gap-s" style={{ marginTop: 4 }}><input type="checkbox" disabled={!manage} checked={f.daily_summary_manager} onChange={(e) => setF({ ...f, daily_summary_manager: e.target.checked })} /> Send each person's day summary (km, visits, hours) to their reporting manager too, at check-out</label>
+    {manage && <button className="btn primary" style={{ ...red, marginTop: 8 }} disabled={busy} onClick={() => void run(() => api.put('/api/hr/tracking/settings', { ping_seconds: Number(f.ping_seconds), offline_alert_min: Number(f.offline_alert_min), keep_days: Number(f.keep_days), km_rate: f.km_rate === '' ? null : Number(f.km_rate), selfie_check_in: f.selfie_check_in,
+      vehicle_rates: { two_wheeler: f.two_wheeler === '' ? null : Number(f.two_wheeler), car: f.car === '' ? null : Number(f.car), public: f.public === '' ? null : Number(f.public) }, daily_summary_manager: f.daily_summary_manager }).then(onDone), 'Saved')}>Save settings</button>}
   </div>;
 }
 
@@ -250,7 +260,8 @@ export function MyTracking() {
       <div className="card card-pad"><h3 style={{ marginTop: 0 }}>How location sharing works</h3>
         <ul className="small" style={{ margin: 0 }}>
           <li>It works <b>only while you are checked in at work</b>. It stops when you check out, and never runs while you work from home.</li>
-          <li>HR sees where you are, your route, the distance and your visits. You can see the same below.</li>
+          <li>HR sees where you are, your route, the distance and your visits. Your reporting manager sees the same for their own team (each time they open your route, it is recorded). You can see the same below.</li>
+          <li>If HR gives you a work area, HR is told when you work outside it.</li>
           <li>The app records a point about every {d.ping_seconds} seconds and shows a notification while it is on.</li>
           <li>Turning location off, or a fake-location app, is shown to HR.</li>
           <li>History is deleted after {d.keep_days} days.{d.km_rate != null ? ` Travel allowance is ₹${d.km_rate} per km.` : ''}</li>
@@ -314,13 +325,26 @@ function MyVisits({ open, checkedIn, onChanged }: { open: any; checkedIn: boolea
     {end && <EndVisit v={end} onClose={() => setEnd(null)} onDone={onChanged} />}
   </div>;
 }
-function StartVisit({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ client_name: '', purpose: 'meeting', notes: '' }); const [photo, setPhoto] = useState<File | null>(null); const { busy, run } = useAction();
-  return <Modal title="Start a visit" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" style={red} disabled={busy || f.client_name.trim().length < 2} onClick={() => void run(async () => {
-    const pos = await currentPosition(); const r = await api.post('/api/hr/track-me/visits', { ...f, notes: f.notes || null, ...(pos ?? {}) });
+export interface VisitPreset { client_name: string; purpose: string; partner_id?: string | null; learner_id?: string | null; beat_stop_id?: string | null }
+/** Phase 59: start a visit, linked to a school or family in the CRM, or to a stop on today's plan. */
+export function StartVisit({ onClose, onDone, preset }: { onClose: () => void; onDone: () => void; preset?: VisitPreset }) {
+  const [f, setF] = useState({ client_name: preset?.client_name ?? '', purpose: preset?.purpose ?? 'meeting', notes: '' }); const [photo, setPhoto] = useState<File | null>(null); const { busy, run } = useAction();
+  const [link, setLink] = useState<{ kind: 'school' | 'family'; id: string; name: string } | null>(preset?.partner_id ? { kind: 'school', id: preset.partner_id, name: preset.client_name } : preset?.learner_id ? { kind: 'family', id: preset.learner_id, name: preset.client_name } : null);
+  const [find, setFind] = useState(''); const picks = useFetch(() => (find.trim().length >= 2 ? api.get(`/api/hr/field-me/pickers?q=${encodeURIComponent(find.trim())}`).then((r) => r.data) : Promise.resolve(null)), [find]);
+  return <Modal title={preset?.beat_stop_id ? `Start visit: ${preset.client_name}` : 'Start a visit'} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" style={red} disabled={busy || f.client_name.trim().length < 2} onClick={() => void run(async () => {
+    const pos = await currentPosition();
+    const r = await api.post('/api/hr/track-me/visits', { ...f, notes: f.notes || null, ...(pos ?? {}), partner_id: link?.kind === 'school' ? link.id : null, learner_id: link?.kind === 'family' ? link.id : null, beat_stop_id: preset?.beat_stop_id ?? null });
     if (photo) await api.upload2(`/api/hr/track-me/visits/${r.data.id}/photo?name=${encodeURIComponent(photo.name || 'photo.jpg')}`, photo);
     onDone(); onClose(); })}>Start</button></>}>
     <div className="stack">
+      {!preset?.beat_stop_id && <Field label="School or family in the CRM (optional)" hint="Linking puts the visit on their record and sets the follow-up date there.">
+        {link ? <div className="row gap-s"><Badge tone="info">{link.kind === 'school' ? 'School' : 'Family'}: {link.name}</Badge><button className="btn sm" type="button" onClick={() => setLink(null)}>Change</button></div>
+          : <><input className="input" placeholder="Type 2+ letters of the school or child's name" value={find} onChange={(e) => setFind(e.target.value)} />
+            {picks.data && <div className="small" style={{ maxHeight: 160, overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 8, marginTop: 4 }}>
+              {[...picks.data.schools.map((x: any) => ({ kind: 'school' as const, id: x.id, name: x.name, sub: x.address })), ...picks.data.families.map((x: any) => ({ kind: 'family' as const, id: x.id, name: x.full_name, sub: 'Family you look after' }))].map((x) =>
+                <div key={x.kind + x.id} style={{ padding: '6px 8px', cursor: 'pointer', borderBottom: '1px solid #f1f5f9' }} onClick={() => { setLink(x); setFind(''); if (!f.client_name) setF({ ...f, client_name: x.name }); }}>{x.kind === 'school' ? '🏫' : '👪'} <b>{x.name}</b>{x.sub ? <span className="muted"> · {x.sub}</span> : null}</div>)}
+              {!picks.data.schools.length && !picks.data.families.length && <div className="muted" style={{ padding: 6 }}>No match. You can still type the name below.</div>}</div>}</>}
+      </Field>}
       <Field label="Client, school or place"><input className="input" maxLength={160} value={f.client_name} onChange={(e) => setF({ ...f, client_name: e.target.value })} placeholder="e.g. Sunrise School, Kukatpally" /></Field>
       <Field label="Purpose"><select className="input" value={f.purpose} onChange={(e) => setF({ ...f, purpose: e.target.value })}>{Object.entries(PURPOSE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
       <Field label="Notes"><textarea className="input" rows={3} maxLength={2000} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
@@ -329,10 +353,36 @@ function StartVisit({ onClose, onDone }: { onClose: () => void; onDone: () => vo
     </div>
   </Modal>;
 }
+/** Phase 59: end a visit with HR's form for that purpose, a follow-up date and (for staff who manage stock) kits handed over or taken back. */
 function EndVisit({ v, onClose, onDone }: { v: any; onClose: () => void; onDone: () => void }) {
-  const [outcome, setOutcome] = useState(''); const { busy, run } = useAction();
+  const { can } = useAuth(); const stock = can('inventory:manage');
+  const [outcome, setOutcome] = useState(''); const [ans, setAns] = useState<Record<string, string>>({}); const [follow, setFollow] = useState(''); const { busy, run } = useAction();
+  const forms = useFetch(() => api.get('/api/hr/field-me/forms').then((r) => r.data as Record<string, any[]>), []);
+  const inv = useFetch(() => (stock ? api.get('/api/ops/inventory').then((r) => r.data) : Promise.resolve(null)), [stock]);
+  const [kits, setKits] = useState<{ item_id: string; qty: string; kind: 'issue' | 'return'; branch_id: string }[]>([]);
+  const fields = forms.data?.[v.purpose] ?? [];
   return <Modal title={`End visit: ${v.client_name}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" style={red} disabled={busy} onClick={() => void run(async () => {
-    const pos = await currentPosition(); await api.post(`/api/hr/track-me/visits/${v.id}/end`, { outcome: outcome || null, ...(pos ? { lat: pos.lat, lng: pos.lng } : {}) }); onDone(); onClose(); }, 'Visit ended')}>End visit</button></>}>
-    <Field label="Outcome"><input className="input" maxLength={500} value={outcome} onChange={(e) => setOutcome(e.target.value)} placeholder="e.g. Principal agreed to a workshop on 12 Jan" /></Field>
+    const pos = await currentPosition();
+    const form_answers = fields.length ? Object.fromEntries(Object.entries(ans).filter(([, x]) => x !== '')) : undefined;
+    await api.post(`/api/hr/track-me/visits/${v.id}/end`, { outcome: outcome || null, ...(pos ? { lat: pos.lat, lng: pos.lng } : {}), ...(form_answers ? { form_answers } : {}), followup_on: follow || null,
+      ...(kits.length ? { kits: kits.filter((k) => k.item_id && Number(k.qty) > 0).map((k) => ({ item_id: k.item_id, qty: Number(k.qty), kind: k.kind, branch_id: k.branch_id || null })) } : {}) });
+    onDone(); onClose(); }, 'Visit ended')}>End visit</button></>}>
+    <div className="stack">
+      <Field label="Outcome"><input className="input" maxLength={500} value={outcome} onChange={(e) => setOutcome(e.target.value)} placeholder="e.g. Principal agreed to a workshop on 12 Jan" /></Field>
+      {fields.map((q: any) => <Field key={q.key} label={`${q.label}${q.required ? ' *' : ''}`}>
+        {q.type === 'yesno' ? <select className="input" value={ans[q.key] ?? ''} onChange={(e) => setAns({ ...ans, [q.key]: e.target.value })}><option value="">—</option><option value="yes">Yes</option><option value="no">No</option></select>
+          : q.type === 'choice' ? <select className="input" value={ans[q.key] ?? ''} onChange={(e) => setAns({ ...ans, [q.key]: e.target.value })}><option value="">—</option>{(q.options ?? []).map((o: string) => <option key={o}>{o}</option>)}</select>
+          : <input className="input" inputMode={q.type === 'number' ? 'decimal' : undefined} maxLength={500} value={ans[q.key] ?? ''} onChange={(e) => setAns({ ...ans, [q.key]: q.type === 'number' ? e.target.value.replace(/[^\d.]/g, '') : e.target.value })} />}
+      </Field>)}
+      <Field label="Next follow-up (optional)" hint={v.partner_id || v.learner_id ? 'Saved on the school or family record too.' : undefined}><input type="date" className="input" min={todayYmd()} value={follow} onChange={(e) => setFollow(e.target.value)} /></Field>
+      {stock && <div><b className="small">Kits handed over or taken back</b>
+        {kits.map((k, i) => <div key={i} className="row gap-s" style={{ marginTop: 4 }}>
+          <select className="input" value={k.item_id} onChange={(e) => setKits(kits.map((x, j) => (j === i ? { ...x, item_id: e.target.value } : x)))} aria-label="Item"><option value="">Item…</option>{(inv.data?.items ?? []).filter((x: any) => x.active).map((x: any) => <option key={x.id} value={x.id}>{x.name} ({x.total} left)</option>)}</select>
+          <input className="input" style={{ width: 70 }} inputMode="numeric" value={k.qty} onChange={(e) => setKits(kits.map((x, j) => (j === i ? { ...x, qty: e.target.value.replace(/\D/g, '') } : x)))} aria-label="Quantity" />
+          <select className="input" style={{ width: 120 }} value={k.kind} onChange={(e) => setKits(kits.map((x, j) => (j === i ? { ...x, kind: e.target.value as 'issue' | 'return' } : x)))} aria-label="Direction"><option value="issue">Handed over</option><option value="return">Taken back</option></select>
+          <select className="input" style={{ width: 140 }} value={k.branch_id} onChange={(e) => setKits(kits.map((x, j) => (j === i ? { ...x, branch_id: e.target.value } : x)))} aria-label="From stock at">{(inv.data?.places ?? []).map((pl: any) => <option key={pl.id} value={pl.id}>{pl.name}</option>)}</select>
+          <button className="btn sm" type="button" aria-label="Remove" onClick={() => setKits(kits.filter((_, j) => j !== i))}>✕</button></div>)}
+        <button className="btn sm" type="button" style={{ marginTop: 4 }} onClick={() => setKits([...kits, { item_id: '', qty: '1', kind: 'issue', branch_id: '' }])}>+ Add a kit</button></div>}
+    </div>
   </Modal>;
 }

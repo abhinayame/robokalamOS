@@ -224,8 +224,17 @@ export function HrApprovals() {
       </tbody></table></div>
     </div>}</Async>
     {dec && <Modal title={dec.decision === 'approved' ? 'Approve' : 'Reject'} onClose={() => setDec(null)} footer={<><button className="btn" onClick={() => setDec(null)}>Cancel</button><button className="btn primary" disabled={busy} onClick={() => void run(async () => { await api.post(`/api/hr/${dec.kind}/${dec.id}/decide`, { decision: dec.decision, note: dec.note || null }); setDec(null); q.reload(); }, dec.decision === 'approved' ? 'Approved' : 'Rejected')}>{dec.decision === 'approved' ? 'Approve' : 'Reject'}</button></>}>
+      {dec.kind === 'leaves' && dec.decision === 'approved' && <LeaveImpact id={dec.id} />}
       <Field label="Note to the employee (optional)"><input className="input" maxLength={300} value={dec.note} onChange={(e) => setDec({ ...dec, note: e.target.value })} /></Field></Modal>}
   </>;
+}
+
+/** Phase 59: before approving leave, how many of the same department are away those days. */
+function LeaveImpact({ id }: { id: string }) {
+  const q = useFetch(() => api.get(`/api/hr/leaves/${id}/impact`).then((r) => r.data), [id]);
+  if (!q.data) return null; const d = q.data;
+  return <p className="small" style={{ marginTop: 0, padding: 8, borderRadius: 8, background: d.warning ? '#fff1f0' : '#f8fafc', color: d.warning ? '#b91c1c' : undefined }}>
+    {d.warning ?? (d.department ? `${d.worst_away} of ${d.team_size} in ${d.department} would be away on the busiest day.` : 'This person has no department, so team cover is not checked.')}</p>;
 }
 
 // ------------------------------------------------------------------ tasks

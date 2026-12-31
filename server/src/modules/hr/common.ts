@@ -36,14 +36,22 @@ export interface HrSettings {
   bank_file_columns: string[]; encash_divisor: number; comp_off_expiry_days: number; ot_enabled: boolean; ot_multiplier: number;
   payslip_email: boolean; wa_alerts: Partial<Record<WaEvent, string>>;
   track_ping_seconds: number; track_offline_alert_min: number; track_keep_days: number; track_km_rate_paise: number | null; selfie_check_in: boolean;
+  // phase 59
+  track_rates_paise: Partial<Record<Vehicle, number>>; daily_summary_manager: boolean; leave_away_warn_pct: number; regularization_limit: number | null; manager_approvals: boolean;
+  tds_old_slabs: { upto: number | null; rate: number }[]; tds_old_rebate_upto_paise: number; tds_old_standard_deduction_paise: number; wa_self_service: boolean; doc_remind_days: number[];
 }
-export const WA_EVENTS = ['leave_decided', 'payslip_ready', 'task_assigned'] as const;
+export const VEHICLES = ['two_wheeler', 'car', 'public'] as const;
+export type Vehicle = (typeof VEHICLES)[number];
+/** Old tax regime defaults (editable in HR settings; an estimate only, confirm with your accountant). */
+export const DEFAULT_OLD_SLABS = [{ upto: 250000, rate: 0 }, { upto: 500000, rate: 5 }, { upto: 1000000, rate: 20 }, { upto: null, rate: 30 }];
+export const WA_EVENTS = ['leave_decided', 'payslip_ready', 'task_assigned', 'daily_summary'] as const;
 export type WaEvent = (typeof WA_EVENTS)[number];
 /** The values each WhatsApp alert fills in, in order: the approved template must have exactly this many body variables. */
 export const WA_EVENT_VALUES: Record<WaEvent, string[]> = {
   leave_decided: ['Employee name', 'Leave (type and dates)', 'Decision (approved / rejected)'],
   payslip_ready: ['Employee name', 'Month', 'Net pay'],
   task_assigned: ['Employee name', 'Task title', 'Due date'],
+  daily_summary: ['Employee name', 'Date', 'Km travelled', 'Visits', 'Hours worked'],
 };
 export const BANK_COLUMNS = ['beneficiary_name', 'account_no', 'ifsc', 'amount', 'narration', 'employee_code', 'email', 'payment_mode'] as const;
 export const DEFAULT_BANK_COLUMNS = ['beneficiary_name', 'account_no', 'ifsc', 'amount', 'narration'];
@@ -65,6 +73,10 @@ export async function settingsOf(orgId: string, db?: Db): Promise<HrSettings> {
     ot_enabled: !!s.ot_enabled, ot_multiplier: Number(s.ot_multiplier ?? 1), payslip_email: !!s.payslip_email, wa_alerts: j(s.wa_alerts, {}),
     track_ping_seconds: Number(s.track_ping_seconds ?? 60), track_offline_alert_min: Number(s.track_offline_alert_min ?? 15), track_keep_days: Number(s.track_keep_days ?? 90),
     track_km_rate_paise: s.track_km_rate_paise == null ? null : Number(s.track_km_rate_paise), selfie_check_in: !!s.selfie_check_in,
+    track_rates_paise: j(s.track_rates_paise, {}), daily_summary_manager: !!s.daily_summary_manager, leave_away_warn_pct: Number(s.leave_away_warn_pct ?? 30),
+    regularization_limit: s.regularization_limit == null ? null : Number(s.regularization_limit), manager_approvals: !!s.manager_approvals,
+    tds_old_slabs: j(s.tds_old_slabs, DEFAULT_OLD_SLABS), tds_old_rebate_upto_paise: Number(s.tds_old_rebate_upto_paise ?? 50000000), tds_old_standard_deduction_paise: Number(s.tds_old_standard_deduction_paise ?? 5000000),
+    wa_self_service: !!s.wa_self_service, doc_remind_days: String(s.doc_remind_days ?? '30,7,0').split(',').map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 365),
   };
 }
 

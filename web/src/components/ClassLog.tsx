@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError } from '../api';
+import { putOrQueue } from '../offlineQueue';
 import { fmtDate, fmtDateTime } from '../format';
 import { Async, Badge, Empty, Field, Modal, useAction, useFetch, useToast } from './ui';
 
@@ -52,7 +53,12 @@ function LogForm({ batchId, sessionId, d, reload, onClose, onDone }: { batchId: 
   const save = () => run(async () => {
     const body = { topic_ids: ticked, summary: summary.trim() || null, staff_note: note.trim() || null, photo_file_id: photo };
     let r;
-    try { r = await api.put(`/api/classrooms/${batchId}/sessions/${sessionId}/log`, body); }
+    try {
+      // Phase 59: with no connection, the log is kept on this phone and sent when the connection is back (the same queue as offline attendance)
+      const out = await putOrQueue(`/api/classrooms/${batchId}/sessions/${sessionId}/log`, body, `Class log: ${d.session.title || 'class'}`);
+      if (out.status === 'queued') { toast(photo && photo !== d.log?.photo_file_id ? 'No connection. The log is saved on this phone and will be sent when you are back online.' : 'No connection. The class log is saved on this phone and will be sent when you are back online.'); onDone(); return; }
+      r = { data: out.data };
+    }
     catch (e) {
       // Phase 55: families see class photos; children whose families said "no photos" must not be in it
       if (!(e instanceof ApiError) || e.code !== 'PHOTO_CONSENT') throw e;

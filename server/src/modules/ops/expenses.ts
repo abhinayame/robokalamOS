@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { exec, newId, query, queryOne } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
 import { badRequest, notFound } from '../../lib/errors.js';
+import { csvCell } from '../../lib/security.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { zonedToUtc } from '../attendance/time.js';
@@ -120,4 +121,54 @@ export async function profitFor(orgId: string, month: string) {
 expenses.get('/profit', read, wrap(async (req, res) => {
   const q = parse(z.object({ month: monthRe }), req.query);
   ok(res, await profitFor(orgIdOf(req), q.month));
+}));
+
+/**
+ * Phase 59: branches side by side over several months: income, costs and profit (as above), plus new leads, paid enrolments and
+ * HRMS SJ salaries by the branch set on each employee. HRMS salaries are a separate column (not inside "costs"), because an
+ * organization that also records salaries as Operations payroll runs would otherwise count them twice.
+ */
+export async function branchCompare(orgId: string, from: string, to: string) {
+  const months: string[] = []; for (let m = from; m <= to; m = nextMonth(m)) months.push(m);
+  const o = await queryOne(`SELECT timezone FROM organizations WHERE id = $1`, [orgId]); const tz = o?.timezone || 'Asia/Kolkata';
+  const all = new Map<string, any>();
+  const row = (id: string, name: string) => { if (!all.has(id)) all.set(id, { branch_id: id || null, branch: name, months: {} as Record<string, any> }); return all.get(id); };
+  const branches = await query(`SELECT id, name FROM branches WHERE org_id = $1 AND deleted_at IS NULL ORDER BY name`, [orgId]);
+  for (const b of branches) row(b.id, b.name);
+  for (const m of months) {
+    const p = await profitFor(orgId, m);
+    const f = zonedToUtc(`${m}-01`, '00:00', tz); const t = zonedToUtc(`${nextMonth(m)}-01`, '00:00', tz);
+    const leads = new Map((await query(`SELECT ${LBRANCH} AS branch, COUNT(*) AS n FROM crm_leads c JOIN learners l ON l.id = c.learner_id WHERE c.org_id = $1 AND c.created_at >= $2 AND c.created_at < $3 GROUP BY ${LBRANCH}`, [orgId, f, t])).map((r: any) => [String(r.branch ?? ''), Number(r.n)]));
+    const enrol = new Map((await query(`SELECT ${LBRANCH} AS branch, COUNT(*) AS n FROM demo_enrolments x JOIN learners l ON l.id = x.learner_id WHERE x.org_id = $1 AND x.status = 'enrolled' AND x.paid_at >= $2 AND x.paid_at < $3 GROUP BY ${LBRANCH}`, [orgId, f, t])).map((r: any) => [String(r.branch ?? ''), Number(r.n)]));
+    const hr = new Map((await query(`SELECT COALESCE(e.branch_id, '') AS branch, SUM(p.gross_paise - p.lop_paise + p.ot_paise + p.bonus_paise + p.esi_employer_paise) AS v FROM hr_payroll p
+        JOIN hr_employees e ON e.org_id = p.org_id AND e.user_id = p.user_id WHERE p.org_id = $1 AND p.pay_month = $2 AND p.status IN ('sent','paid') GROUP BY COALESCE(e.branch_id, '')`, [orgId, m])).map((r: any) => [String(r.branch), Number(r.v) / 100]));
+    const ids = new Set<string>([...p.branches.map((b) => b.branch_id ?? ''), ...leads.keys(), ...enrol.keys(), ...hr.keys()]);
+    for (const id of ids) {
+      const pb = p.branches.find((b) => (b.branch_id ?? '') === id);
+      const r = row(id, pb?.branch ?? (id ? branches.find((b: any) => b.id === id)?.name ?? 'Branch removed' : 'Head office / no branch'));
+      const income = Number(pb?.income ?? 0); const costs = Number(pb?.costs ?? 0); const hrPay = hr.get(id) ?? 0;
+      r.months[m] = { income, costs, profit: Math.round((income - costs) * 100) / 100, hr_salaries: Math.round(hrPay * 100) / 100, profit_after_hr: Math.round((income - costs - hrPay) * 100) / 100,
+        leads: leads.get(id) ?? 0, enrolments: enrol.get(id) ?? 0 };
+    }
+  }
+  const out = [...all.values()].map((r) => {
+    const vals = Object.values(r.months) as any[]; const sum = (k: string) => Math.round(vals.reduce((a, v) => a + Number(v[k] ?? 0), 0) * 100) / 100;
+    const totals = { income: sum('income'), costs: sum('costs'), profit: sum('profit'), hr_salaries: sum('hr_salaries'), profit_after_hr: sum('profit_after_hr'), leads: sum('leads'), enrolments: sum('enrolments') };
+    return { ...r, totals: { ...totals, margin_pct: totals.income > 0 ? Math.round(totals.profit_after_hr / totals.income * 1000) / 10 : null, per_enrolment_income: totals.enrolments ? Math.round(totals.income / totals.enrolments) : null } };
+  }).filter((r) => r.branch_id || Object.values(r.totals).some((v) => v));
+  return { from, to, months, branches: out };
+}
+expenses.get('/branch-compare', read, wrap(async (req, res) => {
+  const q = parse(z.object({ from: monthRe, to: monthRe, format: z.enum(['json', 'csv']).default('json') }), req.query);
+  if (q.to < q.from) throw badRequest('The end month is before the start month.');
+  const n = (Number(q.to.slice(0, 4)) - Number(q.from.slice(0, 4))) * 12 + Number(q.to.slice(5)) - Number(q.from.slice(5)) + 1;
+  if (n > 12) throw badRequest('Choose at most 12 months.');
+  const r = await branchCompare(orgIdOf(req), q.from, q.to);
+  if (q.format === 'csv') {
+    const head = ['Branch', 'Month', 'Income', 'Costs', 'Profit', 'HRMS salaries', 'Profit after HRMS salaries', 'New leads', 'Paid enrolments'];
+    const lines = r.branches.flatMap((b) => r.months.map((m) => { const v = b.months[m] ?? {}; return [b.branch, m, v.income ?? 0, v.costs ?? 0, v.profit ?? 0, v.hr_salaries ?? 0, v.profit_after_hr ?? 0, v.leads ?? 0, v.enrolments ?? 0].map((x) => csvCell(x)).join(','); }));
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="branches-${q.from}-to-${q.to}.csv"`);
+    return res.send(`\ufeff${[head.join(','), ...lines].join('\r\n')}`);
+  }
+  ok(res, r);
 }));

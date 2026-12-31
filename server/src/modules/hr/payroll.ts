@@ -6,7 +6,7 @@ import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { toPaise } from '../fees/money.js';
-import { act, esiPaise, hrPeople, pfPaise, ptPaise, settingsOf, tell, toMin, today, tzOf, yearlyTaxPaise } from './common.js';
+import { act, esiPaise, hrPeople, pfPaise, ptPaise, settingsOf, tell, toMin, today, tzOf } from './common.js';
 import { advanceDue, afterPaid, payClaim, recoverAdvances } from './money.js';
 import { payDays } from './logic.js';
 import { payslipOf } from './self.js';
@@ -59,7 +59,13 @@ payrollRouter.post('/generate', manage, wrap(async (req, res) => {
     const basic = Number(e.basic_paise); const hra = Number(e.hra_paise); const allow = Number(e.allowances_paise); const gross = basic + hra + allow;
     const lop = days.working_days > 0 && days.lop_days > 0 ? Math.round((gross / days.working_days) * days.lop_days) : 0;
     const pf = e.pf_applicable ? pfPaise(Math.round(basic * (days.working_days ? Math.max(days.working_days - days.lop_days, 0) / days.working_days : 1)), s) : 0;
-    const tds = Math.round(yearlyTaxPaise(gross * 12, s) / 12);
+    // Phase 59: the person's tax regime (and checked declarations under the old one), plus the extra tax on this month's bonus
+    const { yearlyTaxFor, fyOfMonth } = await import('./workforce.js'); const fy = fyOfMonth(b.month);
+    if (cur) await exec(`UPDATE hr_bonuses SET payroll_id = NULL WHERE payroll_id = $1`, [cur.id]);
+    const bonus = Number((await queryOne(`SELECT COALESCE(SUM(amount_paise),0) AS t FROM hr_bonuses WHERE org_id = $1 AND user_id = $2 AND pay_month = $3 AND payroll_id IS NULL`, [orgId, e.user_id, b.month])).t);
+    const base = await yearlyTaxFor(orgId, e.user_id, fy, gross * 12, s);
+    const withBonus = bonus ? (await yearlyTaxFor(orgId, e.user_id, fy, gross * 12 + bonus, s)).tax : base.tax;
+    const tds = Math.round(base.tax / 12) + Math.max(withBonus - base.tax, 0);
     const earned = Math.max(gross - lop, 0);
     const pt = ptPaise(earned, b.month, s); const esi = esiPaise(gross, earned, s);
     // overtime approved for the month (when the organization pays it): hourly rate from the gross and the shift length
@@ -76,13 +82,15 @@ payrollRouter.post('/generate', manage, wrap(async (req, res) => {
     await exec(`UPDATE hr_claims SET payroll_id = $1 WHERE org_id = $2 AND user_id = $3 AND status = 'approved' AND payroll_id IS NULL AND spent_on <= LAST_DAY($4)`, [rowId, orgId, e.user_id, `${b.month}-01`]);
     const reimb = Number((await queryOne(`SELECT COALESCE(SUM(amount_paise),0) AS t FROM hr_claims WHERE payroll_id = $1 AND status = 'approved'`, [rowId])).t);
     const other = Number(cur?.other_deduction_paise ?? 0);
-    const net = Math.max(gross - lop - pf - tds - pt - esi.employee - advance - other + ot + reimb, 0);
+    const net = Math.max(gross - lop - pf - tds - pt - esi.employee - advance - other + ot + reimb + bonus, 0);
     const vals = [basic, hra, allow, gross, pf, tds, lop, days.working_days, days.present_days, days.paid_leave_days, days.lop_days, net, pt, esi.employee, esi.employer, advance, reimb, otMin, ot];
     if (cur) await exec(`UPDATE hr_payroll SET basic_paise = $2, hra_paise = $3, allowances_paise = $4, gross_paise = $5, pf_paise = $6, tds_paise = $7, lop_paise = $8, working_days = $9, present_days = $10, paid_leave_days = $11, lop_days = $12, net_paise = $13,
         pt_paise = $14, esi_paise = $15, esi_employer_paise = $16, advance_paise = $17, reimbursement_paise = $18, ot_minutes = $19, ot_paise = $20, generated_by = $21, generated_at = NOW(3) WHERE id = $1`, [cur.id, ...vals, req.user!.id]);
     else await exec(`INSERT INTO hr_payroll (id, org_id, user_id, pay_month, basic_paise, hra_paise, allowances_paise, gross_paise, pf_paise, tds_paise, lop_paise, working_days, present_days, paid_leave_days, lop_days, net_paise,
         pt_paise, esi_paise, esi_employer_paise, advance_paise, reimbursement_paise, ot_minutes, ot_paise, generated_by)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`, [rowId, orgId, e.user_id, b.month, ...vals, req.user!.id]);
+    await exec(`UPDATE hr_payroll SET bonus_paise = $2, tax_regime = $3 WHERE id = $1`, [rowId, bonus, base.regime]);
+    if (bonus) await exec(`UPDATE hr_bonuses SET payroll_id = $1 WHERE org_id = $2 AND user_id = $3 AND pay_month = $4 AND payroll_id IS NULL`, [rowId, orgId, e.user_id, b.month]);
     made++;
   }
   await audit({ orgId, actor: req.user, action: 'hr.payroll_generated', entityType: 'hr_payroll', entityId: b.month, next: { made, skipped }, req });
@@ -104,7 +112,7 @@ payrollRouter.patch('/:id', manage, wrap(async (req, res) => {
   if (b.advance != null) { const due = (await advanceDue(orgId, r.user_id, r.pay_month)).reduce((a: number, x: any) => a + x.amount, 0); if (advance > due) throw badRequest(`At most ₹${(due / 100).toLocaleString('en-IN')} of advances can be recovered this month.`); }
   const s = await settingsOf(orgId); const earned = Math.max(gross - lop, 0);
   const pt = ptPaise(earned, r.pay_month, s); const esi = esiPaise(gross, earned, s);
-  const net = Math.max(gross - lop - Number(r.pf_paise) - tds - pt - esi.employee - advance - other + Number(r.ot_paise) + Number(r.reimbursement_paise), 0);
+  const net = Math.max(gross - lop - Number(r.pf_paise) - tds - pt - esi.employee - advance - other + Number(r.ot_paise) + Number(r.reimbursement_paise) + Number(r.bonus_paise ?? 0), 0);
   await exec(`UPDATE hr_payroll SET lop_days = $2, lop_paise = $3, tds_paise = $4, other_deduction_paise = $5, net_paise = $6, note = $7, advance_paise = $8, pt_paise = $9, esi_paise = $10, esi_employer_paise = $11 WHERE id = $1`,
     [r.id, lopDays, lop, tds, other, net, b.note === undefined ? r.note : (b.note || null), advance, pt, esi.employee, esi.employer]);
   await act(orgId, r.user_id, req.user!.id, 'payroll_adjusted', `${r.pay_month}: net ₹${(net / 100).toFixed(2)}${b.note ? ` (${b.note})` : ''}`);

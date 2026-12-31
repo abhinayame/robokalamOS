@@ -9,6 +9,8 @@ import { moneyRouter } from './money.js';
 import { peopleRouter } from './people.js';
 import { placesRouter } from './places.js';
 import { trackSelfRouter, trackingRouter } from './tracking.js';
+import { fieldRouter, fieldSelfRouter } from './field.js';
+import { mySelfRouter, workRouter } from './workforce.js';
 
 /** Phase 56: HRMS SJ, mounted at /api/hr. */
 export const hrRoutes = Router();
@@ -24,4 +26,8 @@ hrRoutes.use('/hiring', hiringRouter);          // Phase 57: jobs, candidates, i
 hrRoutes.use('/letters', lettersRouter);        // Phase 57: letter templates and signing
 hrRoutes.use('/track-me', trackSelfRouter);     // Phase 58: my tracking, visits, selfie
 hrRoutes.use('/tracking', trackingRouter);      // Phase 58: live map, routes, travel report, allowance
+hrRoutes.use('/field', fieldRouter);           // Phase 59: beat plans, visit forms, areas, employee extras
+hrRoutes.use('/field-me', fieldSelfRouter);     // Phase 59: my plan, nearby place, my team
+hrRoutes.use('/work', workRouter);             // Phase 59: shifts, roster, swaps, leave calendar, tax, bonuses, ECR, targets, surveys
+hrRoutes.use('/my', mySelfRouter);              // Phase 59: my roster, swaps, tax, statement, targets, surveys
 hrRoutes.use('/', hrRouter);

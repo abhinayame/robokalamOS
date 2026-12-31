@@ -53,6 +53,8 @@ export async function processInbound(messages: InboundMessage[]) {
     if (intent !== 'stop' && intent !== 'start') {
       // Phase 51: a tap on the satisfaction survey buttons is recorded, not answered by the bots
       if (m.replyId?.startsWith('csat:') && await (await import('../engage/sendrules.js')).answerCsat(e164, m.replyId, m.orgId ?? null)) { out.replied++; return; }
+      // Phase 59: "HR ..." from an employee's own opted-in number is staff self-service, not a parent or lead conversation
+      if (!mediaOnly && await (await import('../hr/wa_self.js')).handleHrInbound({ phone: e164, text: m.text, orgId: m.orgId ?? null })) { out.replied++; return; }
       const demo = await (await import('../demo/chat.js')).handleDemoInbound({ phone: e164, text: m.text, replyId: m.replyId ?? null, name: m.name ?? null, adRef: m.adRef ?? null, media: prepared, mediaOnly, orgId: m.orgId ?? null });
       if (demo.replied) out.replied++;
       if (demo.handled) {

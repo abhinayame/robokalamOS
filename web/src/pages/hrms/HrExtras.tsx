@@ -10,7 +10,7 @@ import { FilePick, HR_RED, HrBand, openHrFile, thisMonth, todayYmd } from './HrS
 const red = { background: HR_RED, borderColor: HR_RED };
 const grid = (min = 280) => ({ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))`, gap: 16 }) as const;
 const useEmployees = (enabled = true) => useFetch(() => enabled ? api.get('/api/hr/employees').then((r) => r.data as any[]) : Promise.resolve([] as any[]), [enabled]);
-const CLAIM_CAT: Record<string, string> = { travel: 'Travel', kits: 'Kits / materials', food: 'Food', phone: 'Phone / internet', stationery: 'Stationery', other: 'Other' };
+const CLAIM_CAT: Record<string, string> = { travel: 'Travel', kits: 'Kits / materials', food: 'Food', phone: 'Phone / internet', stationery: 'Stationery', fuel: 'Fuel bill', toll: 'Toll / parking', other: 'Other' };
 const OWNER: Record<string, string> = { hr: 'HR', employee: 'Employee', manager: 'Manager' };
 const Stars = ({ n }: { n: number | null | undefined }) => n ? <span title={`${n} of 5`} style={{ color: '#f59e0b' }}>{'★'.repeat(n)}<span style={{ color: '#cbd5e1' }}>{'★'.repeat(5 - n)}</span></span> : <span className="muted">—</span>;
 
