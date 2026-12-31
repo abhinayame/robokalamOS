@@ -4,6 +4,7 @@ import { api, friendly, qs } from '../api';
 import { useAuth } from '../auth';
 import { Async, Badge, Empty, Field, Modal, PageHead, Tabs, useAction, useFetch, useToast } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtNum } from '../format';
+import { SAMPLE_HINT, downloadSampleCsv } from '../sampleCsv';
 
 /** Phase 39: contacts. The one contact record the inbox, bots and campaigns use, with profiles, custom fields, lists, import / export and linked duplicates. */
 type FieldDef = { id: string; field_key: string; label: string; type: 'text' | 'number' | 'date' | 'select' | 'yesno'; options: string[] | null };
@@ -91,9 +92,18 @@ function ImportModal({ lists, close, done }: { lists: any[]; close: () => void; 
     const r = await api.post('/api/engage/contacts/import', { csv, dry_run: dry, update_existing: o.update_existing, list_id: o.list_id || null, label: o.label.trim() || null, consent: o.consent ? { confirmed: true, purpose: o.purpose } : null });
     if (dry) setRes(r.data); else { toast(`${r.data.created} added, ${r.data.updated} updated.`); done(); }
   } catch (e) { setErr(friendly(e)); } finally { setBusy(false); } };
+  const sample = async () => {
+    // Your own custom fields become extra columns, so the sample matches what this import reads.
+    const fields: any[] = await api.get('/api/engage/contact-fields').then((r) => r.data).catch(() => []);
+    const ex = (f: any, i: number) => f.type === 'number' ? (i ? 7 : 5) : f.type === 'date' ? (i ? '2015-11-02' : '2016-08-14') : f.type === 'yesno' ? (i ? 'no' : 'yes') : f.type === 'select' ? (f.options?.[i] ?? f.options?.[0] ?? '') : (i ? 'Example B' : 'Example A');
+    downloadSampleCsv('contacts-import-sample.csv', ['phone', 'name', 'email', 'city', 'labels', ...fields.map((f) => f.field_key)],
+      [['9876543210', 'Anitha Reddy', 'anitha@example.com', 'Hyderabad', 'School fair|Grade 5', ...fields.map((f) => ex(f, 0))],
+       ['+91 91234 56789', 'Rahul Verma', '', 'Secunderabad', 'Website', ...fields.map((f) => ex(f, 1))]]);
+  };
   return <Modal wide title="Import contacts from a CSV file" onClose={close} footer={<><button className="btn" onClick={close}>Cancel</button><button className="btn" disabled={busy || !csv} onClick={() => void go(true)}>Check the file</button><button className="btn primary" disabled={busy || !res || (o.consent && o.purpose.trim().length < 2)} onClick={() => void go(false)}>Import</button></>}>
     <div style={{ display: 'grid', gap: 10 }}>
       <p className="muted" style={{ margin: 0 }}>One row per person. Columns: <code>phone</code> (required), <code>name</code>, <code>email</code>, <code>city</code>, <code>labels</code> (separate with |), and any custom field by its name. A number appears once, whatever its format.</p>
+      <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}><button type="button" className="btn" onClick={() => void sample()}>⬇ Download sample file</button><span className="small muted">{SAMPLE_HINT}</span></div>
       <label className="btn" style={{ justifySelf: 'start' }}>📄 {name || 'Choose a CSV file'}<input type="file" accept=".csv,text/csv" hidden onChange={async (e) => { const fl = e.target.files?.[0]; if (!fl) return; if (fl.size > 850_000) { setErr('The file is too big: split it into files under 800 KB (about 5,000 rows).'); return; } setName(fl.name); setCsv(await fl.text()); setRes(null); }} /></label>
       <div className="row wrap" style={{ gap: 8 }}>
         <Field label="Add everyone to a list"><select className="input" value={o.list_id} onChange={(e) => setO({ ...o, list_id: e.target.value })}><option value="">No list</option>{lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></Field>
