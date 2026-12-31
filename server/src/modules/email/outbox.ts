@@ -58,7 +58,15 @@ export async function runEmailWorkerOnce(opts: { provider?: EmailProvider; limit
     if (r.category === 'notification' && (await queryOne(`SELECT 1 FROM email_optouts WHERE email = $1 AND (org_id <=> $2 OR org_id IS NULL)`, [r.to_email, r.org_id]))) {
       await exec(`UPDATE email_outbox SET status = 'skipped', last_error = 'Recipient opted out', claim_token = NULL WHERE id = $1`, [r.id]); stats.skipped++; continue;
     }
-    const attachments = await attachmentsOf(r);
+    // A file store that cannot be read right now (bucket unreachable or no longer set up) must not stop the whole pass: retry this message later.
+    let attachments: Awaited<ReturnType<typeof attachmentsOf>>;
+    try { attachments = await attachmentsOf(r); }
+    catch (e) {
+      const attempts = r.attempts + 1; const why = `Attachment could not be read: ${(e as Error).message}`.slice(0, 500);
+      if (attempts < MAX_ATTEMPTS) { await exec(`UPDATE email_outbox SET status = 'pending', attempts = $2, last_error = $3, next_attempt_at = DATE_ADD(NOW(3), INTERVAL $4 MINUTE), claim_token = NULL WHERE id = $1`, [r.id, attempts, why, BACKOFF_MIN[attempts - 1]]); stats.retried++; }
+      else { await exec(`UPDATE email_outbox SET status = 'failed', attempts = $2, last_error = $3, claim_token = NULL WHERE id = $1`, [r.id, attempts, why]); stats.failed++; }
+      continue;
+    }
     if (attachments === null) { await exec(`UPDATE email_outbox SET status = 'failed', attempts = attempts + 1, last_error = 'Attachment no longer available', claim_token = NULL WHERE id = $1`, [r.id]); stats.failed++; continue; }
     const res = await provider.send({ to: r.to_email, toName: r.to_name, subject: r.subject, text: r.body_text, html: r.body_html, headers: r.category === 'notification' ? { 'Auto-Submitted': 'auto-generated' } : undefined, attachments });
     const attempts = r.attempts + 1;

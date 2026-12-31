@@ -12,23 +12,24 @@ const SELF = 'hr:self'; const READ = 'hr:read';
 export const HR_MODULES: Module[] = [
   { id: 'me', label: 'My space', icon: '🏠', pages: [
     { to: '/hrms/me', label: 'Home', perm: SELF, end: true }, { to: '/hrms/me/attendance', label: 'Attendance', perm: SELF }, { to: '/hrms/me/leave', label: 'Leave', perm: SELF },
-    { to: '/hrms/me/payslips', label: 'Payslips', perm: SELF }, { to: '/hrms/me/claims', label: 'Claims', perm: SELF }, { to: '/hrms/me/tax', label: 'Tax', perm: SELF },
+    { to: '/hrms/me/payslips', label: 'Payslips', perm: SELF }, { to: '/hrms/me/claims', label: 'Claims', perm: SELF }, { to: '/hrms/me/tax', label: 'Tax', perm: SELF }, { to: '/hrms/me/salary', label: 'Salary & Form 16', perm: SELF }, { to: '/hrms/me/loans', label: 'Loans', perm: SELF },
     { to: '/hrms/me/documents', label: 'Documents', perm: SELF }, { to: '/hrms/me/letters', label: 'Letters', perm: SELF }, { to: '/hrms/me/tasks', label: 'Tasks', perm: SELF },
-    { to: '/hrms/me/targets', label: 'Targets', perm: SELF }, { to: '/hrms/me/reviews', label: 'Reviews', perm: SELF }, { to: '/hrms/me/roster', label: 'Roster', perm: SELF },
+    { to: '/hrms/me/targets', label: 'Targets', perm: SELF }, { to: '/hrms/me/reviews', label: 'Reviews', perm: SELF }, { to: '/hrms/me/feedback', label: 'Feedback', perm: SELF }, { to: '/hrms/me/roster', label: 'Roster', perm: SELF },
     { to: '/hrms/me/team', label: 'My team', perm: SELF }, { to: '/hrms/me/plan', label: 'Plan today', perm: SELF }, { to: '/hrms/me/tracking', label: 'Tracking & visits', perm: SELF },
-    { to: '/hrms/me/checklist', label: 'Checklist', perm: SELF }, { to: '/hrms/me/interviews', label: 'Interviews', perm: SELF }, { to: '/hrms/me/surveys', label: 'Surveys', perm: SELF },
+    { to: '/hrms/me/checklist', label: 'Checklist', perm: SELF }, { to: '/hrms/me/assets', label: 'Assets', perm: SELF }, { to: '/hrms/me/exit', label: 'Probation & notice', perm: SELF }, { to: '/hrms/me/interviews', label: 'Interviews', perm: SELF }, { to: '/hrms/me/surveys', label: 'Surveys', perm: SELF },
     { to: '/hrms/me/announcements', label: 'Notices', perm: SELF }, { to: '/hrms/me/helpdesk', label: 'Ask HR', perm: SELF }] },
   { id: 'overview', label: 'Overview', icon: '▦', pages: [
     { to: '/hrms/dashboard', label: 'Dashboard', perm: READ }, { to: '/hrms/analytics', label: 'Analytics', perm: READ }, { to: '/hrms/org-chart', label: 'Org chart', perm: `${SELF}|${READ}` },
     { to: '/hrms/recognition', label: 'Recognition', perm: `${SELF}|${READ}` }, { to: '/hrms/announcements', label: 'Notices', perm: READ }] },
   { id: 'people', label: 'People', icon: '👥', pages: [
-    { to: '/hrms/employees', label: 'Employees', perm: READ }, { to: '/hrms/hiring', label: 'Hiring', perm: READ }, { to: '/hrms/onboarding', label: 'Joining & exit', perm: READ },
-    { to: '/hrms/letters', label: 'Letters', perm: READ }, { to: '/hrms/helpdesk', label: 'Helpdesk', perm: READ }, { to: '/hrms/surveys', label: 'Surveys', perm: READ }] },
+    { to: '/hrms/employees', label: 'Employees', perm: READ }, { to: '/hrms/hiring', label: 'Hiring', perm: READ }, { to: '/hrms/onboarding', label: 'Joining & exit', perm: READ }, { to: '/hrms/lifecycle', label: 'Probation & notice', perm: READ }, { to: '/hrms/assets', label: 'Assets', perm: READ },
+    { to: '/hrms/letters', label: 'Letters', perm: READ }, { to: '/hrms/helpdesk', label: 'Helpdesk', perm: READ }, { to: '/hrms/surveys', label: 'Surveys', perm: READ }, { to: '/hrms/pulse', label: 'Pulse', perm: READ }] },
   { id: 'time', label: 'Time & leave', icon: '🗓️', pages: [
     { to: '/hrms/attendance', label: 'Attendance board', perm: READ }, { to: '/hrms/attendance-calendar', label: 'Month calendar', perm: READ }, { to: '/hrms/approvals', label: 'Approvals', perm: READ },
     { to: '/hrms/leave-calendar', label: 'Leave calendar', perm: READ }, { to: '/hrms/roster', label: 'Shifts & roster', perm: READ }, { to: '/hrms/places', label: 'Locations & machines', perm: READ }] },
   { id: 'pay', label: 'Payroll', icon: '💰', pages: [
-    { to: '/hrms/payroll', label: 'Payroll', perm: `${READ}|hr:payroll_confirm` }, { to: '/hrms/money', label: 'Claims, advances & exits', perm: READ }, { to: '/hrms/tax', label: 'Tax, bonuses & PF', perm: READ }] },
+    { to: '/hrms/payroll', label: 'Payroll', perm: `${READ}|hr:payroll_confirm` }, { to: '/hrms/money', label: 'Claims, advances & exits', perm: READ }, { to: '/hrms/loans', label: 'Loans', perm: READ },
+    { to: '/hrms/salary-changes', label: 'Salary changes', perm: READ }, { to: '/hrms/tax', label: 'Tax, bonuses & PF', perm: READ }, { to: '/hrms/form16', label: 'Form 16', perm: READ }] },
   { id: 'perf', label: 'Performance', icon: '🎯', pages: [
     { to: '/hrms/reviews', label: 'Reviews & goals', perm: READ }, { to: '/hrms/targets', label: 'Targets & incentives', perm: READ }, { to: '/hrms/tasks', label: 'Team tasks', perm: READ },
     { to: '/hrms/training', label: 'Training', perm: READ }] },

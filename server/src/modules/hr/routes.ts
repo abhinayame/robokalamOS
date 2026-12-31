@@ -11,6 +11,8 @@ import { placesRouter } from './places.js';
 import { trackSelfRouter, trackingRouter } from './tracking.js';
 import { fieldRouter, fieldSelfRouter } from './field.js';
 import { mySelfRouter, workRouter } from './workforce.js';
+import { lifeMe, lifeRouter } from './lifecycle.js';
+import { talentMe, talentRouter } from './talent.js';
 
 /** Phase 56: HRMS SJ, mounted at /api/hr. */
 export const hrRoutes = Router();
@@ -30,4 +32,8 @@ hrRoutes.use('/field', fieldRouter);           // Phase 59: beat plans, visit fo
 hrRoutes.use('/field-me', fieldSelfRouter);     // Phase 59: my plan, nearby place, my team
 hrRoutes.use('/work', workRouter);             // Phase 59: shifts, roster, swaps, leave calendar, tax, bonuses, ECR, targets, surveys
 hrRoutes.use('/my', mySelfRouter);              // Phase 59: my roster, swaps, tax, statement, targets, surveys
+hrRoutes.use('/life', lifeRouter);             // Phase 60: Form 16, loans, salary changes, assets, probation and notice
+hrRoutes.use('/life-me', lifeMe);
+hrRoutes.use('/talent', talentRouter);         // Phase 60: 360° feedback, pulse surveys
+hrRoutes.use('/talent-me', talentMe);
 hrRoutes.use('/', hrRouter);

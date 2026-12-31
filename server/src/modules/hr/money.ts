@@ -84,7 +84,7 @@ moneyRouter.post('/claims/:id/decide', manage, wrap(async (req, res) => {
 
 // ------------------------------------------------------------------ 13. advances and loans
 const shapeAdv = (a: any) => ({ id: a.id, user_id: a.user_id, full_name: a.full_name, amount: rs(a.amount_paise), instalment: rs(a.instalment_paise), recovered: rs(a.recovered_paise), outstanding: rs(Number(a.amount_paise) - Number(a.recovered_paise)),
-  given_on: ymdOf(a.given_on), start_month: a.start_month, payment_ref: a.payment_ref, note: a.note, status: a.status, created_at: a.created_at });
+  given_on: ymdOf(a.given_on), start_month: a.start_month, payment_ref: a.payment_ref, note: a.note, status: a.status, created_at: a.created_at, kind: a.kind ?? 'advance', purpose: a.purpose ?? null });
 moneyRouter.get('/advances/mine', self, wrap(async (req, res) => ok(res, (await query(`SELECT a.*, u.full_name FROM hr_advances a JOIN users u ON u.id = a.user_id WHERE a.org_id = $1 AND a.user_id = $2 ORDER BY a.created_at DESC`, [orgIdOf(req), req.user!.id])).map(shapeAdv))));
 moneyRouter.get('/advances', read, wrap(async (req, res) => {
   const q = parse(z.object({ user_id: uuid.optional() }), req.query); const orgId = orgIdOf(req);
@@ -94,12 +94,12 @@ moneyRouter.get('/advances', read, wrap(async (req, res) => {
 }));
 moneyRouter.post('/advances', manage, wrap(async (req, res) => {
   const b = parse(z.object({ user_id: uuid, amount: z.coerce.number().positive().max(10_000_000), instalments: z.coerce.number().int().min(1).max(60), given_on: date, start_month: monthQ,
-    payment_ref: z.string().trim().max(80).nullish(), note: z.string().trim().max(300).nullish() }), req.body);
+    payment_ref: z.string().trim().max(80).nullish(), note: z.string().trim().max(300).nullish(), kind: z.enum(['advance', 'loan']).default('advance'), purpose: z.string().trim().max(120).nullish() }), req.body);
   const orgId = orgIdOf(req); const e = await employeeOf(orgId, b.user_id); if (e.status === 'exited') throw badRequest('This person has left.');
   if (b.start_month < b.given_on.slice(0, 7)) throw badRequest('Recovery cannot start before the advance is given.');
   const amount = toPaise(b.amount); const inst = Math.ceil(amount / b.instalments); const id = newId();
-  await exec(`INSERT INTO hr_advances (id, org_id, user_id, amount_paise, instalment_paise, given_on, start_month, payment_ref, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-    [id, orgId, b.user_id, amount, inst, b.given_on, b.start_month, b.payment_ref || null, b.note || null, req.user!.id]);
+  await exec(`INSERT INTO hr_advances (id, org_id, user_id, amount_paise, instalment_paise, given_on, start_month, payment_ref, note, created_by, kind, purpose, instalments, decided_by, decided_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$10,NOW(3))`,
+    [id, orgId, b.user_id, amount, inst, b.given_on, b.start_month, b.payment_ref || null, b.note || null, req.user!.id, b.kind, b.purpose || null, b.instalments]);
   await act(orgId, b.user_id, req.user!.id, 'advance_given', `₹${b.amount.toLocaleString('en-IN')}, ${b.instalments} instalment(s) of ₹${(inst / 100).toLocaleString('en-IN')} from ${b.start_month}`);
   await tell(orgId, [b.user_id], 'Salary advance recorded', `₹${b.amount.toLocaleString('en-IN')}, recovered ₹${(inst / 100).toLocaleString('en-IN')} a month from ${b.start_month}`, '/hrms/me/claims');
   await audit({ orgId, actor: req.user, action: 'hr.advance_given', entityType: 'hr_advance', entityId: id, next: { amount: b.amount, instalments: b.instalments }, req });
@@ -122,7 +122,7 @@ export async function recoverAdvances(advs: { id: string; amount: number }[], re
   for (const x of advs) {
     const a = await queryOne(`SELECT amount_paise, recovered_paise FROM hr_advances WHERE id = $1 FOR UPDATE`, [x.id], db); if (!a) continue;
     const take = Math.min(x.amount, Number(a.amount_paise) - Number(a.recovered_paise)); if (take <= 0) continue;
-    await exec(`INSERT INTO hr_advance_recoveries (id, advance_id, payroll_id, settlement_id, amount_paise) VALUES ($1,$2,$3,$4,$5)`, [newId(), x.id, ref.payroll_id ?? null, ref.settlement_id ?? null, take], db);
+    await exec(`INSERT INTO hr_advance_recoveries (id, advance_id, payroll_id, settlement_id, amount_paise, kind) VALUES ($1,$2,$3,$4,$5,$6)`, [newId(), x.id, ref.payroll_id ?? null, ref.settlement_id ?? null, take, ref.settlement_id ? 'settlement' : 'salary'], db);
     await exec(`UPDATE hr_advances SET recovered_paise = recovered_paise + $2, status = IF(recovered_paise + $2 >= amount_paise, 'closed', status) WHERE id = $1`, [x.id, take], db);
     total += take;
   }
@@ -251,15 +251,20 @@ moneyRouter.post('/settlements/:userId/compute', manage, wrap(async (req, res) =
   const gratuity = gratuityPaise(Number(e.basic_paise), ymdOf(e.join_date), exit);
   const claims = Number((await queryOne(`SELECT COALESCE(SUM(amount_paise),0) AS t FROM hr_claims WHERE org_id = $1 AND user_id = $2 AND status = 'approved' AND payroll_id IS NULL`, [orgId, e.user_id])).t);
   const advance = Number((await queryOne(`SELECT COALESCE(SUM(amount_paise - recovered_paise),0) AS t FROM hr_advances WHERE org_id = $1 AND user_id = $2 AND status = 'active'`, [orgId, e.user_id])).t);
+  const { assetsHeld, noticeShortfall } = await import('./lifecycle.js');
+  const short = noticeShortfall(e, exit); const keptNotice = Number(cur?.notice_recovery_paise ?? 0);
   const row: any = { salary_days: salaryDays, salary_paise: salary, encash_days: encashDays, encash_paise: encash, gratuity_paise: gratuity, claims_paise: claims, advance_paise: advance,
-    other_add_paise: Number(cur?.other_add_paise ?? 0), notice_recovery_paise: Number(cur?.notice_recovery_paise ?? 0), other_deduct_paise: Number(cur?.other_deduct_paise ?? 0) };
+    other_add_paise: Number(cur?.other_add_paise ?? 0), notice_recovery_paise: keptNotice || short.paise, other_deduct_paise: Number(cur?.other_deduct_paise ?? 0) };
+  const held = await assetsHeld(orgId, e.user_id);
   row.net_paise = netOf(row);
-  if (cur) await exec(`UPDATE hr_settlements SET exit_date = $2, salary_days = $3, salary_paise = $4, encash_days = $5, encash_paise = $6, gratuity_paise = $7, claims_paise = $8, advance_paise = $9, net_paise = $10 WHERE id = $1`,
-    [cur.id, exit, salaryDays, salary, encashDays, encash, gratuity, claims, advance, row.net_paise]);
-  else await exec(`INSERT INTO hr_settlements (id, org_id, user_id, exit_date, salary_days, salary_paise, encash_days, encash_paise, gratuity_paise, claims_paise, advance_paise, net_paise, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-    [newId(), orgId, e.user_id, exit, salaryDays, salary, encashDays, encash, gratuity, claims, advance, row.net_paise, req.user!.id]);
+  if (cur) await exec(`UPDATE hr_settlements SET exit_date = $2, salary_days = $3, salary_paise = $4, encash_days = $5, encash_paise = $6, gratuity_paise = $7, claims_paise = $8, advance_paise = $9, net_paise = $10, notice_recovery_paise = $11 WHERE id = $1`,
+    [cur.id, exit, salaryDays, salary, encashDays, encash, gratuity, claims, advance, row.net_paise, row.notice_recovery_paise]);
+  else await exec(`INSERT INTO hr_settlements (id, org_id, user_id, exit_date, salary_days, salary_paise, encash_days, encash_paise, gratuity_paise, claims_paise, advance_paise, net_paise, created_by, notice_recovery_paise) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+    [newId(), orgId, e.user_id, exit, salaryDays, salary, encashDays, encash, gratuity, claims, advance, row.net_paise, req.user!.id, row.notice_recovery_paise]);
   await act(orgId, e.user_id, req.user!.id, 'settlement_prepared', `Net ₹${rs(row.net_paise).toLocaleString('en-IN')}`);
-  ok(res, { saved: true, note: [paidRow && paidRow.status !== 'draft' ? `The ${month} salary is already sent or paid, so it is not counted again.` : '', gratuity ? 'Gratuity is an estimate under the usual formula; check it with your accountant.' : ''].filter(Boolean).join(' ') || null });
+  ok(res, { saved: true, note: [paidRow && paidRow.status !== 'draft' ? `The ${month} salary is already sent or paid, so it is not counted again.` : '', gratuity ? 'Gratuity is an estimate under the usual formula; check it with your accountant.' : '',
+    !keptNotice && short.paise ? `Notice recovery of ₹${rs(short.paise).toLocaleString('en-IN')} is suggested for ${short.days} day(s) of notice not served; change or clear it if it does not apply.` : '',
+    held.length ? `${held.length} company asset(s) are still with them (${held.map((a: any) => a.tag).join(', ')}): take them back before approving.` : ''].filter(Boolean).join(' ') || null });
 }));
 moneyRouter.put('/settlements/:userId', manage, wrap(async (req, res) => {
   const b = parse(z.object({ other_add: z.coerce.number().min(0).max(100_000_000).optional(), notice_recovery: z.coerce.number().min(0).max(100_000_000).optional(), other_deduct: z.coerce.number().min(0).max(100_000_000).optional(),
@@ -275,6 +280,8 @@ moneyRouter.put('/settlements/:userId', manage, wrap(async (req, res) => {
   ok(res, { saved: true, net: net / 100 });
 }));
 moneyRouter.post('/settlements/:userId/approve', confirm, wrap(async (req, res) => {
+  const { assetsHeld } = await import('./lifecycle.js'); const held = await assetsHeld(orgIdOf(req), parse(uuid, req.params.userId));
+  if (held.length) throw conflict(`Company assets are still with them: ${held.map((a: any) => `${a.tag} ${a.name}`).join(', ')}. Mark them returned (or lost) first.`, 'ASSETS_HELD');
   const orgId = orgIdOf(req); const r: any = await exec(`UPDATE hr_settlements SET status = 'approved', approved_by = $3, approved_at = NOW(3) WHERE org_id = $1 AND user_id = $2 AND status = 'draft'`, [orgId, parse(uuid, req.params.userId), req.user!.id]);
   if (!r.affectedRows) throw conflict('Only a draft settlement can be approved.', 'NOT_DRAFT');
   await act(orgId, String(req.params.userId), req.user!.id, 'settlement_approved', null); ok(res, { saved: true });

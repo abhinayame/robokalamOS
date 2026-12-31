@@ -85,6 +85,8 @@ import { HrAnnouncements, HrApprovals, HrAttendance, HrDashboard, HrEmployee, Hr
 import { HrAttendanceCalendar } from './pages/hrms/HrAttendanceCalendar';
 import { HrAnalytics, HrPayroll, HrSettings } from './pages/hrms/HrMore';
 import { HrTracking, MyTracking } from './pages/hrms/HrTracking';
+import { HrAssets, HrForm16, HrLifecycle, HrLoans, HrPulse, HrSalaryChanges } from './pages/hrms/HrLife';
+import { MyAssets, MyExit, MyFeedback, MyLoans, MySalary, PublicCareers } from './pages/hrms/MyLife';
 import { HrBeats, HrFieldSetup } from './pages/hrms/HrField';
 import { HrLeaveCalendar, HrPayExtras, HrPeopleRules, HrRoster, HrSurveys, HrTargets } from './pages/hrms/HrWork';
 import { MyPlan, MyRoster, MySurveys, MyTargets, MyTax, MyTeam } from './pages/hrms/MyField';
@@ -140,6 +142,7 @@ export default function App() {
   if (loc.pathname.startsWith('/partner/')) return <Routes><Route path="/partner/:token" element={<PartnerReport />} /></Routes>;
   if (loc.pathname.startsWith('/robot/')) return <Routes><Route path="/robot/:token" element={<RobotShare />} /></Routes>;
   if (loc.pathname.startsWith('/sign/')) return <Routes><Route path="/sign/:token" element={<SignPage />} /></Routes>;
+  if (loc.pathname.startsWith('/careers/')) return <Routes><Route path="/careers/:slug" element={<PublicCareers />} /><Route path="/careers/:slug/:jobId" element={<PublicCareers />} /></Routes>;
   if (loc.pathname.startsWith('/hr-letter/')) return <Routes><Route path="/hr-letter/:token" element={<PublicHrLetter />} /></Routes>;
   if (loc.pathname.startsWith('/admission/')) return <Routes><Route path="/admission/:slug" element={<AdmissionForm />} /></Routes>;
   if (loc.pathname.startsWith('/home/')) return <Routes><Route path="/home/:token" element={<ParentHome />} /></Routes>;
@@ -256,6 +259,17 @@ export default function App() {
         <Route path="hrms/me/targets" element={<Guard perm="hr:self"><MyTargets /></Guard>} />
         <Route path="hrms/me/surveys" element={<Guard perm="hr:self"><MySurveys /></Guard>} />
         <Route path="hrms/me/tracking" element={<Guard perm="hr:self"><MyTracking /></Guard>} />
+        <Route path="hrms/me/loans" element={<Guard perm="hr:self"><MyLoans /></Guard>} />
+        <Route path="hrms/me/salary" element={<Guard perm="hr:self"><MySalary /></Guard>} />
+        <Route path="hrms/me/assets" element={<Guard perm="hr:self"><MyAssets /></Guard>} />
+        <Route path="hrms/me/feedback" element={<Guard perm="hr:self"><MyFeedback /></Guard>} />
+        <Route path="hrms/me/exit" element={<Guard perm="hr:self"><MyExit /></Guard>} />
+        <Route path="hrms/form16" element={<Guard perm="hr:read"><HrForm16 /></Guard>} />
+        <Route path="hrms/loans" element={<Guard perm="hr:read"><HrLoans /></Guard>} />
+        <Route path="hrms/salary-changes" element={<Guard perm="hr:read"><HrSalaryChanges /></Guard>} />
+        <Route path="hrms/assets" element={<Guard perm="hr:read"><HrAssets /></Guard>} />
+        <Route path="hrms/lifecycle" element={<Guard perm="hr:read"><HrLifecycle /></Guard>} />
+        <Route path="hrms/pulse" element={<Guard perm="hr:read"><HrPulse /></Guard>} />
         <Route path="certificates" element={<Guard perm="cert:read"><Certificates /></Guard>} />
         <Route path="learn" element={<Learn />} />
         <Route path="learn/record" element={<LearningRecord />} />

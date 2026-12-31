@@ -11,6 +11,7 @@ import { startCommsWorker, stopCommsWorker } from './modules/comms/worker.js';
 import { startMaintenance, stopMaintenance } from './modules/system/maintenance.js';
 import { startTrackingWorker } from './modules/hr/tracking.js';
 import { startExpiryWorker } from './modules/hr/workforce.js';
+import { startLifecycleWorker } from './modules/hr/lifecycle.js';
 import { startReminders, stopReminders } from './modules/reminders/engine.js';
 import { startDemoFunnelWorker, stopDemoFunnelWorker } from './modules/demo/funnel.js';
 import { resumeImports } from './modules/import/runner.js';
@@ -64,6 +65,7 @@ async function main() {
   void resumeImports().catch((e) => logger.error({ err: e }, 'could not resume imports'));
   startMaintenance();
   startTrackingWorker();                 // Phase 58: no-signal alerts for tracked staff, old points deleted
+  startLifecycleWorker();                // Phase 60: probation, notice, settlement deadline, salary changes, pulse rounds
   startExpiryWorker();                   // Phase 59: document and contract expiry reminders
 
   const shutdown = (sig: string) => {

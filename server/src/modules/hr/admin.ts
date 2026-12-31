@@ -101,6 +101,7 @@ export async function addEmployee(req: Request, b: z.infer<typeof newEmpBody>) {
     [id, orgId, b.user_id, code, b.department || null, b.designation || null, b.join_date ?? null, b.reporting_manager_id ?? null, b.phone || u.mobile || null, b.address || null, b.emergency_contact || null,
       toPaise(b.basic), toPaise(b.hra), toPaise(b.allowances), b.pf_applicable, b.shift_name, b.shift_start, b.shift_end, b.grace_minutes, [...new Set(b.week_offs)].sort().join(',')]);
   await ensureBalances(orgId, b.user_id, Number((await today(orgId)).slice(0, 4)), await settingsOf(orgId));
+  await (await import('./lifecycle.js')).setProbation(orgId, b.user_id);     // phase 60: probation end from the company default
   await act(orgId, b.user_id, uid(req), 'employee_added', `Added to HRMS SJ as ${code}${b.designation ? `, ${b.designation}` : ''}`);
   await audit({ orgId, actor: req.user, action: 'hr.employee_added', entityType: 'hr_employee', entityId: id, next: { user_id: b.user_id, code }, req });
   await tell(orgId, [b.user_id], 'Welcome to HRMS SJ', `Your employee ID is ${code}. Check in, apply for leave and see payslips under HRMS SJ.`, '/hrms/me');
@@ -144,6 +145,11 @@ hrRouter.post('/employees/:userId/exit', manage, wrap(async (req, res) => {
   await exec(`UPDATE hr_employees SET status = 'exited', exit_date = $3 WHERE org_id = $1 AND user_id = $2`, [orgId, e.user_id, b.exit_date]);
   await act(orgId, e.user_id, uid(req), 'employee_exited', `Last working day ${b.exit_date}${b.note ? `: ${b.note}` : ''}`);
   await startChecklist(orgId, e.user_id, 'exit', b.exit_date, uid(req)).catch(() => 0);
+  {   // phase 60: the company assets still with them, as one exit checklist item
+    const { assetsHeld } = await import('./lifecycle.js'); const held = await assetsHeld(orgId, e.user_id);
+    if (held.length) await exec(`INSERT INTO hr_checklist_items (id, org_id, user_id, kind, title, owner, position, due_on) VALUES ($1,$2,$3,'exit',$4,'hr',999,$5)`,
+      [newId(), orgId, e.user_id, `Collect company assets: ${held.map((x: any) => `${x.tag} ${x.name}`).join(', ')}`.slice(0, 200), b.exit_date]).catch(() => 0);
+  }
   await audit({ orgId, actor: req.user, action: 'hr.employee_exited', entityType: 'hr_employee', entityId: e.id, next: b, req });
   ok(res, { saved: true });
 }));
