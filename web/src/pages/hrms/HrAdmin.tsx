@@ -182,7 +182,7 @@ export function HrAttendance() {
     <HrBand title="Attendance board" sub="Everyone's day at a glance. Late means the first office check-in came after the shift start plus grace."
       actions={<><input className="input" style={{ width: 180 }} type="date" value={date} max={todayYmd()} onChange={(e) => setDate(e.target.value || todayYmd())} aria-label="Date" />
         <select className="input" value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Department"><option value="">All departments</option>{(s.data?.departments ?? []).map((d: string) => <option key={d}>{d}</option>)}</select>
-        <button className="btn" onClick={() => void api.getFile(`/api/hr/analytics/export/attendance?month=${date.slice(0, 7)}`, `attendance-${date.slice(0, 7)}.csv`)}>Export month CSV</button></>} />
+        <button className="btn" onClick={() => void api.getFile(`/api/hr/analytics/export/attendance?month=${date.slice(0, 7)}`, `attendance-${date.slice(0, 7)}.csv`)}>Export month CSV</button><Link className="btn" to="/hrms/attendance-calendar">Month calendar</Link></>} />
     <Async q={q}>{(d: any) => <div className="stack">
       <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}><div><b>{d.summary.total}</b><span>Employees</span></div><div className="hl"><b>{d.summary.present}</b><span>Office</span></div><div><b>{d.summary.wfh}</b><span>Home</span></div><div><b>{d.summary.leave}</b><span>Leave</span></div><div><b>{d.summary.absent}</b><span>Absent</span></div><div><b>{d.summary.late}</b><span>Late</span></div></div>
       <div className="card card-pad"><table className="t"><thead><tr><th>Employee</th><th>Department</th><th>Status</th><th>In</th><th>Out</th><th>Hours</th></tr></thead><tbody>

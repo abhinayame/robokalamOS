@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { api } from '../../api';
+import { MARK_TONE } from './attTones';
 import { useAuth } from '../../auth';
 import { Async, Badge, Empty, Field, Modal, PageHead, StatusBadge, Tabs, useAction, useFetch, useToast } from '../../components/ui';
 import { fmtDate, fmtDateTime, fmtMoney } from '../../format';
@@ -13,7 +14,7 @@ export const hm = (min: number) => `${Math.floor(min / 60)}h ${String(min % 60).
 export const LEAVE_LABEL: Record<string, string> = { earned: 'Earned leave', sick: 'Sick leave', casual: 'Casual leave', maternity: 'Maternity leave', comp_off: 'Comp-off', unpaid: 'Unpaid leave' };
 export const DAY_TONE: Record<string, { bg: string; fg: string; label: string }> = {
   present: { bg: '#dcfce7', fg: '#166534', label: 'Present' }, wfh: { bg: '#dbeafe', fg: '#1e40af', label: 'Work from home' }, leave: { bg: '#fef3c7', fg: '#92400e', label: 'Leave' },
-  half_leave: { bg: '#fef9c3', fg: '#854d0e', label: 'Half-day leave' }, holiday: { bg: '#f3e8ff', fg: '#6b21a8', label: 'Holiday' }, weekoff: { bg: '#f1f5f9', fg: '#475569', label: 'Week off' },
+  half_leave: { bg: '#fef9c3', fg: '#854d0e', label: 'Half-day leave' }, half_day: { bg: '#ffedd5', fg: '#9a3412', label: 'Half day' }, holiday: { bg: '#f3e8ff', fg: '#6b21a8', label: 'Holiday' }, weekoff: { bg: '#f1f5f9', fg: '#475569', label: 'Week off' },
   absent: { bg: '#fee2e2', fg: '#991b1b', label: 'Absent' }, untracked: { bg: '#f8fafc', fg: '#64748b', label: 'Before HRMS' }, upcoming: { bg: '#fff', fg: '#94a3b8', label: 'Upcoming' },
 };
 const timeOf = (d: string) => new Date(d).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
@@ -152,6 +153,7 @@ export function MonthGrid({ days }: { days: any[] }) {
         <div style={{ fontWeight: 700 }}>{Number(c.date.slice(8))}</div>
         {c.first_in && <div className="small">{c.first_in}–{c.last_out ?? (c.open ? 'now' : '?')}</div>}
         {c.minutes > 0 && <div className="small">{hm(c.minutes)}</div>}
+        {c.mark && <div className="small" title={c.mark_note ?? undefined} style={{ fontWeight: 700 }}>{MARK_TONE[c.mark]?.label ?? c.mark} (HR)</div>}
         {!c.first_in && c.status !== 'upcoming' && c.status !== 'absent' && <div className="small">{c.holiday ?? DAY_TONE[c.status]!.label}</div>}
       </div> : <div key={`x${i}`} />)}
     </div>

@@ -73,6 +73,7 @@ const GROUPS: Group[] = [
     { to: '/hrms/dashboard', label: 'HR dashboard', icon: '▦', perm: 'hr:read' },
     { to: '/hrms/employees', label: 'Employees', icon: '👥', perm: 'hr:read' },
     { to: '/hrms/attendance', label: 'Attendance board', icon: '🗓️', perm: 'hr:read' },
+    { to: '/hrms/attendance-calendar', label: 'Attendance calendar', icon: '🟩', perm: 'hr:read' },
     { to: '/hrms/approvals', label: 'Approvals', icon: '✔️', perm: 'hr:read' },
     { to: '/hrms/tasks', label: 'Team tasks', icon: '📝', perm: 'hr:read' },
     { to: '/hrms/payroll', label: 'Payroll', icon: '💰', perm: 'hr:read|hr:payroll_confirm' },

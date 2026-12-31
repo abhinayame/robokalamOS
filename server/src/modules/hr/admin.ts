@@ -9,7 +9,7 @@ import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { toPaise } from '../fees/money.js';
 import { BALANCE_TYPES, BANK_COLUMNS, DOC_TYPES, LEAVE_LABEL, WA_EVENTS, WA_EVENT_VALUES, act, addDays, employeeOf, settingsOf, tell, today, tzOf, type LeaveType } from './common.js';
-import { balances, ensureBalances, monthView, returnCompOff, useCompOff } from './logic.js';
+import { DAY_MARKS, balances, ensureBalances, monthView, returnCompOff, useCompOff } from './logic.js';
 import { hrAlert } from './alerts.js';
 import { startChecklist } from './people.js';
 import { docsOf, shapeEmployee, storeHrFile, uploadMeta } from './self.js';
@@ -186,6 +186,58 @@ hrRouter.get('/attendance/daily', read, wrap(async (req, res) => {
   for (const r of rows) { const w0 = where.find((x: any) => x.user_id === r.user_id); r.place = w0 ? { location: w0.location_name, source: w0.source, warning: w0.source === 'self' && w0.note && /^(Outside|Location not shared)/.test(w0.note) ? w0.note : null } : null; }
   const c = (s: string) => rows.filter((r) => r.status === s).length;
   ok(res, { date: d, summary: { total: rows.length, present: c('present'), wfh: c('wfh'), leave: c('leave') + c('half_leave'), absent: c('absent'), late: rows.filter((r) => r.late).length }, rows });
+}));
+/** The monthly attendance calendar: every active employee × every day of the month, with HR's marks. */
+hrRouter.get('/attendance/grid', read, wrap(async (req, res) => {
+  const orgId = orgIdOf(req); const q = parse(z.object({ month: monthQ.optional(), department: z.string().max(80).optional() }), req.query);
+  const d = await today(orgId); const month = q.month ?? d.slice(0, 7); const tz = await tzOf(orgId);
+  const p = new Params(); let w = `e.org_id = ${p.add(orgId)} AND (e.status = 'active' OR (e.status = 'exited' AND e.exit_date >= ${p.add(`${month}-01`)}))`;
+  if (q.department) w += ` AND e.department = ${p.add(q.department)}`;
+  const emps = await query(`SELECT e.*, u.full_name, u.email FROM hr_employees e JOIN users u ON u.id = e.user_id WHERE ${w} ORDER BY e.department, u.full_name`, p.values);
+  const paid = new Set((await query(`SELECT user_id FROM hr_payroll WHERE org_id = $1 AND pay_month = $2 AND status = 'paid'`, [orgId, month])).map((r: any) => r.user_id));
+  const rows = [];
+  for (const e of emps) {
+    const mv = await monthView(orgId, e, month, tz, d);
+    rows.push({ user_id: e.user_id, full_name: e.full_name, employee_code: e.employee_code, department: e.department, designation: e.designation, locked: paid.has(e.user_id),
+      days: mv.days.map((x) => ({ date: x.date, status: x.status, mark: x.mark, mark_note: x.mark_note, late: x.late, first_in: x.first_in, last_out: x.last_out, minutes: x.minutes, leave_type: x.leave_type, holiday: x.holiday })),
+      totals: mv.totals });
+  }
+  ok(res, { month, today: d, marks: DAY_MARKS, rows });
+}));
+const MARK_LABEL: Record<string, string> = { present: 'Present', absent: 'Absent', half_day: 'Half day', early_leave: 'Left early', permission: 'Permission', on_duty: 'On duty', wfh: 'Work from home',
+  paid_holiday: 'Paid holiday', week_off: 'Week off', paid_leave: 'Paid leave', unpaid_leave: 'Unpaid leave' };
+/** HR sets (or clears, with mark: null) the status of one or many days for one or many employees. Months already paid are locked. */
+hrRouter.put('/attendance/marks', manage, limit('hr day marks', 120), wrap(async (req, res) => {
+  const b = parse(z.object({ user_ids: z.array(uuid).min(1).max(300), dates: z.array(date).min(1).max(31), mark: z.enum(DAY_MARKS).nullable(), note: z.string().trim().max(300).nullish() }), req.body);
+  const orgId = orgIdOf(req); const users = [...new Set(b.user_ids)]; const dates = [...new Set(b.dates)].sort();
+  const months = [...new Set(dates.map((x) => x.slice(0, 7)))];
+  const emps: any[] = []; for (const u of users) emps.push(await employeeOf(orgId, u));
+  const pp = new Params();
+  const paid = await query(`SELECT p.user_id, u.full_name, p.pay_month FROM hr_payroll p JOIN users u ON u.id = p.user_id WHERE p.org_id = ${pp.add(orgId)} AND p.status = 'paid' AND p.user_id IN ${pp.in(users)} AND p.pay_month IN ${pp.in(months)}`, pp.values);
+  if (paid.length) throw conflict(`Salary for ${paid.map((x: any) => `${x.full_name} (${x.pay_month})`).slice(0, 5).join(', ')} is already paid, so those days are locked.`, 'PAYROLL_PAID');
+  // days before someone joined are skipped (a whole day column can include people who joined later); all skipped = refused
+  const joinOf = (e: any) => (e.join_date ? String(e.join_date instanceof Date ? e.join_date.toISOString() : e.join_date).slice(0, 10) : null);
+  const cells = emps.flatMap((e) => dates.filter((dt) => { const jd = joinOf(e); return !jd || dt >= jd; }).map((dt) => ({ e, dt })));
+  if (!cells.length) throw badRequest(emps.length === 1 ? `${emps[0].full_name} joined on ${joinOf(emps[0])}: days before that cannot be marked.` : 'All those days are before the people joined.');
+  const skipped = emps.length * dates.length - cells.length;
+  let changed = 0;
+  const label = b.mark ? MARK_LABEL[b.mark]! : 'automatic (from check-ins and leave)';
+  const span = dates.length === 1 ? dates[0]! : `${dates.length} days (${dates[0]} to ${dates[dates.length - 1]})`;
+  await tx(async (db) => {
+    for (const { e, dt } of cells) {
+      const r: any = b.mark
+        ? await exec(`INSERT INTO hr_day_marks (org_id, user_id, work_date, mark, note, marked_by) VALUES ($1,$2,$3,$4,$5,$6) ON DUPLICATE KEY UPDATE mark = VALUES(mark), note = VALUES(note), marked_by = VALUES(marked_by)`,
+            [orgId, e.user_id, dt, b.mark, b.note || null, uid(req)], db)
+        : await exec(`DELETE FROM hr_day_marks WHERE org_id = $1 AND user_id = $2 AND work_date = $3`, [orgId, e.user_id, dt], db);
+      if (Number(r?.affectedRows ?? 0) > 0) changed += 1;
+    }
+    for (const e of emps) await act(orgId, e.user_id, uid(req), 'attendance_marked', `${span}: ${label}${b.note ? `. ${b.note}` : ''}`, db);
+    await audit({ orgId, actor: req.user, action: b.mark ? 'hr.attendance_marked' : 'hr.attendance_mark_cleared', entityType: 'hr_day_marks', entityId: null, next: { users, dates, mark: b.mark, note: b.note ?? null }, req }, db);
+  });
+  await tell(orgId, users, 'Attendance updated by HR', `${span} is now marked ${b.mark ? label : 'automatic'}.${b.note ? ` Note: ${b.note}` : ''}`, '/hrms/me/attendance');
+  const mp = new Params();
+  const drafts = await queryOne(`SELECT COUNT(*) AS n FROM hr_payroll WHERE org_id = ${mp.add(orgId)} AND status <> 'paid' AND pay_month IN ${mp.in(months)}`, mp.values);
+  ok(res, { cells: cells.length, changed, skipped_before_joining: skipped, payroll_needs_rerun: Number(drafts?.n ?? 0) > 0 });
 }));
 hrRouter.get('/attendance/employee/:userId', read, wrap(async (req, res) => {
   const orgId = orgIdOf(req); const e = await employeeOf(orgId, parse(uuid, req.params.userId)); const d = await today(orgId);
