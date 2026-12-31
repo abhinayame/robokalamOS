@@ -196,7 +196,9 @@ export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: bool
     const ai = await aiAnswer(m, e164, o);
     if (ai) return { handled: false, replied: true };
     await bots.logUnmatched(o.id, e164, m.text);                                         // for bot analytics: what nothing understood
-    return { handled: false, replied: await bots.botsHandle(o, incoming, { first: note.first }, 'fallback') };
+    if (await bots.botsHandle(o, incoming, { first: note.first }, 'fallback')) return { handled: false, replied: true };
+    // Phase 62: welcome (new contact) or away (outside office hours) auto-reply, only when nothing else answered
+    return { handled: false, replied: await (await import('../engage/revamp.js')).autoReply(o, e164, !!note.first).catch(() => false) };
   } catch (e) {
     logger.error({ err: e }, 'demo WhatsApp handling failed');
     return { handled: false, replied: false };

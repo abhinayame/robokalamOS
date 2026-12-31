@@ -61,6 +61,7 @@ describe('every route says who may call it', () => {
     'modules/engage/developers.ts: GET /contacts': 'developer API (Phase 43): apiKey(\'contacts:read\') — a hashed, revocable organization API key with that scope',
     'modules/engage/developers.ts: POST /contacts': 'developer API: apiKey(\'contacts:write\')',
     'modules/engage/developers.ts: POST /messages/template': 'developer API: apiKey(\'messages:send\'); approved templates only, opted-out numbers refused',
+    'modules/engage/developers.ts: POST /campaigns/:name/send': 'developer API (Phase 62): apiKey(\'messages:send\'); a named API campaign of the key\'s own organization, approved template only, opted-out numbers refused, paused campaigns refused',
     'modules/engage/developers.ts: GET /orders': 'developer API: apiKey(\'orders:read\')',
     'modules/engage/developers.ts: GET /orders/:number': 'developer API: apiKey(\'orders:read\')',
     'modules/engage/developers.ts: POST /orders': 'developer API: apiKey(\'orders:write\'); prices come from the catalog',

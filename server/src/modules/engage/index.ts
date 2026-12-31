@@ -17,6 +17,7 @@ import { formsRouter } from './forms.js';
 import { reportsRouter } from './reports.js';
 import { devRouter } from './developers.js';
 import { sendRulesRouter } from './sendrules.js';
+import { revampRouter } from './revamp.js';
 
 /** Phase 38: WhatsApp Engage (mounted at /api/engage). */
 const router = Router();
@@ -35,6 +36,7 @@ router.use(formsRouter);      // Phase 43: WhatsApp form responses
 router.use(reportsRouter);    // Phase 43: unified report (CSV, Excel, PDF) and schedules
 router.use(devRouter);        // Phase 43: API keys and outgoing webhooks
 router.use(sendRulesRouter);  // Phase 51: quiet hours, frequency cap, satisfaction survey, AI template writer
+router.use(revampRouter);     // Phase 62: keywords & auto-replies, usage & spend, business profile, tags, API and e-mail campaigns
 export default router;
 
 setConnectionHooks({

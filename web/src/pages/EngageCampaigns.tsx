@@ -19,7 +19,7 @@ const money = (v: number | null | undefined, cur: string | null | undefined) => 
 
 export function CampaignsTab() {
   const { can } = useAuth();
-  const [tab, setTab] = useState<'list' | 'segments' | 'rates' | 'rules'>('list');
+  const [tab, setTab] = useState<'list' | 'segments' | 'rates' | 'rules'>(() => { const t = new URLSearchParams(window.location.search).get('tab'); return t === 'segments' || t === 'rates' || t === 'rules' ? t : 'list'; });
   return <>
     <Tabs tabs={[{ id: 'list' as const, label: 'Campaigns' }, { id: 'segments' as const, label: 'Segments' }, { id: 'rates' as const, label: 'Rate card' }, { id: 'rules' as const, label: 'Sending rules' }]} value={tab} onChange={setTab} />
     <div style={{ marginTop: 12 }}>{tab === 'list' && <CampaignList manage={can('comms:campaign')} />}{tab === 'segments' && <Segments manage={can('comms:campaign')} />}{tab === 'rates' && <RateCard admin={can('engage:manage')} />}{tab === 'rules' && <SendingRules admin={can('engage:manage')} />}</div>

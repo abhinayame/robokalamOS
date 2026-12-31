@@ -11,8 +11,10 @@ import { WorkflowsTab } from './EngageWorkflows';
 import { AgentsTab } from './EngageAgents';
 import { ShopTab } from './EngageShop';
 import { DevelopersTab, FormsTab, LinksTab, ReportsTab } from './EngageTools';
+import { ApiCampaignsTab, AutoRepliesTab, EmailCampaignsTab, ProfileModal, TagsTab, UsageTab } from './EngageRevamp';
+import { engageWhere } from './EngageShell';
 
-type Tab = 'overview' | 'contacts' | 'campaigns' | 'workflows' | 'agents' | 'shop' | 'links' | 'forms' | 'reports' | 'developers' | 'numbers' | 'templates' | 'teams' | 'consent';
+type Tab = 'overview' | 'contacts' | 'campaigns' | 'workflows' | 'agents' | 'shop' | 'links' | 'forms' | 'reports' | 'developers' | 'numbers' | 'templates' | 'teams' | 'consent' | 'usage' | 'tags' | 'api-campaigns' | 'email' | 'auto-replies';
 const TABS: { id: Tab; label: string; path: string }[] = [
   { id: 'overview', label: '📊 Overview', path: '/engage' },
   { id: 'contacts', label: '👥 Contacts', path: '/engage/contacts' },
@@ -28,17 +30,27 @@ const TABS: { id: Tab; label: string; path: string }[] = [
   { id: 'templates', label: '🧾 Templates', path: '/engage/templates' },
   { id: 'teams', label: '🧑‍🤝‍🧑 Teams', path: '/engage/teams' },
   { id: 'consent', label: '✅ Consent', path: '/engage/consent' },
+  // Phase 62
+  { id: 'usage', label: 'Usage & spend', path: '/engage/usage' },
+  { id: 'tags', label: 'Tags', path: '/engage/tags' },
+  { id: 'api-campaigns', label: 'API campaigns', path: '/engage/api-campaigns' },
+  { id: 'email', label: 'E-mail campaigns', path: '/engage/email' },
+  { id: 'auto-replies', label: 'Keywords & auto-replies', path: '/engage/auto-replies' },
 ];
+const SUBS: Partial<Record<Tab, string>> = {
+  overview: 'How conversations, messages and campaigns are going.', usage: 'What Meta reports as billable, and what it is likely to cost.', tags: 'Every tag on your contacts, with counts.',
+  'api-campaigns': 'Templates your other systems send with one API call.', email: 'E-mail campaigns to your contacts.', 'auto-replies': 'Opt-in and opt-out words, welcome and away messages.',
+};
 
 /** Phase 38: WhatsApp Engage — one place for the organization's WhatsApp numbers, templates, consent and how WhatsApp is doing. */
 export default function Engage() {
   const loc = useLocation(); const nav = useNavigate();
   const tab = (TABS.find((t) => t.path === loc.pathname.replace(/\/$/, ''))?.id ?? 'overview') as Tab;
+  const where = engageWhere(loc.pathname.replace(/\/$/, '') || '/engage');
   return <>
-    <PageHead title="WhatsApp Engage" sub="Your WhatsApp numbers, message templates, opt-ins and how conversations and messages are going." actions={<div className="row wrap" style={{ gap: 6 }}>
-      <Link className="btn" to="/bots/inbox">💬 Team inbox</Link><Link className="btn" to="/bots">🤖 Bots</Link><Link className="btn" to="/bots/broadcasts">📣 Broadcasts</Link></div>} />
-    <Tabs tabs={TABS.map(({ id, label }) => ({ id, label }))} value={tab} onChange={(t) => nav(TABS.find((x) => x.id === t)!.path)} />
-    <div style={{ marginTop: 12 }}>{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'campaigns' && <CampaignsTab />}{tab === 'workflows' && <WorkflowsTab />}{tab === 'agents' && <AgentsTab />}{tab === 'shop' && <ShopTab />}{tab === 'links' && <LinksTab />}{tab === 'forms' && <FormsTab />}{tab === 'reports' && <ReportsTab />}{tab === 'developers' && <DevelopersTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <TemplatesTab />}{tab === 'consent' && <Consent />}</div>
+    <PageHead title={tab === 'overview' ? 'WhatsApp Engage' : where.page?.label ?? TABS.find((t) => t.id === tab)!.label} sub={SUBS[tab]} actions={<div className="row wrap" style={{ gap: 6 }}>
+      <Link className="btn" to="/bots/inbox">Team inbox</Link><Link className="btn primary" to="/engage/campaigns/new">New campaign</Link></div>} />
+    <div style={{ marginTop: 12 }}>{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'campaigns' && <CampaignsTab />}{tab === 'workflows' && <WorkflowsTab />}{tab === 'agents' && <AgentsTab />}{tab === 'shop' && <ShopTab />}{tab === 'links' && <LinksTab />}{tab === 'forms' && <FormsTab />}{tab === 'reports' && <ReportsTab />}{tab === 'developers' && <DevelopersTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <TemplatesTab />}{tab === 'consent' && <Consent />}{tab === 'usage' && <UsageTab />}{tab === 'tags' && <TagsTab />}{tab === 'api-campaigns' && <ApiCampaignsTab />}{tab === 'email' && <EmailCampaignsTab />}{tab === 'auto-replies' && <AutoRepliesTab />}</div>
   </>;
 }
 
@@ -132,7 +144,7 @@ function Bars({ series }: { series: { day: string; received: number; sent: numbe
 function Numbers() {
   const { can } = useAuth(); const manage = can('engage:manage');
   const q = useFetch(() => api.get('/api/engage/connections').then((r) => r.data), []);
-  const [adding, setAdding] = useState(false); const [checks, setChecks] = useState<any>(null); const [recon, setRecon] = useState<any>(null); const [hookOf, setHookOf] = useState<any>(null);
+  const [adding, setAdding] = useState(false); const [checks, setChecks] = useState<any>(null); const [recon, setRecon] = useState<any>(null); const [hookOf, setHookOf] = useState<any>(null); const [profileOf, setProfileOf] = useState<any>(null);
   const { busy, run } = useAction();
   return <Async q={q}>{(d: any) => <>
     <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
@@ -157,6 +169,7 @@ function Numbers() {
         {c.last_error && <div className="err small" style={{ marginBottom: 8 }}>{c.last_error}</div>}
         <div className="row wrap" style={{ gap: 6 }}>
           <button className="btn sm" disabled={busy} onClick={() => void run(async () => { setChecks((await api.post(`/api/engage/connections/${c.id}/check`, {})).data); q.reload(); })}>🩺 Check</button>
+          {c.provider === 'meta' && c.status === 'connected' && <button className="btn sm" onClick={() => setProfileOf(c)}>Business profile</button>}
           {manage && <>
             {!c.is_default && <button className="btn sm" disabled={busy} onClick={() => void run(async () => { await api.post(`/api/engage/connections/${c.id}/default`, {}); q.reload(); }, 'Default number changed.')}>Make default</button>}
             <button className="btn sm" onClick={() => setRecon(c)}>🔑 New token</button>
@@ -172,6 +185,7 @@ function Numbers() {
         <span aria-hidden style={{ width: 20 }}>{x.ok === true ? '✅' : x.ok === false ? '⚠️' : '•'}</span><span><b>{x.label}</b><br /><span className="muted small">{x.detail}</span></span></li>)}</ul></Modal>}
     {recon && <ReconnectModal c={recon} close={() => setRecon(null)} done={() => { setRecon(null); q.reload(); }} />}
     {hookOf && <WebhookModal c={hookOf} close={() => setHookOf(null)} />}
+    {profileOf && <ProfileModal c={profileOf} onClose={() => setProfileOf(null)} />}
   </>}</Async>;
 }
 function ConnectModal({ close, done }: { close: () => void; done: () => void }) {
