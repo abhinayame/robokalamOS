@@ -194,3 +194,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .syllabus-row { display: grid; grid-template-columns: 28px minmax(0, 1.2fr) minmax(0, 1.6fr) 64px auto; gap: 8px; align-items: center; }
 @media (max-width: 720px) { .syllabus-row { grid-template-columns: 24px minmax(0, 1fr) 56px; } .syllabus-row > :nth-child(3) { grid-column: 2 / -1; } .syllabus-row > :last-child { grid-column: 2 / -1; } }
 @media (max-width: 900px) { .track-grid { grid-template-columns: minmax(0, 1fr) !important; } }
+
+/* Clickable numbers: any count that opens the list behind it */
+.summary-grid > button.drill { background: #f6f8fb; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; text-align: left; font: inherit; color: inherit; cursor: pointer; position: relative; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.summary-grid > button.drill.hl { background: var(--ok-soft); border-color: #bfe6d8; }
+.summary-grid > button.drill:hover, .summary-grid > button.drill:focus-visible, .stat-tile:hover, .stat-tile:focus-visible { border-color: var(--brand, #6d28d9); box-shadow: 0 4px 14px rgba(15, 23, 42, .08); transform: translateY(-1px); outline: none; }
+.summary-grid > button.drill::after { content: '›'; position: absolute; right: 10px; top: 8px; color: var(--muted); font-size: 16px; }
+.summary-grid > button.drill.on { border-color: var(--brand, #6d28d9); box-shadow: 0 0 0 2px var(--brand-soft, #ede9fe); }
+.stat-tile-more { color: var(--brand, #6d28d9); margin-top: 4px; opacity: 0; transition: opacity .15s; }
+.stat-tile:hover .stat-tile-more, .stat-tile:focus-visible .stat-tile-more { opacity: 1; }
+@media (hover: none) { .stat-tile-more { opacity: 1; } }

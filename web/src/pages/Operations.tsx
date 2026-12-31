@@ -72,15 +72,15 @@ const CAT: Record<string, string> = { kit: 'Kit', component: 'Part', tool: 'Tool
 function Stock() {
   const { can } = useAuth(); const manage = can('inventory:manage');
   const q = useFetch(() => api.get('/api/ops/inventory').then((r) => r.data), []);
-  const [item, setItem] = useState<any>(null); const [mv, setMv] = useState<any>(null); const [hist, setHist] = useState<any>(null);
+  const [item, setItem] = useState<any>(null); const [mv, setMv] = useState<any>(null); const [hist, setHist] = useState<any>(null); const [lowOnly, setLowOnly] = useState(false);
   return <Async q={q}>{(d: any) => <>
     <div className="row wrap" style={{ marginBottom: 12, alignItems: 'end' }}>
-      <div className="summary-grid" style={{ flex: 1, margin: 0, gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}><div><b>{d.totals.items}</b><span>Items</span></div><div><b style={d.totals.low ? { color: 'var(--warn, #b26b00)' } : undefined}>{d.totals.low}</b><span>To reorder</span></div><div><b>{fmtMoney(d.totals.value)}</b><span>Stock value (cost)</span></div></div>
+      <div className="summary-grid" style={{ flex: 1, margin: 0, gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}><button type="button" className={`drill${!lowOnly ? ' on' : ''}`} onClick={() => setLowOnly(false)}><b>{d.totals.items}</b><span>Items</span></button><button type="button" className={`drill${lowOnly ? ' on' : ''}`} title="Show only items to reorder" onClick={() => setLowOnly(!lowOnly)}><b style={d.totals.low ? { color: 'var(--warn, #b26b00)' } : undefined}>{d.totals.low}</b><span>To reorder</span></button><div><b>{fmtMoney(d.totals.value)}</b><span>Stock value (cost)</span></div></div>
       {manage && <button className="btn primary" onClick={() => setItem({})}>+ New item</button>}
     </div>
     {!d.items.length ? <div className="card"><Empty icon="📦" title="No kits or parts yet">Add the kits you give students and the parts you keep, then record what comes in and goes out.</Empty></div>
       : <div className="card"><div className="table-wrap"><table className="t"><thead><tr><th>Item</th>{d.places.map((p: any) => <th key={p.id || 'main'} className="right">{p.name}</th>)}<th className="right">Total</th><th className="right">Given out (30 days)</th><th className="right">Lasts</th><th /></tr></thead><tbody>
-        {d.items.map((i: any) => <tr key={i.id} style={i.active ? undefined : { opacity: 0.55 }}>
+        {d.items.filter((i: any) => !lowOnly || i.low).map((i: any) => <tr key={i.id} style={i.active ? undefined : { opacity: 0.55 }}>
           <td><b>{i.name}</b> {i.low && <Badge tone="warn">Reorder</Badge>}{!i.active && <Badge>Archived</Badge>}<br /><span className="muted small">{i.sku} · {CAT[i.category]} · {fmtMoney(i.cost)} cost{i.price ? ` · ${fmtMoney(i.price)} price` : ''} · reorder at {i.reorder_level}</span></td>
           {d.places.map((p: any) => <td key={p.id || 'main'} className="right">{i.by_place[p.id] ?? 0}</td>)}
           <td className="right" style={{ whiteSpace: 'nowrap' }}><b>{i.total}</b> <span className="muted small">{i.unit}</span></td>
