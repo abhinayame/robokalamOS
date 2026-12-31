@@ -8,8 +8,9 @@ import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { bytesOf, inspectFile, placeBytes, sanitizeName, sha256 } from '../files/store.js';
-import { DOC_TYPES, LEAVE_LABEL, LEAVE_TYPES, act, hrPeople, selfOf, settingsOf, tell, today, tzOf } from './common.js';
-import { balances, leaveDays, monthView, wallet } from './logic.js';
+import { DOC_TYPES, LEAVE_LABEL, LEAVE_TYPES, act, hrPeople, mask, selfOf, settingsOf, tell, today, tzOf } from './common.js';
+import { placeCheck } from './places.js';
+import { balances, compOffLeft, leaveDays, monthView, returnCompOff, wallet } from './logic.js';
 
 /**
  * Phase 56: HRMS SJ for every staff member (permission hr:self): check in and out at the office or from home, ask for WFH or a correction,
@@ -29,7 +30,8 @@ selfRouter.get('/', wrap(async (req, res) => {
      WHERE e.org_id = $1 AND e.user_id = $2`, [orgId, me(req)]);
   const s = await settingsOf(orgId);
   if (!e) return ok(res, { employee: null, company: s.company_name });
-  ok(res, { employee: shapeEmployee(e), company: s.company_name, wfh_needs_approval: s.wfh_needs_approval });
+  ok(res, { employee: { ...shapeEmployee(e), bank_account: mask(e.bank_account_no), bank_ifsc: e.bank_ifsc ?? null, wa_phone: e.wa_phone ?? null, wa_alerts_on: !!e.wa_opt_in_at },
+    company: s.company_name, wfh_needs_approval: s.wfh_needs_approval, geofence_mode: s.geofence_mode, wa_alerts_offered: Object.keys(s.wa_alerts).length > 0 });
 }));
 export const shapeEmployee = (e: any, withPay = true) => ({
   user_id: e.user_id, full_name: e.full_name, email: e.email, employee_code: e.employee_code, department: e.department, designation: e.designation,
@@ -45,6 +47,18 @@ selfRouter.put('/', wrap(async (req, res) => {
   ok(res, { saved: true });
 }));
 
+/** Phase 57: the employee switches HR alerts on WhatsApp on or off themselves (their consent, with the time). */
+selfRouter.put('/whatsapp', wrap(async (req, res) => {
+  const b = parse(z.object({ on: z.boolean(), phone: z.string().trim().max(20).nullish() }), req.body); const orgId = orgIdOf(req); await selfOf(orgId, me(req));
+  let phone: string | null = null;
+  if (b.on) {
+    const digits = String(b.phone ?? '').replace(/[^\d+]/g, ''); phone = /^\+\d{10,15}$/.test(digits) ? digits : /^\d{10}$/.test(digits) ? `+91${digits}` : null;
+    if (!phone) throw badRequest('Enter your WhatsApp number (10 digits, or with the country code).');
+  }
+  await exec(`UPDATE hr_employees SET wa_phone = $3, wa_opt_in_at = ${b.on ? 'NOW(3)' : 'NULL'} WHERE org_id = $1 AND user_id = $2`, [orgId, me(req), phone]);
+  await act(orgId, me(req), me(req), b.on ? 'whatsapp_alerts_on' : 'whatsapp_alerts_off', b.on ? `On ${phone!.slice(0, 3)}••••${phone!.slice(-3)}` : null);
+  ok(res, { saved: true });
+}));
 selfRouter.get('/home', wrap(async (req, res) => {
   const orgId = orgIdOf(req); const e = await selfOf(orgId, me(req)); const tz = await tzOf(orgId); const d = await today(orgId); const s = await settingsOf(orgId);
   const open = await query(`SELECT id, kind, check_in_at FROM hr_attendance WHERE org_id = $1 AND user_id = $2 AND check_out_at IS NULL ORDER BY check_in_at DESC`, [orgId, me(req)]);
@@ -60,15 +74,20 @@ selfRouter.get('/home', wrap(async (req, res) => {
 
 // ------------------------------------------------------------------ check in / out
 selfRouter.post('/check-in', limit('hr check', 20), wrap(async (req, res) => {
-  const b = parse(z.object({ kind: z.enum(['office', 'wfh']).default('office') }), req.body); const orgId = orgIdOf(req); await selfOf(orgId, me(req));
+  const b = parse(z.object({ kind: z.enum(['office', 'wfh']).default('office'), lat: z.coerce.number().min(-90).max(90).nullish(), lng: z.coerce.number().min(-180).max(180).nullish(),
+    accuracy: z.coerce.number().min(0).max(100000).nullish() }), req.body); const orgId = orgIdOf(req); await selfOf(orgId, me(req));
   const d = await today(orgId); const s = await settingsOf(orgId);
   if (b.kind === 'wfh' && s.wfh_needs_approval && !(await queryOne(`SELECT 1 AS x FROM hr_requests WHERE org_id = $1 AND user_id = $2 AND kind = 'wfh' AND work_date = $3 AND status = 'approved'`, [orgId, me(req), d])))
     throw conflict('Working from home today needs HR approval first. Send a WFH request.', 'WFH_NOT_APPROVED');
   const open = await queryOne(`SELECT id FROM hr_attendance WHERE org_id = $1 AND user_id = $2 AND check_out_at IS NULL`, [orgId, me(req)]);
   if (open) throw conflict('You are already checked in. Check out first.', 'ALREADY_IN');
-  const id = newId(); await exec(`INSERT INTO hr_attendance (id, org_id, user_id, work_date, kind, check_in_at) VALUES ($1,$2,$3,$4,$5,NOW(3))`, [id, orgId, me(req), d, b.kind]);
-  await act(orgId, me(req), me(req), 'checked_in', b.kind === 'wfh' ? 'Checked in (work from home)' : 'Checked in at the office');
-  ok(res, await queryOne(`SELECT id, kind, check_in_at FROM hr_attendance WHERE id = $1`, [id]), undefined, 201);
+  const pos = b.lat != null && b.lng != null ? { lat: b.lat, lng: b.lng, accuracy: b.accuracy ?? null } : null;
+  const place = b.kind === 'office' ? await placeCheck(orgId, s, pos) : { location_id: null, location_name: null, distance_m: null, inside: null, warning: null };
+  const id = newId(); await exec(`INSERT INTO hr_attendance (id, org_id, user_id, work_date, kind, check_in_at, lat, lng, accuracy_m, location_id, distance_m, note) VALUES ($1,$2,$3,$4,$5,NOW(3),$6,$7,$8,$9,$10,$11)`,
+    [id, orgId, me(req), d, b.kind, b.kind === 'office' ? pos?.lat ?? null : null, b.kind === 'office' ? pos?.lng ?? null : null, b.kind === 'office' && pos?.accuracy != null ? Math.round(pos.accuracy) : null,
+      place.location_id, place.distance_m, place.warning]);
+  await act(orgId, me(req), me(req), 'checked_in', b.kind === 'wfh' ? 'Checked in (work from home)' : `Checked in at ${place.inside ? place.location_name : 'the office'}${place.warning ? ` (${place.warning})` : ''}`);
+  ok(res, { ...(await queryOne(`SELECT id, kind, check_in_at FROM hr_attendance WHERE id = $1`, [id])), place }, undefined, 201);
 }));
 selfRouter.post('/check-out', limit('hr check', 20), wrap(async (req, res) => {
   const orgId = orgIdOf(req);
@@ -86,12 +105,29 @@ selfRouter.get('/attendance', wrap(async (req, res) => {
 }));
 
 // ------------------------------------------------------------------ WFH requests and corrections
-selfRouter.get('/requests', wrap(async (req, res) => ok(res, await query(`SELECT id, kind, DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date, TIME_FORMAT(check_in, '%H:%i') AS check_in, TIME_FORMAT(check_out, '%H:%i') AS check_out, reason, status, decision_note, decided_at, created_at
+selfRouter.get('/requests', wrap(async (req, res) => ok(res, await query(`SELECT id, kind, DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date, TIME_FORMAT(check_in, '%H:%i') AS check_in, TIME_FORMAT(check_out, '%H:%i') AS check_out, minutes, days, reason, status, decision_note, decided_at, created_at
    FROM hr_requests WHERE org_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT 100`, [orgIdOf(req), me(req)]))));
 selfRouter.post('/requests', limit('hr request', 20), wrap(async (req, res) => {
-  const b = parse(z.object({ kind: z.enum(['wfh', 'regularization']), work_date: date, check_in: time.nullish(), check_out: time.nullish(), reason: z.string().trim().min(3, 'Give a short reason.').max(500) }), req.body);
-  const orgId = orgIdOf(req); await selfOf(orgId, me(req)); const d = await today(orgId);
-  if (b.kind === 'regularization') {
+  const b = parse(z.object({ kind: z.enum(['wfh', 'regularization', 'comp_off', 'overtime']), work_date: date, check_in: time.nullish(), check_out: time.nullish(),
+    minutes: z.coerce.number().int().min(15).max(960).nullish(), days: z.union([z.literal(1), z.literal(0.5)]).nullish(), reason: z.string().trim().min(3, 'Give a short reason.').max(500) }), req.body);
+  const orgId = orgIdOf(req); const e = await selfOf(orgId, me(req)); const d = await today(orgId);
+  if (b.kind === 'comp_off' || b.kind === 'overtime') {
+    if (b.work_date > d) throw badRequest('Ask for this after the day is worked.');
+    const { holidaySet, weekOffs, weekday, toMin } = await import('./common.js');
+    const off = weekOffs(e.week_offs).has(weekday(b.work_date)) || (await holidaySet(orgId, b.work_date, b.work_date)).has(b.work_date);
+    const worked = Number((await queryOne(`SELECT COALESCE(SUM(minutes),0) AS m FROM hr_attendance WHERE org_id = $1 AND user_id = $2 AND work_date = $3 AND check_out_at IS NOT NULL`, [orgId, me(req), b.work_date])).m);
+    if (!worked) throw badRequest('There is no finished check-in on that day. Check in and out (or ask for a correction) first.');
+    if (b.kind === 'comp_off') {
+      if (!off) throw badRequest('Comp-off is for work on a holiday or your week-off.');
+      if (!b.days) throw badRequest('Choose a full day or half a day.');
+    } else {
+      if (!(await settingsOf(orgId)).ot_enabled) throw badRequest('Overtime is not paid in this organization.');
+      if (!b.minutes) throw badRequest('Enter the overtime minutes.');
+      const shift = Math.max(toMin(String(e.shift_end).slice(0, 5)) - toMin(String(e.shift_start).slice(0, 5)), 0);
+      const extra = off ? worked : worked - shift;
+      if (b.minutes > extra) throw badRequest(`Your check-ins show ${Math.max(extra, 0)} minute(s) beyond your shift that day.`);
+    }
+  } else if (b.kind === 'regularization') {
     if (!b.check_in || !b.check_out) throw badRequest('Enter the check-in and check-out times to correct.');
     if (b.check_out <= b.check_in) throw badRequest('Check-out must be after check-in.');
     if (b.work_date > d) throw badRequest('You can correct only today or earlier days.');
@@ -99,8 +135,9 @@ selfRouter.post('/requests', limit('hr request', 20), wrap(async (req, res) => {
   if (await queryOne(`SELECT 1 AS x FROM hr_requests WHERE org_id = $1 AND user_id = $2 AND kind = $3 AND work_date = $4 AND status IN ('pending','approved')`, [orgId, me(req), b.kind, b.work_date]))
     throw conflict('You already have a request for that day.', 'DUPLICATE');
   const id = newId();
-  await exec(`INSERT INTO hr_requests (id, org_id, user_id, kind, work_date, check_in, check_out, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [id, orgId, me(req), b.kind, b.work_date, b.check_in ?? null, b.check_out ?? null, b.reason]);
-  const label = b.kind === 'wfh' ? 'WFH request' : 'Attendance correction';
+  await exec(`INSERT INTO hr_requests (id, org_id, user_id, kind, work_date, check_in, check_out, minutes, days, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [id, orgId, me(req), b.kind, b.work_date, b.kind === 'regularization' ? b.check_in ?? null : null, b.kind === 'regularization' ? b.check_out ?? null : null, b.kind === 'overtime' ? b.minutes : null, b.kind === 'comp_off' ? b.days : null, b.reason]);
+  const label = ({ wfh: 'WFH request', regularization: 'Attendance correction', comp_off: 'Comp-off request', overtime: 'Overtime claim' } as const)[b.kind];
   await act(orgId, me(req), me(req), `${b.kind}_requested`, `${label} for ${b.work_date}`);
   await tell(orgId, await hrPeople(orgId), `${label} from ${req.user!.email}`, `${b.work_date}: ${b.reason}`, '/hrms/approvals');
   ok(res, { id }, undefined, 201);
@@ -129,7 +166,11 @@ selfRouter.post('/leaves', limit('hr leave', 20), wrap(async (req, res) => {
   const { days } = await leaveDays(orgId, e, b.from_date, b.to_date, b.half_day);
   if (await queryOne(`SELECT 1 AS x FROM hr_leaves WHERE org_id = $1 AND user_id = $2 AND status IN ('pending','approved') AND from_date <= $4 AND to_date >= $3`, [orgId, me(req), b.from_date, b.to_date]))
     throw conflict('You already have leave on some of those dates.', 'OVERLAP');
-  if (b.leave_type !== 'unpaid') {
+  if (b.leave_type === 'comp_off') {
+    const pend = Number((await queryOne(`SELECT COALESCE(SUM(days),0) AS d FROM hr_leaves WHERE org_id = $1 AND user_id = $2 AND leave_type = 'comp_off' AND status = 'pending'`, [orgId, me(req)])).d);
+    const left = await compOffLeft(orgId, me(req));
+    if (days > left - pend) throw badRequest(`Not enough comp-off: ${Math.max(left - pend, 0)} day(s) left (counting requests waiting for approval).`);
+  } else if (b.leave_type !== 'unpaid') {
     const bal = (await balances(orgId, me(req), Number(b.from_date.slice(0, 4)), s)).find((x) => x.leave_type === b.leave_type)!;
     if (days > bal.left - bal.pending) throw badRequest(`Not enough ${LEAVE_LABEL[b.leave_type].toLowerCase()}: ${Math.max(bal.left - bal.pending, 0)} day(s) left (counting requests waiting for approval). Choose unpaid leave for the rest.`);
   }
@@ -149,7 +190,8 @@ selfRouter.post('/leaves/:id/cancel', wrap(async (req, res) => {
     const from = String(l.from_date instanceof Date ? l.from_date.toISOString() : l.from_date).slice(0, 10);
     if (l.status === 'approved' && from <= d) throw conflict('This leave has started. Ask HR to change it.', 'STARTED');
     if (!['pending', 'approved'].includes(l.status)) throw conflict('Only pending or upcoming approved leave can be cancelled.', 'NOT_CANCELLABLE');
-    if (l.status === 'approved' && l.leave_type !== 'unpaid')
+    if (l.status === 'approved' && l.leave_type === 'comp_off') await returnCompOff(l.id, db);
+    else if (l.status === 'approved' && l.leave_type !== 'unpaid')
       await exec(`UPDATE hr_leave_balances SET used = GREATEST(used - $5, 0) WHERE org_id = $1 AND user_id = $2 AND year = $3 AND leave_type = $4`, [orgId, me(req), Number(from.slice(0, 4)), l.leave_type, l.days], db);
     await exec(`UPDATE hr_leaves SET status = 'cancelled' WHERE id = $1`, [l.id], db);
     await act(orgId, me(req), me(req), 'leave_cancelled', `${LEAVE_LABEL[l.leave_type as keyof typeof LEAVE_LABEL]} from ${from} cancelled`, db);
@@ -261,8 +303,9 @@ export async function payslipOf(orgId: string, p: any) {
   const s = await settingsOf(orgId); const org = await queryOne(`SELECT name FROM organizations WHERE id = $1`, [orgId]);
   const r = (k: string) => Number(p[k]) / 100;
   return { company: s.company_name || org?.name, company_address: s.company_address, month: p.pay_month, employee: e,
-    earnings: { basic: r('basic_paise'), hra: r('hra_paise'), allowances: r('allowances_paise'), gross: r('gross_paise') },
-    deductions: { pf: r('pf_paise'), tds: r('tds_paise'), loss_of_pay: r('lop_paise'), other: r('other_deduction_paise') },
+    earnings: { basic: r('basic_paise'), hra: r('hra_paise'), allowances: r('allowances_paise'), gross: r('gross_paise'), overtime: r('ot_paise'), overtime_minutes: Number(p.ot_minutes ?? 0), reimbursement: r('reimbursement_paise') },
+    deductions: { pf: r('pf_paise'), tds: r('tds_paise'), loss_of_pay: r('lop_paise'), pt: r('pt_paise'), esi: r('esi_paise'), advance: r('advance_paise'), other: r('other_deduction_paise') },
+    employer: { esi: r('esi_employer_paise') }, payslip_file_id: p.payslip_file_id ?? null, id: p.id,
     days: { working: Number(p.working_days), present: Number(p.present_days), paid_leave: Number(p.paid_leave_days), loss_of_pay: Number(p.lop_days) },
     net: r('net_paise'), status: p.status, paid_at: p.paid_at, payment_ref: p.payment_ref, note: p.note };
 }

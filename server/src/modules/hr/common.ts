@@ -8,9 +8,11 @@ import { orgInfo } from '../fees/service.js';
  * Phase 56: HRMS SJ, shared pieces. An employee is a staff user of the organization with an HR profile (hr_employees). Dates are the
  * organization's local dates; times are stored in UTC and shown in local time.
  */
-export const LEAVE_TYPES = ['earned', 'sick', 'casual', 'maternity', 'unpaid'] as const;
+export const LEAVE_TYPES = ['earned', 'sick', 'casual', 'maternity', 'unpaid', 'comp_off'] as const;
+/** Leave types with a yearly allowance in hr_leave_balances (comp-off comes from credits, unpaid has none). */
+export const BALANCE_TYPES = ['earned', 'sick', 'casual', 'maternity'] as const;
 export type LeaveType = (typeof LEAVE_TYPES)[number];
-export const LEAVE_LABEL: Record<LeaveType, string> = { earned: 'Earned leave', sick: 'Sick leave', casual: 'Casual leave', maternity: 'Maternity leave', unpaid: 'Unpaid leave' };
+export const LEAVE_LABEL: Record<LeaveType, string> = { earned: 'Earned leave', sick: 'Sick leave', casual: 'Casual leave', maternity: 'Maternity leave', unpaid: 'Unpaid leave', comp_off: 'Comp-off' };
 export const DOC_TYPES = ['Experience letter', 'Salary certificate', 'Employment verification letter', 'Address proof letter', 'Relieving letter', 'Offer letter copy', 'Form 16', 'Other'] as const;
 
 /** India new tax regime slabs (FY 2025-26), used only until HR changes them in Settings. Upper limits in rupees; null = no limit. */
@@ -28,7 +30,22 @@ export interface HrSettings {
   wfh_needs_approval: boolean; pf_percent: number; pf_wage_cap_paise: number | null;
   tds_slabs: { upto: number | null; rate: number }[]; tds_rebate_upto_paise: number; tds_standard_deduction_paise: number;
   recognition_allowance: number; recognition_approval_over: number;
+  geofence_mode: 'off' | 'warn' | 'enforce';
+  pt_enabled: boolean; pt_slabs: { upto: number | null; amount: number }[]; pt_february_amount_paise: number | null;
+  esi_enabled: boolean; esi_employee_percent: number; esi_employer_percent: number; esi_wage_limit_paise: number;
+  bank_file_columns: string[]; encash_divisor: number; comp_off_expiry_days: number; ot_enabled: boolean; ot_multiplier: number;
+  payslip_email: boolean; wa_alerts: Partial<Record<WaEvent, string>>;
 }
+export const WA_EVENTS = ['leave_decided', 'payslip_ready', 'task_assigned'] as const;
+export type WaEvent = (typeof WA_EVENTS)[number];
+/** The values each WhatsApp alert fills in, in order: the approved template must have exactly this many body variables. */
+export const WA_EVENT_VALUES: Record<WaEvent, string[]> = {
+  leave_decided: ['Employee name', 'Leave (type and dates)', 'Decision (approved / rejected)'],
+  payslip_ready: ['Employee name', 'Month', 'Net pay'],
+  task_assigned: ['Employee name', 'Task title', 'Due date'],
+};
+export const BANK_COLUMNS = ['beneficiary_name', 'account_no', 'ifsc', 'amount', 'narration', 'employee_code', 'email', 'payment_mode'] as const;
+export const DEFAULT_BANK_COLUMNS = ['beneficiary_name', 'account_no', 'ifsc', 'amount', 'narration'];
 
 export async function settingsOf(orgId: string, db?: Db): Promise<HrSettings> {
   let s = await queryOne(`SELECT * FROM hr_settings WHERE org_id = $1`, [orgId], db);
@@ -40,10 +57,15 @@ export async function settingsOf(orgId: string, db?: Db): Promise<HrSettings> {
     wfh_needs_approval: !!s.wfh_needs_approval, pf_percent: Number(s.pf_percent), pf_wage_cap_paise: s.pf_wage_cap_paise == null ? null : Number(s.pf_wage_cap_paise),
     tds_slabs: j(s.tds_slabs, DEFAULT_SLABS), tds_rebate_upto_paise: Number(s.tds_rebate_upto_paise), tds_standard_deduction_paise: Number(s.tds_standard_deduction_paise),
     recognition_allowance: Number(s.recognition_allowance), recognition_approval_over: Number(s.recognition_approval_over),
+    geofence_mode: (s.geofence_mode ?? 'off'), pt_enabled: !!s.pt_enabled, pt_slabs: j(s.pt_slabs, [] as { upto: number | null; amount: number }[]),
+    pt_february_amount_paise: s.pt_february_amount_paise == null ? null : Number(s.pt_february_amount_paise),
+    esi_enabled: !!s.esi_enabled, esi_employee_percent: Number(s.esi_employee_percent ?? 0.75), esi_employer_percent: Number(s.esi_employer_percent ?? 3.25), esi_wage_limit_paise: Number(s.esi_wage_limit_paise ?? 2100000),
+    bank_file_columns: j<string[]>(s.bank_file_columns, DEFAULT_BANK_COLUMNS), encash_divisor: Number(s.encash_divisor ?? 30), comp_off_expiry_days: Number(s.comp_off_expiry_days ?? 60),
+    ot_enabled: !!s.ot_enabled, ot_multiplier: Number(s.ot_multiplier ?? 1), payslip_email: !!s.payslip_email, wa_alerts: j(s.wa_alerts, {}),
   };
 }
 
-export const allotmentOf = (s: HrSettings, t: LeaveType) => t === 'earned' ? s.earned_leave_days : t === 'sick' ? s.sick_leave_days : t === 'casual' ? s.casual_leave_days : t === 'maternity' ? s.maternity_leave_days : 0;
+export const allotmentOf = (s: HrSettings, t: LeaveType | (typeof BALANCE_TYPES)[number]) => t === 'earned' ? s.earned_leave_days : t === 'sick' ? s.sick_leave_days : t === 'casual' ? s.casual_leave_days : t === 'maternity' ? s.maternity_leave_days : 0;
 
 export async function tzOf(orgId: string) { return (await orgInfo(orgId)).tz; }
 export async function today(orgId: string) { return todayIn(await tzOf(orgId)); }
@@ -110,3 +132,19 @@ export function pfPaise(basicPaise: number, s: Pick<HrSettings, 'pf_percent' | '
   const base = s.pf_wage_cap_paise == null ? basicPaise : Math.min(basicPaise, s.pf_wage_cap_paise);
   return Math.round(base * s.pf_percent / 100);
 }
+
+/** Professional tax for a month's gross, from the state's slabs in Settings (none when switched off). February may differ. */
+export function ptPaise(grossPaise: number, month: string, s: Pick<HrSettings, 'pt_enabled' | 'pt_slabs' | 'pt_february_amount_paise'>) {
+  if (!s.pt_enabled || !s.pt_slabs.length) return 0;
+  const slab = [...s.pt_slabs].sort((a, b) => (a.upto ?? Infinity) - (b.upto ?? Infinity)).find((x) => x.upto == null || grossPaise <= x.upto * 100);
+  const amount = slab ? Math.round(slab.amount * 100) : 0;
+  return amount > 0 && month.endsWith('-02') && s.pt_february_amount_paise != null ? s.pt_february_amount_paise : amount;
+}
+/** ESI on the gross actually earned, for people whose full monthly gross is within the wage limit. Employee share and employer share. */
+export function esiPaise(fullGrossPaise: number, earnedPaise: number, s: Pick<HrSettings, 'esi_enabled' | 'esi_employee_percent' | 'esi_employer_percent' | 'esi_wage_limit_paise'>) {
+  if (!s.esi_enabled || fullGrossPaise > s.esi_wage_limit_paise || earnedPaise <= 0) return { employee: 0, employer: 0 };
+  return { employee: Math.ceil(earnedPaise * s.esi_employee_percent / 100 / 100) * 100, employer: Math.ceil(earnedPaise * s.esi_employer_percent / 100 / 100) * 100 };
+}
+/** Does the caller hold the role? (roles come with the signed-in user) */
+export const hasRole = (req: { user?: { roles?: string[]; isSuperAdmin?: boolean } }, ...codes: string[]) => !!req.user?.isSuperAdmin || codes.some((c) => req.user?.roles?.includes(c));
+export const mask = (acct: string | null | undefined) => (acct ? `••••${String(acct).slice(-4)}` : null);

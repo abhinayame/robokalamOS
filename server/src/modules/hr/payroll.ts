@@ -6,7 +6,8 @@ import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { toPaise } from '../fees/money.js';
-import { act, hrPeople, pfPaise, settingsOf, tell, today, tzOf, yearlyTaxPaise } from './common.js';
+import { act, esiPaise, hrPeople, pfPaise, ptPaise, settingsOf, tell, toMin, today, tzOf, yearlyTaxPaise } from './common.js';
+import { advanceDue, afterPaid, payClaim, recoverAdvances } from './money.js';
 import { payDays } from './logic.js';
 import { payslipOf } from './self.js';
 
@@ -26,6 +27,7 @@ const rs = (p: unknown) => Number(p ?? 0) / 100;
 const shapeRow = (r: any) => ({ id: r.id, user_id: r.user_id, full_name: r.full_name, employee_code: r.employee_code, department: r.department, designation: r.designation, pay_month: r.pay_month,
   basic: rs(r.basic_paise), hra: rs(r.hra_paise), allowances: rs(r.allowances_paise), gross: rs(r.gross_paise), pf: rs(r.pf_paise), tds: rs(r.tds_paise), other_deduction: rs(r.other_deduction_paise), lop: rs(r.lop_paise),
   working_days: Number(r.working_days), present_days: Number(r.present_days), paid_leave_days: Number(r.paid_leave_days), lop_days: Number(r.lop_days), net: rs(r.net_paise), note: r.note, status: r.status,
+  pt: rs(r.pt_paise), esi: rs(r.esi_paise), esi_employer: rs(r.esi_employer_paise), advance: rs(r.advance_paise), reimbursement: rs(r.reimbursement_paise), ot_minutes: Number(r.ot_minutes ?? 0), ot: rs(r.ot_paise), payslip_file_id: r.payslip_file_id ?? null,
   submitted_at: r.submitted_at, paid_at: r.paid_at, payment_ref: r.payment_ref, paid_by_name: r.paid_by_name ?? null });
 
 payrollRouter.get('/', look, wrap(async (req, res) => {
@@ -58,13 +60,29 @@ payrollRouter.post('/generate', manage, wrap(async (req, res) => {
     const lop = days.working_days > 0 && days.lop_days > 0 ? Math.round((gross / days.working_days) * days.lop_days) : 0;
     const pf = e.pf_applicable ? pfPaise(Math.round(basic * (days.working_days ? Math.max(days.working_days - days.lop_days, 0) / days.working_days : 1)), s) : 0;
     const tds = Math.round(yearlyTaxPaise(gross * 12, s) / 12);
+    const earned = Math.max(gross - lop, 0);
+    const pt = ptPaise(earned, b.month, s); const esi = esiPaise(gross, earned, s);
+    // overtime approved for the month (when the organization pays it): hourly rate from the gross and the shift length
+    let otMin = 0; let ot = 0;
+    if (s.ot_enabled) {
+      otMin = Number((await queryOne(`SELECT COALESCE(SUM(minutes),0) AS m FROM hr_requests WHERE org_id = $1 AND user_id = $2 AND kind = 'overtime' AND status = 'approved' AND work_date BETWEEN $3 AND LAST_DAY($3)`, [orgId, e.user_id, `${b.month}-01`])).m);
+      const shiftH = Math.max(toMin(String(e.shift_end).slice(0, 5)) - toMin(String(e.shift_start).slice(0, 5)), 60) / 60;
+      ot = otMin && days.working_days ? Math.round(gross / (days.working_days * shiftH) * (otMin / 60) * s.ot_multiplier) : 0;
+    }
+    const advance = (await advanceDue(orgId, e.user_id, b.month)).reduce((a: number, x: any) => a + x.amount, 0);
+    const rowId = cur?.id ?? newId();
+    // approved expense claims up to the month end are paid back with this salary (they stay linked to this draft until it is paid)
+    await exec(`UPDATE hr_claims SET payroll_id = NULL WHERE payroll_id = $1 AND status = 'approved'`, [rowId]);
+    await exec(`UPDATE hr_claims SET payroll_id = $1 WHERE org_id = $2 AND user_id = $3 AND status = 'approved' AND payroll_id IS NULL AND spent_on <= LAST_DAY($4)`, [rowId, orgId, e.user_id, `${b.month}-01`]);
+    const reimb = Number((await queryOne(`SELECT COALESCE(SUM(amount_paise),0) AS t FROM hr_claims WHERE payroll_id = $1 AND status = 'approved'`, [rowId])).t);
     const other = Number(cur?.other_deduction_paise ?? 0);
-    const net = Math.max(gross - lop - pf - tds - other, 0);
-    const vals = [basic, hra, allow, gross, pf, tds, lop, days.working_days, days.present_days, days.paid_leave_days, days.lop_days, net];
+    const net = Math.max(gross - lop - pf - tds - pt - esi.employee - advance - other + ot + reimb, 0);
+    const vals = [basic, hra, allow, gross, pf, tds, lop, days.working_days, days.present_days, days.paid_leave_days, days.lop_days, net, pt, esi.employee, esi.employer, advance, reimb, otMin, ot];
     if (cur) await exec(`UPDATE hr_payroll SET basic_paise = $2, hra_paise = $3, allowances_paise = $4, gross_paise = $5, pf_paise = $6, tds_paise = $7, lop_paise = $8, working_days = $9, present_days = $10, paid_leave_days = $11, lop_days = $12, net_paise = $13,
-        generated_by = $14, generated_at = NOW(3) WHERE id = $1`, [cur.id, ...vals, req.user!.id]);
-    else await exec(`INSERT INTO hr_payroll (id, org_id, user_id, pay_month, basic_paise, hra_paise, allowances_paise, gross_paise, pf_paise, tds_paise, lop_paise, working_days, present_days, paid_leave_days, lop_days, net_paise, generated_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`, [newId(), orgId, e.user_id, b.month, ...vals, req.user!.id]);
+        pt_paise = $14, esi_paise = $15, esi_employer_paise = $16, advance_paise = $17, reimbursement_paise = $18, ot_minutes = $19, ot_paise = $20, generated_by = $21, generated_at = NOW(3) WHERE id = $1`, [cur.id, ...vals, req.user!.id]);
+    else await exec(`INSERT INTO hr_payroll (id, org_id, user_id, pay_month, basic_paise, hra_paise, allowances_paise, gross_paise, pf_paise, tds_paise, lop_paise, working_days, present_days, paid_leave_days, lop_days, net_paise,
+        pt_paise, esi_paise, esi_employer_paise, advance_paise, reimbursement_paise, ot_minutes, ot_paise, generated_by)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`, [rowId, orgId, e.user_id, b.month, ...vals, req.user!.id]);
     made++;
   }
   await audit({ orgId, actor: req.user, action: 'hr.payroll_generated', entityType: 'hr_payroll', entityId: b.month, next: { made, skipped }, req });
@@ -74,15 +92,21 @@ payrollRouter.post('/generate', manage, wrap(async (req, res) => {
 }));
 /** HR adjusts a draft row: another deduction (advance, fine...), a different loss-of-pay figure, or a note. */
 payrollRouter.patch('/:id', manage, wrap(async (req, res) => {
-  const b = parse(z.object({ other_deduction: z.coerce.number().min(0).max(10_000_000).optional(), lop_days: z.coerce.number().min(0).max(31).optional(), tds: z.coerce.number().min(0).max(10_000_000).optional(), note: z.string().trim().max(300).nullish() }), req.body);
+  const b = parse(z.object({ other_deduction: z.coerce.number().min(0).max(10_000_000).optional(), lop_days: z.coerce.number().min(0).max(31).optional(), tds: z.coerce.number().min(0).max(10_000_000).optional(),
+    advance: z.coerce.number().min(0).max(10_000_000).optional(), note: z.string().trim().max(300).nullish() }), req.body);
   const orgId = orgIdOf(req); const r = await queryOne(`SELECT * FROM hr_payroll WHERE id = $1 AND org_id = $2`, [parse(uuid, req.params.id), orgId]); if (!r) throw notFound('Payroll row');
   if (r.status !== 'draft') throw conflict('Only a draft can be changed. It has been sent already.', 'NOT_DRAFT');
   const gross = Number(r.gross_paise); const wd = Number(r.working_days);
   const lopDays = b.lop_days ?? Number(r.lop_days); if (lopDays > wd) throw badRequest(`Loss-of-pay days cannot be more than the ${wd} working days.`);
   const lop = wd > 0 ? Math.round((gross / wd) * lopDays) : 0;
   const tds = b.tds == null ? Number(r.tds_paise) : toPaise(b.tds); const other = b.other_deduction == null ? Number(r.other_deduction_paise) : toPaise(b.other_deduction);
-  const net = Math.max(gross - lop - Number(r.pf_paise) - tds - other, 0);
-  await exec(`UPDATE hr_payroll SET lop_days = $2, lop_paise = $3, tds_paise = $4, other_deduction_paise = $5, net_paise = $6, note = $7 WHERE id = $1`, [r.id, lopDays, lop, tds, other, net, b.note === undefined ? r.note : (b.note || null)]);
+  const advance = b.advance == null ? Number(r.advance_paise) : toPaise(b.advance);
+  if (b.advance != null) { const due = (await advanceDue(orgId, r.user_id, r.pay_month)).reduce((a: number, x: any) => a + x.amount, 0); if (advance > due) throw badRequest(`At most ₹${(due / 100).toLocaleString('en-IN')} of advances can be recovered this month.`); }
+  const s = await settingsOf(orgId); const earned = Math.max(gross - lop, 0);
+  const pt = ptPaise(earned, r.pay_month, s); const esi = esiPaise(gross, earned, s);
+  const net = Math.max(gross - lop - Number(r.pf_paise) - tds - pt - esi.employee - advance - other + Number(r.ot_paise) + Number(r.reimbursement_paise), 0);
+  await exec(`UPDATE hr_payroll SET lop_days = $2, lop_paise = $3, tds_paise = $4, other_deduction_paise = $5, net_paise = $6, note = $7, advance_paise = $8, pt_paise = $9, esi_paise = $10, esi_employer_paise = $11 WHERE id = $1`,
+    [r.id, lopDays, lop, tds, other, net, b.note === undefined ? r.note : (b.note || null), advance, pt, esi.employee, esi.employer]);
   await act(orgId, r.user_id, req.user!.id, 'payroll_adjusted', `${r.pay_month}: net ₹${(net / 100).toFixed(2)}${b.note ? ` (${b.note})` : ''}`);
   await audit({ orgId, actor: req.user, action: 'hr.payroll_adjusted', entityType: 'hr_payroll', entityId: r.id, previous: { net: rs(r.net_paise) }, next: { net: net / 100, ...b }, req });
   ok(res, { saved: true, net: net / 100 });
@@ -115,14 +139,22 @@ payrollRouter.post('/mark-paid', confirm, wrap(async (req, res) => {
     for (const r of rows) {
       await exec(`UPDATE hr_payroll SET status = 'paid', paid_by = $2, paid_at = NOW(3), payment_ref = $3 WHERE id = $1`, [r.id, req.user!.id, b.payment_ref], db);
       await act(orgId, r.user_id, req.user!.id, 'salary_paid', `${r.pay_month}: ₹${(Number(r.net_paise) / 100).toFixed(2)} (ref ${b.payment_ref})`, db);
+      // advance instalments taken from this salary, and expense claims paid back with it
+      const full = await queryOne(`SELECT advance_paise FROM hr_payroll WHERE id = $1`, [r.id], db);
+      let left = Number(full.advance_paise);
+      if (left > 0) { const due = await advanceDue(orgId, r.user_id, r.pay_month, db); const take = due.map((x: any) => { const a = Math.min(x.amount, left); left -= a; return { id: x.id, amount: a }; }).filter((x: any) => x.amount > 0); await recoverAdvances(take, { payroll_id: r.id }, db); }
+      for (const c of await query(`SELECT id, category, amount_paise, spent_on, description FROM hr_claims WHERE payroll_id = $1 AND status = 'approved'`, [r.id], db)) await payClaim(orgId, c, r.id, req.user!.id, db);
     }
   });
   for (const r of rows) await tell(orgId, [r.user_id], `Payslip for ${r.pay_month} is ready`, `Net pay ₹${(Number(r.net_paise) / 100).toLocaleString('en-IN')}`, '/hrms/me/payslips');
+  const after = await afterPaid(orgId, rows.map((r: any) => r.id), req.user!.id);
   await audit({ orgId, actor: req.user, action: 'hr.payroll_paid', entityType: 'hr_payroll', entityId: null, next: { count: rows.length, payment_ref: b.payment_ref }, req });
-  ok(res, { paid: rows.length });
+  ok(res, { paid: rows.length, emailed: after.emailed });
 }));
 payrollRouter.delete('/:id', manage, wrap(async (req, res) => {
-  const r: any = await exec(`DELETE FROM hr_payroll WHERE id = $1 AND org_id = $2 AND status = 'draft'`, [parse(uuid, req.params.id), orgIdOf(req)]); if (!r.affectedRows) throw notFound('Draft payroll row'); ok(res, { deleted: true });
+  const id = parse(uuid, req.params.id);
+  const r: any = await exec(`DELETE FROM hr_payroll WHERE id = $1 AND org_id = $2 AND status = 'draft'`, [id, orgIdOf(req)]); if (!r.affectedRows) throw notFound('Draft payroll row');
+  await exec(`UPDATE hr_claims SET payroll_id = NULL WHERE payroll_id = $1 AND status = 'approved'`, [id]); ok(res, { deleted: true });
 }));
 payrollRouter.get('/:id/payslip', look, wrap(async (req, res) => {
   const orgId = orgIdOf(req); const r = await queryOne(`SELECT * FROM hr_payroll WHERE id = $1 AND org_id = $2`, [parse(uuid, req.params.id), orgId]); if (!r) throw notFound('Payroll row');
@@ -131,7 +163,7 @@ payrollRouter.get('/:id/payslip', look, wrap(async (req, res) => {
 payrollRouter.get('/export.csv', look, wrap(async (req, res) => {
   const orgId = orgIdOf(req); const m = parse(z.object({ month: monthQ }), req.query).month;
   const rows = (await query(`SELECT p.*, u.full_name, e.employee_code, e.department, e.designation FROM hr_payroll p JOIN users u ON u.id = p.user_id LEFT JOIN hr_employees e ON e.org_id = p.org_id AND e.user_id = p.user_id WHERE p.org_id = $1 AND p.pay_month = $2 ORDER BY u.full_name`, [orgId, m])).map(shapeRow);
-  const head = ['employee_code', 'full_name', 'department', 'designation', 'basic', 'hra', 'allowances', 'gross', 'pf', 'tds', 'lop_days', 'lop', 'other_deduction', 'net', 'working_days', 'present_days', 'paid_leave_days', 'status', 'payment_ref'] as const;
+  const head = ['employee_code', 'full_name', 'department', 'designation', 'basic', 'hra', 'allowances', 'gross', 'ot', 'reimbursement', 'pf', 'esi', 'esi_employer', 'pt', 'tds', 'advance', 'lop_days', 'lop', 'other_deduction', 'net', 'working_days', 'present_days', 'paid_leave_days', 'status', 'payment_ref'] as const;
   sendCsv(res, `payroll-${m}.csv`, head as unknown as string[], rows as any[]);
 }));
 

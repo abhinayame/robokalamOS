@@ -5,6 +5,7 @@ import { useAuth } from '../../auth';
 import { Async, Badge, Empty, Field, Modal, StatusBadge, Tabs, useAction, useFetch } from '../../components/ui';
 import { fmtDate, fmtDateTime, fmtMoney } from '../../format';
 import { DAY_TONE, FilePick, HR_RED, HrBand, LEAVE_LABEL, MonthGrid, hm, openHrFile, thisMonth, todayYmd } from './HrSelf';
+import { EmployeeLetters, EmployeePay } from './HrExtras';
 
 /** Phase 56: HRMS SJ for HR (hr:read to look, hr:manage to change). */
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -104,13 +105,13 @@ export function HrEmployee() {
   const { userId } = useParams(); const { can } = useAuth(); const manage = can('hr:manage');
   const q = useFetch(() => api.get(`/api/hr/employees/${userId}`).then((r) => r.data), [userId]); const s = useSettings();
   const [month, setMonth] = useState(thisMonth()); const att = useFetch(() => api.get(`/api/hr/attendance/employee/${userId}?month=${month}`).then((r) => r.data), [userId, month]);
-  const [tab, setTab] = useState<'overview' | 'attendance' | 'documents' | 'activity'>('overview'); const [edit, setEdit] = useState(false); const [exit, setExit] = useState(false); const [bal, setBal] = useState<any>(null);
+  const [tab, setTab] = useState<'overview' | 'attendance' | 'documents' | 'pay' | 'letters' | 'activity'>('overview'); const [edit, setEdit] = useState(false); const [exit, setExit] = useState(false); const [bal, setBal] = useState<any>(null);
   const { busy, run } = useAction(); const [cat, setCat] = useState('Offer letter'); const [exp, setExp] = useState('');
   return <Async q={q}>{(d: any) => { const e = d.employee; return <>
     <HrBand title={e.full_name} sub={`${e.employee_code} · ${e.designation ?? 'No designation'} · ${e.department ?? 'No department'}${e.manager_name ? ` · reports to ${e.manager_name}` : ''}`}
       actions={<><Link className="btn" to="/hrms/employees">← Employees</Link>{manage && <><button className="btn" onClick={() => setEdit(true)}>Edit</button>
         {e.status === 'exited' ? <button className="btn" disabled={busy} onClick={() => void run(() => api.post(`/api/hr/employees/${e.user_id}/rejoin`).then(q.reload), 'Marked active again')}>Rejoin</button> : <button className="btn" onClick={() => setExit(true)}>Mark as left</button>}</>}</>} />
-    <Tabs tabs={[{ id: 'overview', label: 'Overview' }, { id: 'attendance', label: 'Attendance' }, { id: 'documents', label: `Documents (${d.documents.length})` }, { id: 'activity', label: 'Activity timeline' }]} value={tab} onChange={setTab} />
+    <Tabs tabs={[{ id: 'overview', label: 'Overview' }, { id: 'attendance', label: 'Attendance' }, { id: 'documents', label: `Documents (${d.documents.length})` }, { id: 'pay', label: 'Bank, advances & exit' }, { id: 'letters', label: 'Letters & checklists' }, { id: 'activity', label: 'Activity timeline' }]} value={tab} onChange={setTab} />
     {tab === 'overview' && <div className="stack">
       {e.status !== 'active' && <div className="card card-pad" style={{ background: '#fee2e2' }}>Status: <b>{e.status === 'exited' ? `Left on ${fmtDate(e.exit_date)}` : 'Inactive'}</b></div>}
       <div className="summary-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}><div><b>{d.month.present}</b><span>Office days this month</span></div><div><b>{d.month.wfh}</b><span>From home</span></div><div><b>{d.month.leave}</b><span>Leave</span></div><div><b>{d.month.absent}</b><span>Absent</span></div><div><b>{d.month.late}</b><span>Late</span></div><div><b>{hm(d.month.minutes)}</b><span>Hours</span></div></div>
@@ -140,6 +141,8 @@ export function HrEmployee() {
           <td className="right row gap-s"><button className="btn sm" onClick={() => void run(() => openHrFile(x.file_id, x.name))}>Download</button>{manage && <button className="btn sm" onClick={() => void run(() => api.del(`/api/hr/documents/${x.id}`).then(q.reload), 'Removed')}>Remove</button>}</td></tr>)}
         {!d.documents.length && <tr><td colSpan={5} className="muted">No documents.</td></tr>}
       </tbody></table></div></div>}
+    {tab === 'pay' && <EmployeePay emp={e} onChanged={q.reload} />}
+    {tab === 'letters' && <EmployeeLetters emp={e} />}
     {tab === 'activity' && <div className="card card-pad"><table className="t"><thead><tr><th>When</th><th>What</th><th>Details</th><th>By</th></tr></thead><tbody>
       {d.activity.map((a: any, i: number) => <tr key={i}><td className="small">{fmtDateTime(a.created_at)}</td><td>{ACTION_LABEL(a.action)}</td><td>{a.detail}</td><td>{a.actor ?? '—'}</td></tr>)}</tbody></table>
       {!d.activity.length && <p className="muted">Nothing yet.</p>}</div>}
@@ -205,7 +208,7 @@ export function HrApprovals() {
         {!d.leaves.length && <tr><td colSpan={6} className="muted">None.</td></tr>}
       </tbody></table></div>
       <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Work from home and corrections</h3><table className="t"><thead><tr><th>Employee</th><th>Request</th><th>Date</th><th>Times</th><th>Reason</th><th /></tr></thead><tbody>
-        {d.requests.map((r: any) => <tr key={r.id}><td><b>{r.full_name}</b><div className="muted small">{r.employee_code}</div></td><td>{r.kind === 'wfh' ? 'Work from home' : 'Correction'}</td><td>{fmtDate(r.work_date)}</td><td>{r.check_in ? `${r.check_in}–${r.check_out}` : '—'}</td><td>{r.reason}</td>
+        {d.requests.map((r: any) => <tr key={r.id}><td><b>{r.full_name}</b><div className="muted small">{r.employee_code}</div></td><td>{({ wfh: 'Work from home', regularization: 'Correction', comp_off: 'Comp-off', overtime: 'Overtime' } as Record<string, string>)[r.kind] ?? r.kind}</td><td>{fmtDate(r.work_date)}</td><td>{r.check_in ? `${r.check_in}–${r.check_out}` : r.kind === 'overtime' ? `${r.minutes} min` : r.kind === 'comp_off' ? `${Number(r.days)} day` : '—'}</td><td>{r.reason}</td>
           <td className="right">{st === 'pending' ? btns('requests', r.id) : <><StatusBadge s={r.status} /><div className="muted small">{r.decided_by_name}{r.decision_note ? `: ${r.decision_note}` : ''}</div></>}</td></tr>)}
         {!d.requests.length && <tr><td colSpan={6} className="muted">None.</td></tr>}
       </tbody></table></div>
@@ -213,6 +216,7 @@ export function HrApprovals() {
         {d.documents.map((r: any) => <tr key={r.id}><td><b>{r.full_name}</b><div className="muted small">{r.employee_code}</div></td><td>{r.doc_type}{r.reason && <div className="muted small">{r.reason}</div>}</td><td>{fmtDate(r.created_at)}</td><td><StatusBadge s={r.status} /></td>
           <td className="right">{manage && ['pending', 'approved'].includes(r.status) ? <div className="row gap-s">
             {r.status === 'pending' && <button className="btn sm" disabled={busy} onClick={() => void run(() => api.post(`/api/hr/doc-requests/${r.id}/decide`, { decision: 'approved' }).then(q.reload), 'Accepted')}>Accept</button>}
+            <Link className="btn sm" to={`/hrms/letters?user=${r.user_id}&doc=${r.id}&type=${encodeURIComponent(r.doc_type)}`}>Write from template</Link>
             <FilePick sm label="Upload letter" busy={busy} onFile={(f) => void run(async () => { await api.upload2(`/api/hr/doc-requests/${r.id}/issue?name=${encodeURIComponent(f.name)}`, f); q.reload(); }, 'Issued: the employee can download it')} />
             <button className="btn sm" disabled={busy} onClick={() => setDec({ kind: 'doc-requests', id: r.id, decision: 'rejected', note: '' })}>Decline</button></div>
             : r.file_id ? <button className="btn sm" onClick={() => void run(() => openHrFile(r.file_id, r.file_name))}>Download</button> : null}</td></tr>)}

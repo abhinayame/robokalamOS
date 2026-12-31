@@ -18,7 +18,8 @@ export function HrPayroll() {
     <HrBand title="Payroll" sub="HR prepares the month from each salary and the attendance, then sends it. An owner or admin marks it paid with the bank reference; only then does the employee see the payslip."
       actions={<><input className="input" style={{ width: 180 }} type="month" value={month} max={thisMonth()} onChange={(e) => setMonth(e.target.value || thisMonth())} aria-label="Month" />
         {manage && <button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} disabled={busy} onClick={() => void run(async () => { const r = await api.post('/api/hr/payroll/generate', { month }); setNote(r.data.note); q.reload(); return r; }, 'Payroll prepared')}>Prepare / refresh drafts</button>}
-        <button className="btn" onClick={() => void api.getFile(`/api/hr/payroll/export.csv?month=${month}`, `payroll-${month}.csv`)}>Export CSV</button></>} />
+        <button className="btn" onClick={() => void api.getFile(`/api/hr/payroll/export.csv?month=${month}`, `payroll-${month}.csv`)}>Export CSV</button>
+        {confirm && <BankFileButton month={month} />}</>} />
     {note && <div className="card card-pad" style={{ background: '#fff7ed' }}>{note}</div>}
     <Async q={q}>{(d: any) => {
       const drafts = d.rows.filter((r: any) => r.status === 'draft'); const sent = d.rows.filter((r: any) => r.status === 'submitted');
@@ -33,16 +34,20 @@ export function HrPayroll() {
           {confirm && sent.length > 0 && <button className="btn primary" disabled={busy || !sel.some((id) => sent.find((r: any) => r.id === id))} onClick={() => setPay(true)}>Mark selected as paid</button>}
           <button className="btn sm" onClick={() => setSel(sel.length ? [] : d.rows.filter((r: any) => r.status !== 'paid').map((r: any) => r.id))}>{sel.length ? 'Clear selection' : 'Select all unpaid'}</button>
         </div>
-        <div className="card card-pad" style={{ overflowX: 'auto' }}><table className="t"><thead><tr><th /><th>Employee</th><th className="right">Gross</th><th>Days</th><th className="right">Loss of pay</th><th className="right">PF</th><th className="right">TDS (est.)</th><th className="right">Other</th><th className="right">Net</th><th>Status</th><th /></tr></thead><tbody>
+        <div className="card card-pad" style={{ overflowX: 'auto' }}><table className="t"><thead><tr><th /><th>Employee</th><th className="right">Gross</th><th>Days</th><th className="right">Loss of pay</th><th className="right">PF</th><th className="right">TDS (est.)</th><th className="right">PT / ESI</th><th className="right">Advance / other</th><th className="right">Overtime / claims</th><th className="right">Net</th><th>Status</th><th /></tr></thead><tbody>
           {d.rows.map((r: any) => <tr key={r.id}><td>{r.status !== 'paid' && <input type="checkbox" checked={sel.includes(r.id)} onChange={() => toggle(r.id)} aria-label={`Select ${r.full_name}`} />}</td>
             <td><b>{r.full_name}</b><div className="muted small">{r.employee_code} · {r.department ?? '—'}</div>{r.note && <div className="small" style={{ color: HR_RED }}>{r.note}</div>}</td>
             <td className="right">{fmtMoney(r.gross)}</td><td className="small">{r.present_days} worked · {r.paid_leave_days} leave · <b>{r.lop_days}</b> unpaid / {r.working_days}</td>
-            <td className="right">{fmtMoney(r.lop)}</td><td className="right">{fmtMoney(r.pf)}</td><td className="right">{fmtMoney(r.tds)}</td><td className="right">{fmtMoney(r.other_deduction)}</td><td className="right"><b>{fmtMoney(r.net)}</b></td>
+            <td className="right">{fmtMoney(r.lop)}</td><td className="right">{fmtMoney(r.pf)}</td><td className="right">{fmtMoney(r.tds)}</td>
+            <td className="right">{fmtMoney(r.pt)}<div className="muted small">{fmtMoney(r.esi)}{r.esi_employer > 0 ? ` (+${fmtMoney(r.esi_employer)} employer)` : ''}</div></td>
+            <td className="right">{fmtMoney(r.advance)}<div className="muted small">{fmtMoney(r.other_deduction)}</div></td>
+            <td className="right">{r.ot > 0 ? <>{fmtMoney(r.ot)}<div className="muted small">{Math.round(r.ot_minutes / 6) / 10} h</div></> : '—'}{r.reimbursement > 0 && <div className="small">+{fmtMoney(r.reimbursement)} claims</div>}</td><td className="right"><b>{fmtMoney(r.net)}</b></td>
             <td><StatusBadge s={r.status === 'submitted' ? 'sent' : r.status} />{r.paid_at && <div className="muted small">{fmtDate(r.paid_at)} · {r.payment_ref}</div>}</td>
             <td className="right row gap-s">{manage && r.status === 'draft' && <button className="btn sm" onClick={() => setEdit(r)}>Adjust</button>}
               {confirm && r.status === 'submitted' && <button className="btn sm" onClick={() => setRet(r)}>Return</button>}
-              <button className="btn sm" onClick={() => void run(async () => setSlip((await api.get(`/api/hr/payroll/${r.id}/payslip`)).data))}>Payslip</button></td></tr>)}
-          {!d.rows.length && <tr><td colSpan={11} className="muted">Nothing prepared for {month}. {manage ? 'Press "Prepare / refresh drafts".' : ''}</td></tr>}
+              <button className="btn sm" onClick={() => void run(async () => setSlip((await api.get(`/api/hr/payroll/${r.id}/payslip`)).data))}>Payslip</button>
+              <button className="btn sm" onClick={() => void run(() => api.getFile(`/api/hr/money/payslips/${r.id}/pdf`, `payslip-${r.employee_code}-${r.pay_month}.pdf`))}>PDF</button></td></tr>)}
+          {!d.rows.length && <tr><td colSpan={13} className="muted">Nothing prepared for {month}. {manage ? 'Press "Prepare / refresh drafts".' : ''}</td></tr>}
         </tbody></table></div>
         {edit && <AdjustModal r={edit} onClose={() => setEdit(null)} onDone={q.reload} />}
         {pay && <PayModal ids={sel.filter((id) => sent.find((r: any) => r.id === id))} total={sent.filter((r: any) => sel.includes(r.id)).reduce((a: number, r: any) => a + r.net, 0)} onClose={() => setPay(false)} onDone={() => { setSel([]); q.reload(); }} />}
@@ -53,13 +58,28 @@ export function HrPayroll() {
   </>;
 }
 function AdjustModal({ r, onClose, onDone }: { r: any; onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ other_deduction: String(r.other_deduction), lop_days: String(r.lop_days), tds: String(r.tds), note: r.note ?? '' }); const { busy, run } = useAction();
-  return <Modal title={`Adjust ${r.full_name} · ${r.pay_month}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} onClick={() => void run(async () => { await api.patch(`/api/hr/payroll/${r.id}`, { other_deduction: Number(f.other_deduction || 0), lop_days: Number(f.lop_days || 0), tds: Number(f.tds || 0), note: f.note || null }); onDone(); onClose(); }, 'Saved')}>Save</button></>}>
+  const [f, setF] = useState({ other_deduction: String(r.other_deduction), lop_days: String(r.lop_days), tds: String(r.tds), advance: String(r.advance ?? 0), note: r.note ?? '' }); const { busy, run } = useAction();
+  return <Modal title={`Adjust ${r.full_name} · ${r.pay_month}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} onClick={() => void run(async () => { await api.patch(`/api/hr/payroll/${r.id}`, { other_deduction: Number(f.other_deduction || 0), lop_days: Number(f.lop_days || 0), tds: Number(f.tds || 0), advance: Number(f.advance || 0), note: f.note || null }); onDone(); onClose(); }, 'Saved')}>Save</button></>}>
     <Field label="Unpaid (loss of pay) days" hint={`Of ${r.working_days} working days`}><input className="input" inputMode="decimal" value={f.lop_days} onChange={(e) => setF({ ...f, lop_days: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
     <Field label="Income tax (TDS) this month, ₹" hint="Prefilled from the slabs in HR settings. Change it to what your accountant worked out."><input className="input" inputMode="decimal" value={f.tds} onChange={(e) => setF({ ...f, tds: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
-    <Field label="Other deduction, ₹" hint="e.g. salary advance"><input className="input" inputMode="decimal" value={f.other_deduction} onChange={(e) => setF({ ...f, other_deduction: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
+    <Field label="Advance / loan instalment, ₹" hint="Prefilled from the advances given. Lower it to recover less this month."><input className="input" inputMode="decimal" value={f.advance} onChange={(e) => setF({ ...f, advance: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
+    <p className="muted small" style={{ margin: 0 }}>Professional tax and ESI are worked out again from the rates in HR settings when you save.</p>
+    <Field label="Other deduction, ₹" hint="Anything else to take off"><input className="input" inputMode="decimal" value={f.other_deduction} onChange={(e) => setF({ ...f, other_deduction: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
     <Field label="Note (shown on the payslip)"><input className="input" maxLength={300} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
   </Modal>;
+}
+/** The salary transfer file for the bank (only rows sent for payment; needs bank details for everyone). */
+function BankFileButton({ month }: { month: string }) {
+  const { busy, run } = useAction(); const [chk, setChk] = useState<any>(null);
+  return <>
+    <button className="btn" disabled={busy} onClick={() => void run(async () => setChk((await api.get(`/api/hr/money/bank-file?month=${month}&check=1`)).data))}>Bank file</button>
+    {chk && <Modal title={`Salary bank file · ${month}`} onClose={() => setChk(null)} footer={<><button className="btn" onClick={() => setChk(null)}>Close</button>
+      <button className="btn primary" disabled={busy || !chk.count || chk.missing_bank_details.length > 0} onClick={() => void run(() => api.getFile(`/api/hr/money/bank-file?month=${month}`, `salary-bank-file-${month}.csv`), 'Downloaded')}>Download CSV</button></>}>
+      <p>{chk.count} salary(ies) sent for payment, total <b>{fmtMoney(chk.total)}</b>.</p>
+      {chk.missing_bank_details.length > 0 && <p style={{ color: HR_RED }}>Bank details missing for: {chk.missing_bank_details.join(', ')}. Add them on each employee page first.</p>}
+      <p className="muted small">Columns: {chk.columns.join(', ')} (change them in HR settings to match your bank's bulk-upload format). Upload the file in your bank's portal; then mark the salaries paid here with the bank's reference. This system does not move money.</p>
+    </Modal>}
+  </>;
 }
 function PayModal({ ids, total, onClose, onDone }: { ids: string[]; total: number; onClose: () => void; onDone: () => void }) {
   const [ref, setRef] = useState(''); const { busy, run } = useAction();
@@ -211,5 +231,56 @@ function SettingsForm({ s, manage, onDone }: { s: any; manage: boolean; onDone: 
       {manage && <button className="btn sm" onClick={() => set('tds_slabs', [...f.tds_slabs, { upto: '', rate: '0' }])}>+ Slab</button>}
     </div>
     {manage && <div><button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} disabled={busy} onClick={() => void save()}>Save settings</button></div>}
+    <ExtraSettings s={s} manage={manage} onDone={onDone} />
+  </div>;
+}
+const BANK_LABELS: Record<string, string> = { beneficiary_name: 'Beneficiary name', account_no: 'Account number', ifsc: 'IFSC', amount: 'Amount', narration: 'Narration', employee_code: 'Employee ID', email: 'Email', payment_mode: 'Payment mode' };
+function ExtraSettings({ s, manage, onDone }: { s: any; manage: boolean; onDone: () => void }) {
+  const [f, setF] = useState<any>({ pt_enabled: !!s.pt_enabled, pt_slabs: (s.pt_slabs ?? []).map((x: any) => ({ upto: x.upto == null ? '' : String(x.upto), amount: String(x.amount) })), pt_february_amount: s.pt_february_amount == null ? '' : String(s.pt_february_amount),
+    esi_enabled: !!s.esi_enabled, esi_employee_percent: String(s.esi_employee_percent), esi_employer_percent: String(s.esi_employer_percent), esi_wage_limit: String(s.esi_wage_limit),
+    bank_file_columns: s.bank_file_columns, encash_divisor: String(s.encash_divisor), comp_off_expiry_days: String(s.comp_off_expiry_days), ot_enabled: !!s.ot_enabled, ot_multiplier: String(s.ot_multiplier),
+    payslip_email: !!s.payslip_email, wa_alerts: Object.fromEntries((s.wa_events ?? []).map((e: any) => [e.event, e.template_id ?? ''])) });
+  const { busy, run } = useAction(); const set = (k: string, v: unknown) => setF({ ...f, [k]: v });
+  const num = (k: string, l: string, hint?: string) => <Field label={l} hint={hint}><input className="input" inputMode="decimal" disabled={!manage} value={f[k]} onChange={(e) => set(k, e.target.value.replace(/[^\d.]/g, ''))} /></Field>;
+  const tick = (k: string, l: string) => <label className="row gap-s"><input type="checkbox" disabled={!manage} checked={!!f[k]} onChange={(e) => set(k, e.target.checked)} /> {l}</label>;
+  const EV: Record<string, string> = { leave_decided: 'Leave approved or rejected', payslip_ready: 'Payslip ready', task_assigned: 'New task' };
+  const save = () => run(async () => {
+    await api.put('/api/hr/settings/extra', { pt_enabled: f.pt_enabled, pt_slabs: f.pt_slabs.map((x: any) => ({ upto: x.upto === '' ? null : Number(x.upto), amount: Number(x.amount || 0) })), pt_february_amount: f.pt_february_amount === '' ? null : Number(f.pt_february_amount),
+      esi_enabled: f.esi_enabled, esi_employee_percent: Number(f.esi_employee_percent), esi_employer_percent: Number(f.esi_employer_percent), esi_wage_limit: Number(f.esi_wage_limit), bank_file_columns: f.bank_file_columns,
+      encash_divisor: Number(f.encash_divisor), comp_off_expiry_days: Number(f.comp_off_expiry_days), ot_enabled: f.ot_enabled, ot_multiplier: Number(f.ot_multiplier), payslip_email: f.payslip_email,
+      wa_alerts: Object.fromEntries(Object.entries(f.wa_alerts).map(([k, v]) => [k, v || null])) });
+    onDone();
+  }, 'Saved');
+  return <div className="stack">
+    <div className="grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+      <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Professional tax</h3>{tick('pt_enabled', 'Take professional tax from salaries')}
+        <p className="muted small">Enter your state's current slabs (monthly gross, ₹). Rates differ by state and change; nothing is filled in for you.</p>
+        <table className="t"><thead><tr><th>Gross up to (₹ a month)</th><th>Tax ₹</th><th /></tr></thead><tbody>{f.pt_slabs.map((x: any, i: number) => <tr key={i}>
+          <td><input className="input" inputMode="numeric" disabled={!manage} placeholder="No upper limit" value={x.upto} onChange={(e) => set('pt_slabs', f.pt_slabs.map((y: any, j: number) => j === i ? { ...y, upto: e.target.value.replace(/\D/g, '') } : y))} /></td>
+          <td><input className="input" inputMode="decimal" disabled={!manage} value={x.amount} onChange={(e) => set('pt_slabs', f.pt_slabs.map((y: any, j: number) => j === i ? { ...y, amount: e.target.value.replace(/[^\d.]/g, '') } : y))} /></td>
+          <td>{manage && <button className="btn sm" onClick={() => set('pt_slabs', f.pt_slabs.filter((_: any, j: number) => j !== i))}>Remove</button>}</td></tr>)}</tbody></table>
+        {manage && <button className="btn sm" onClick={() => set('pt_slabs', [...f.pt_slabs, { upto: '', amount: '0' }])}>+ Slab</button>}
+        {num('pt_february_amount', 'February amount for the top slab, ₹ (if your state has one)', 'Leave empty if February is the same as other months')}</div>
+      <div className="card card-pad"><h3 style={{ marginTop: 0 }}>ESI</h3>{tick('esi_enabled', 'Take ESI where the gross is within the wage limit')}
+        {num('esi_employee_percent', 'Employee share, % of gross')}{num('esi_employer_percent', 'Employer share, % of gross')}{num('esi_wage_limit', 'Wage limit, ₹ a month', 'Check the current limit and rates with ESIC')}</div>
+      <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Overtime and comp-off</h3>{tick('ot_enabled', 'Pay approved overtime')}
+        {num('ot_multiplier', 'Overtime rate (× the hourly rate)', 'Hourly rate = gross ÷ (working days × shift hours)')}{num('comp_off_expiry_days', 'Comp-off expires after (days)')}
+        {num('encash_divisor', 'Leave encashment at exit: basic ÷', 'Earned leave left × (basic ÷ this number). 30 or 26 are common.')}</div>
+    </div>
+    <div className="grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+      <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Bank file columns</h3><p className="muted small">In the order your bank's bulk-upload sheet needs.</p>
+        {f.bank_file_columns.map((c: string, i: number) => <div key={c} className="row gap-s" style={{ marginBottom: 4 }}><span style={{ flex: 1 }}>{i + 1}. {BANK_LABELS[c] ?? c}</span>
+          {manage && <><button className="btn sm" disabled={i === 0} onClick={() => { const a = [...f.bank_file_columns]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; set('bank_file_columns', a); }}>↑</button>
+            <button className="btn sm" disabled={f.bank_file_columns.length < 2} onClick={() => set('bank_file_columns', f.bank_file_columns.filter((x: string) => x !== c))}>Remove</button></>}</div>)}
+        {manage && <select className="input" value="" onChange={(e) => e.target.value && set('bank_file_columns', [...f.bank_file_columns, e.target.value])} aria-label="Add column"><option value="">+ Add a column</option>
+          {(s.bank_columns ?? []).filter((c: string) => !f.bank_file_columns.includes(c)).map((c: string) => <option key={c} value={c}>{BANK_LABELS[c] ?? c}</option>)}</select>}</div>
+      <div className="card card-pad"><h3 style={{ marginTop: 0 }}>Payslips and WhatsApp alerts</h3>{tick('payslip_email', 'E-mail the payslip PDF when a salary is marked paid')}
+        <p className="muted small">WhatsApp alerts go only to employees who switched them on themselves (My profile), and only through a Meta-approved template on your connected number. The template must have exactly the variables shown.</p>
+        {(s.wa_events ?? []).map((e: any) => <Field key={e.event} label={EV[e.event] ?? e.event} hint={`Variables in order: ${e.values.join(', ')}`}>
+          <select className="input" disabled={!manage} value={f.wa_alerts[e.event] ?? ''} onChange={(ev) => set('wa_alerts', { ...f.wa_alerts, [e.event]: ev.target.value })}><option value="">Off</option>
+            {(s.wa_templates ?? []).map((t: any) => <option key={t.id} value={t.id}>{t.name} ({t.language})</option>)}</select></Field>)}
+        {!(s.wa_templates ?? []).length && <p className="muted small">No approved templates on a connected number yet.</p>}</div>
+    </div>
+    {manage && <div><button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} disabled={busy} onClick={() => void save()}>Save payroll extras and alerts</button></div>}
   </div>;
 }
