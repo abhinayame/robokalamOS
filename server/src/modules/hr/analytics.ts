@@ -142,14 +142,18 @@ analyticsRouter.get('/performance', wrap(async (req, res) => {
   const tasks = await query(`SELECT user_id, COUNT(*) AS total, SUM(status = 'completed') AS done FROM hr_tasks WHERE org_id = $1 AND (DATE_FORMAT(created_at, '%Y-%m') = $2 OR DATE_FORMAT(completed_at, '%Y-%m') = $2) GROUP BY user_id`, [orgId, month]);
   const logs = await query(`SELECT user_id, SUM(minutes) AS m FROM hr_time_logs WHERE org_id = $1 AND DATE_FORMAT(work_date, '%Y-%m') = $2 GROUP BY user_id`, [orgId, month]);
   const tm = new Map(tasks.map((t: any) => [t.user_id, t])); const lm = new Map(logs.map((l: any) => [l.user_id, Number(l.m)]));
+  // Phase 57: the latest finished review, where there is one, is shown and ranks first
+  const revs = await query(`SELECT r.user_id, r.final_rating, c.name FROM hr_reviews r JOIN hr_review_cycles c ON c.id = r.cycle_id WHERE r.org_id = $1 AND r.status = 'done' ORDER BY c.period_to DESC`, [orgId]);
+  const rv = new Map<string, any>(); for (const r of revs) if (!rv.has(r.user_id)) rv.set(r.user_id, r);
   const rows = all.map(({ e, mv }) => {
     const due = mv.totals.working_days - mv.totals.upcoming - mv.totals.untracked; const att = pct(mv.totals.present + mv.totals.wfh + mv.totals.leave, due);   // approved leave is not held against anyone
     const t: any = tm.get(e.user_id); const total = Number(t?.total ?? 0); const done = Number(t?.done ?? 0); const tc = total ? pct(done, total) : null;
     return { user_id: e.user_id, full_name: e.full_name, department: e.department, designation: e.designation, attendance_rate: Math.min(att, 100), late: mv.totals.late,
       tasks: total, tasks_completed: done, task_completion: tc, hours_worked: Math.round(mv.totals.minutes / 6) / 10, hours_logged: Math.round((lm.get(e.user_id) ?? 0) / 6) / 10,
-      score: Math.round(Math.min(att, 100) * 0.6 + (tc ?? Math.min(att, 100)) * 0.4) };
-  }).sort((a, b) => b.score - a.score);
-  ok(res, { month, rule: 'Score = 60% attendance (approved leave counts as present) + 40% tasks completed. With no tasks, attendance alone is used. A guide only, not an appraisal.', rows });
+      score: Math.round(Math.min(att, 100) * 0.6 + (tc ?? Math.min(att, 100)) * 0.4),
+      review_rating: rv.get(e.user_id)?.final_rating ?? null, review_cycle: rv.get(e.user_id)?.name ?? null };
+  }).sort((a, b) => (b.review_rating ?? 0) - (a.review_rating ?? 0) || b.score - a.score);
+  ok(res, { month, rule: 'People with a finished review are ranked by their final review rating (1 to 5). The activity score is 60% attendance (approved leave counts as present) + 40% tasks completed; with no tasks, attendance alone. The activity score is a guide, not an appraisal.', rows });
 }));
 analyticsRouter.get('/workforce', wrap(async (req, res) => {
   const orgId = orgIdOf(req);

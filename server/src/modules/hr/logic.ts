@@ -1,12 +1,12 @@
 import { exec, query, queryOne, type Db } from '../../db/pool.js';
 import { badRequest } from '../../lib/errors.js';
-import { LEAVE_TYPES, addDays, allotmentOf, holidaySet, localHM, monthDays, toMin, weekOffs, weekday, workingDates, type HrSettings, type LeaveType } from './common.js';
+import { BALANCE_TYPES, addDays, allotmentOf, holidaySet, localHM, monthDays, toMin, weekOffs, weekday, workingDates, type HrSettings, type LeaveType } from './common.js';
 
 /** Phase 56: the rules shared by the employee's pages, HR's pages and payroll. */
 
 // ------------------------------------------------------------------ leave
 export async function ensureBalances(orgId: string, userId: string, year: number, s: HrSettings, db?: Db) {
-  for (const t of LEAVE_TYPES) if (t !== 'unpaid')
+  for (const t of BALANCE_TYPES)
     await exec(`INSERT IGNORE INTO hr_leave_balances (org_id, user_id, year, leave_type, allotted) VALUES ($1,$2,$3,$4,$5)`, [orgId, userId, year, t, allotmentOf(s, t)], db);
 }
 export async function balances(orgId: string, userId: string, year: number, s: HrSettings, db?: Db) {
@@ -14,8 +14,14 @@ export async function balances(orgId: string, userId: string, year: number, s: H
   const rows = await query(`SELECT leave_type, allotted, used FROM hr_leave_balances WHERE org_id = $1 AND user_id = $2 AND year = $3`, [orgId, userId, year], db);
   const pending = await query(`SELECT leave_type, COALESCE(SUM(days),0) AS d FROM hr_leaves WHERE org_id = $1 AND user_id = $2 AND status = 'pending' AND YEAR(from_date) = $3 GROUP BY leave_type`, [orgId, userId, year], db);
   const pend = new Map(pending.map((p: any) => [p.leave_type, Number(p.d)]));
-  return rows.map((r: any) => ({ leave_type: r.leave_type as LeaveType, allotted: Number(r.allotted), used: Number(r.used), pending: pend.get(r.leave_type) ?? 0,
+  const out = rows.map((r: any) => ({ leave_type: r.leave_type as LeaveType, allotted: Number(r.allotted), used: Number(r.used), pending: pend.get(r.leave_type) ?? 0,
     left: Math.max(Number(r.allotted) - Number(r.used), 0) }));
+  // comp-off: days earned by working on a holiday or week-off, until they expire
+  const co = await queryOne(`SELECT COALESCE(SUM(CASE WHEN status = 'available' AND expires_on >= CURDATE() THEN days END),0) AS left_d, COALESCE(SUM(CASE WHEN status = 'used' AND YEAR(worked_on) = $3 THEN days END),0) AS used_d
+     FROM hr_comp_offs WHERE org_id = $1 AND user_id = $2`, [orgId, userId, year], db);
+  const left = Number(co.left_d); const used = Number(co.used_d);
+  if (left || used || pend.get('comp_off')) out.push({ leave_type: 'comp_off', allotted: left + used, used, pending: pend.get('comp_off') ?? 0, left });
+  return out;
 }
 /** How many working days a leave takes for this employee (week-offs and holidays do not count). */
 export async function leaveDays(orgId: string, emp: { week_offs: string }, from: string, to: string, halfDay: boolean, db?: Db) {
@@ -97,3 +103,29 @@ export async function wallet(orgId: string, userId: string, month: string, s: Hr
   return { balance: Number(w.balance), allowance_left: Number(w.allowance_left), month: w.allowance_month as string };
 }
 export const nextDay = addDays;
+
+// ------------------------------------------------------------------ comp-off credits
+export async function compOffLeft(orgId: string, userId: string, db?: Db) {
+  return Number((await queryOne(`SELECT COALESCE(SUM(days),0) AS d FROM hr_comp_offs WHERE org_id = $1 AND user_id = $2 AND status = 'available' AND expires_on >= CURDATE()`, [orgId, userId], db)).d);
+}
+/** Use the oldest credits that have not expired for an approved comp-off leave (a credit is split when only part of it is needed). */
+export async function useCompOff(orgId: string, userId: string, leaveId: string, days: number, db: Db) {
+  const credits = await query(`SELECT id, days, worked_on, expires_on, request_id FROM hr_comp_offs WHERE org_id = $1 AND user_id = $2 AND status = 'available' AND expires_on >= CURDATE() ORDER BY expires_on, created_at FOR UPDATE`, [orgId, userId], db);
+  const left = credits.reduce((a: number, c: any) => a + Number(c.days), 0);
+  if (left < days) throw badRequest(`Only ${left} comp-off day(s) left.`);
+  let need = days;
+  for (const c of credits) {
+    if (need <= 0) break;
+    const d = Number(c.days);
+    if (d <= need) { await exec(`UPDATE hr_comp_offs SET status = 'used', leave_id = $2 WHERE id = $1`, [c.id, leaveId], db); need -= d; }
+    else {
+      await exec(`UPDATE hr_comp_offs SET days = $2 WHERE id = $1`, [c.id, d - need], db);
+      await exec(`INSERT INTO hr_comp_offs (id, org_id, user_id, request_id, worked_on, days, expires_on, status, leave_id) SELECT UUID(), org_id, user_id, request_id, worked_on, $2, expires_on, 'used', $3 FROM hr_comp_offs WHERE id = $1`, [c.id, need, leaveId], db);
+      need = 0;
+    }
+  }
+}
+/** Give comp-off credits back when an approved comp-off leave is cancelled. */
+export async function returnCompOff(leaveId: string, db: Db) {
+  await exec(`UPDATE hr_comp_offs SET status = 'available', leave_id = NULL WHERE leave_id = $1`, [leaveId], db);
+}

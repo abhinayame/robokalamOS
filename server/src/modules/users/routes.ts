@@ -88,14 +88,15 @@ async function listStaff(req: Request, onlyRole?: string) {
   return { rows, meta: { page: q.page, page_size: q.page_size, total } };
 }
 
-async function createStaff(req: Request, forceRole?: z.infer<typeof roleGrant>) {
+/** Exported for Phase 57 hiring: an accepted candidate becomes a staff login through this same path (same checks, seats and audit). */
+export async function createStaff(req: Request, forceRole?: z.infer<typeof roleGrant>, input: unknown = req.body) {
   const body = parse(z.object({
     full_name: z.string().trim().min(2).max(120),
     email: z.string().trim().toLowerCase().email(),
     mobile: z.string().optional(),
     password: z.string().optional(),
     roles: z.array(roleGrant).min(1).max(5).optional(),
-  }), req.body);
+  }), input);
   const grants = forceRole ? [forceRole] : body.roles;
   if (!grants) throw badRequest('Choose at least one role.');
   assertCanGrant(req, grants);

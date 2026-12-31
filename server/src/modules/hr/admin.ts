@@ -8,8 +8,10 @@ import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { toPaise } from '../fees/money.js';
-import { DOC_TYPES, LEAVE_LABEL, LEAVE_TYPES, act, addDays, employeeOf, settingsOf, tell, today, tzOf, type LeaveType } from './common.js';
-import { balances, ensureBalances, monthView } from './logic.js';
+import { BALANCE_TYPES, BANK_COLUMNS, DOC_TYPES, LEAVE_LABEL, WA_EVENTS, WA_EVENT_VALUES, act, addDays, employeeOf, settingsOf, tell, today, tzOf, type LeaveType } from './common.js';
+import { balances, ensureBalances, monthView, returnCompOff, useCompOff } from './logic.js';
+import { hrAlert } from './alerts.js';
+import { startChecklist } from './people.js';
 import { docsOf, shapeEmployee, storeHrFile, uploadMeta } from './self.js';
 
 /**
@@ -74,13 +76,13 @@ const empBody = z.object({
   shift_name: z.string().trim().min(1).max(40).default('General'), shift_start: time.default('09:00'), shift_end: time.default('18:00'), grace_minutes: z.coerce.number().int().min(0).max(180).default(15),
   week_offs: z.array(z.coerce.number().int().min(0).max(6)).max(6).default([0, 6]),
 });
-async function nextCode(orgId: string) {
+export async function nextCode(orgId: string) {
   const year = (await today(orgId)).slice(0, 4);
   const r = await queryOne(`SELECT COUNT(*) AS n FROM hr_employees WHERE org_id = $1`, [orgId]);
   for (let i = Number(r.n) + 1; ; i++) { const code = `EMP-${year}-${String(i).padStart(3, '0')}`; if (!(await queryOne(`SELECT 1 AS x FROM hr_employees WHERE org_id = $1 AND employee_code = $2`, [orgId, code]))) return code; }
 }
 hrRouter.post('/employees', manage, wrap(async (req, res) => {
-  const b = parse(empBody.extend({ user_id: uuid }), req.body); const orgId = orgIdOf(req);
+  const b = parse(empBody.extend({ user_id: uuid, start_onboarding: z.boolean().optional() }), req.body); const orgId = orgIdOf(req);
   const u = await queryOne(`SELECT id, full_name, mobile FROM users WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [b.user_id, orgId]);
   if (!u) throw notFound('Staff login (add the person in Settings → Staff & Roles first)');
   if (await queryOne(`SELECT 1 AS x FROM hr_employees WHERE org_id = $1 AND user_id = $2`, [orgId, b.user_id])) throw conflict('This person is already an employee in HRMS SJ.', 'EXISTS');
@@ -96,7 +98,8 @@ hrRouter.post('/employees', manage, wrap(async (req, res) => {
   await act(orgId, b.user_id, uid(req), 'employee_added', `Added to HRMS SJ as ${code}${b.designation ? `, ${b.designation}` : ''}`);
   await audit({ orgId, actor: req.user, action: 'hr.employee_added', entityType: 'hr_employee', entityId: id, next: { user_id: b.user_id, code }, req });
   await tell(orgId, [b.user_id], 'Welcome to HRMS SJ', `Your employee ID is ${code}. Check in, apply for leave and see payslips under HRMS SJ.`, '/hrms/me');
-  ok(res, { id, employee_code: code }, undefined, 201);
+  const steps = b.start_onboarding === false ? 0 : await startChecklist(orgId, b.user_id, 'onboarding', b.join_date ?? await today(orgId), uid(req)).catch(() => 0);
+  ok(res, { id, employee_code: code, onboarding_steps: steps }, undefined, 201);
 }));
 hrRouter.get('/employees/:userId', read, wrap(async (req, res) => {
   const orgId = orgIdOf(req); const e = await queryOne(`${LIST_SQL} WHERE e.org_id = $1 AND e.user_id = $2`, [orgId, parse(uuid, req.params.userId)]); if (!e) throw notFound('Employee');
@@ -133,6 +136,7 @@ hrRouter.post('/employees/:userId/exit', manage, wrap(async (req, res) => {
   const b = parse(z.object({ exit_date: date, note: z.string().trim().max(300).nullish() }), req.body); const orgId = orgIdOf(req); const e = await employeeOf(orgId, parse(uuid, req.params.userId));
   await exec(`UPDATE hr_employees SET status = 'exited', exit_date = $3 WHERE org_id = $1 AND user_id = $2`, [orgId, e.user_id, b.exit_date]);
   await act(orgId, e.user_id, uid(req), 'employee_exited', `Last working day ${b.exit_date}${b.note ? `: ${b.note}` : ''}`);
+  await startChecklist(orgId, e.user_id, 'exit', b.exit_date, uid(req)).catch(() => 0);
   await audit({ orgId, actor: req.user, action: 'hr.employee_exited', entityType: 'hr_employee', entityId: e.id, next: b, req });
   ok(res, { saved: true });
 }));
@@ -142,7 +146,7 @@ hrRouter.post('/employees/:userId/rejoin', manage, wrap(async (req, res) => {
   await act(orgId, e.user_id, uid(req), 'employee_rejoined', null); ok(res, { saved: true });
 }));
 hrRouter.put('/employees/:userId/leave-balance', manage, wrap(async (req, res) => {
-  const b = parse(z.object({ year: z.coerce.number().int().min(2000).max(2100), leave_type: z.enum(LEAVE_TYPES).refine((t) => t !== 'unpaid', 'Unpaid leave has no balance.'), allotted: z.coerce.number().min(0).max(366) }), req.body);
+  const b = parse(z.object({ year: z.coerce.number().int().min(2000).max(2100), leave_type: z.enum(BALANCE_TYPES), allotted: z.coerce.number().min(0).max(366) }), req.body);
   const orgId = orgIdOf(req); const e = await employeeOf(orgId, parse(uuid, req.params.userId));
   await ensureBalances(orgId, e.user_id, b.year, await settingsOf(orgId));
   await exec(`UPDATE hr_leave_balances SET allotted = $5 WHERE org_id = $1 AND user_id = $2 AND year = $3 AND leave_type = $4`, [orgId, e.user_id, b.year, b.leave_type, b.allotted]);
@@ -170,6 +174,9 @@ hrRouter.get('/attendance/daily', read, wrap(async (req, res) => {
   const emps = await query(`SELECT e.*, u.full_name, u.email FROM hr_employees e JOIN users u ON u.id = e.user_id WHERE ${w} ORDER BY e.department, u.full_name`, p.values);
   const rows: any[] = [];
   for (const e of emps) { const mv = await monthView(orgId, e, d.slice(0, 7), tz, d); const day = mv.days.find((x) => x.date === d)!; rows.push({ user_id: e.user_id, full_name: e.full_name, employee_code: e.employee_code, department: e.department, ...day }); }
+  // where they checked in (work locations, attendance machine) and any location warning
+  const where = await query(`SELECT a.user_id, a.source, a.note, a.distance_m, l.name AS location_name FROM hr_attendance a LEFT JOIN hr_locations l ON l.id = a.location_id WHERE a.org_id = $1 AND a.work_date = $2 AND a.kind = 'office' ORDER BY a.check_in_at`, [orgId, d]);
+  for (const r of rows) { const w0 = where.find((x: any) => x.user_id === r.user_id); r.place = w0 ? { location: w0.location_name, source: w0.source, warning: w0.source === 'self' && w0.note && /^(Outside|Location not shared)/.test(w0.note) ? w0.note : null } : null; }
   const c = (s: string) => rows.filter((r) => r.status === s).length;
   ok(res, { date: d, summary: { total: rows.length, present: c('present'), wfh: c('wfh'), leave: c('leave') + c('half_leave'), absent: c('absent'), late: rows.filter((r) => r.late).length }, rows });
 }));
@@ -207,7 +214,7 @@ hrRouter.get('/approvals', read, wrap(async (req, res) => {
     leaves: await query(`SELECT l.id, l.user_id, u.full_name, e.employee_code, e.department, l.leave_type, DATE_FORMAT(l.from_date, '%Y-%m-%d') AS from_date, DATE_FORMAT(l.to_date, '%Y-%m-%d') AS to_date, l.half_day, l.days, l.reason, l.status, l.decision_note, l.created_at, x.full_name AS decided_by_name
       FROM hr_leaves l JOIN users u ON u.id = l.user_id LEFT JOIN hr_employees e ON e.org_id = l.org_id AND e.user_id = l.user_id LEFT JOIN users x ON x.id = l.decided_by
       WHERE l.org_id = $1 AND ${open ? `l.status = 'pending'` : `l.status <> 'pending'`} ORDER BY ${open ? 'l.from_date' : 'l.decided_at DESC'} LIMIT 200`, [orgId]),
-    requests: await query(`SELECT r.id, r.user_id, u.full_name, e.employee_code, r.kind, DATE_FORMAT(r.work_date, '%Y-%m-%d') AS work_date, TIME_FORMAT(r.check_in, '%H:%i') AS check_in, TIME_FORMAT(r.check_out, '%H:%i') AS check_out, r.reason, r.status, r.decision_note, r.created_at, x.full_name AS decided_by_name
+    requests: await query(`SELECT r.id, r.user_id, u.full_name, e.employee_code, r.kind, DATE_FORMAT(r.work_date, '%Y-%m-%d') AS work_date, TIME_FORMAT(r.check_in, '%H:%i') AS check_in, TIME_FORMAT(r.check_out, '%H:%i') AS check_out, r.minutes, r.days, r.reason, r.status, r.decision_note, r.created_at, x.full_name AS decided_by_name
       FROM hr_requests r JOIN users u ON u.id = r.user_id LEFT JOIN hr_employees e ON e.org_id = r.org_id AND e.user_id = r.user_id LEFT JOIN users x ON x.id = r.decided_by
       WHERE r.org_id = $1 AND ${open ? `r.status = 'pending'` : `r.status <> 'pending'`} ORDER BY ${open ? 'r.work_date' : 'r.decided_at DESC'} LIMIT 200`, [orgId]),
     documents: await query(`SELECT r.id, r.user_id, u.full_name, e.employee_code, r.doc_type, r.reason, r.status, r.decision_note, r.created_at, r.file_id, f.original_name AS file_name, x.full_name AS decided_by_name
@@ -215,6 +222,7 @@ hrRouter.get('/approvals', read, wrap(async (req, res) => {
       WHERE r.org_id = $1 AND ${open ? `r.status IN ('pending','approved')` : `r.status IN ('issued','rejected')`} ORDER BY r.created_at ${open ? '' : 'DESC'} LIMIT 200`, [orgId]),
   });
 }));
+const REQ_LABEL: Record<string, string> = { wfh: 'WFH', regularization: 'Attendance correction', comp_off: 'Comp-off', overtime: 'Overtime' };
 const decision = z.object({ decision: z.enum(['approved', 'rejected']), note: z.string().trim().max(300).nullish() });
 hrRouter.post('/leaves/:id/decide', manage, wrap(async (req, res) => {
   const b = parse(decision, req.body); const orgId = orgIdOf(req); let leave: any;
@@ -222,7 +230,8 @@ hrRouter.post('/leaves/:id/decide', manage, wrap(async (req, res) => {
     leave = await queryOne(`SELECT * FROM hr_leaves WHERE id = $1 AND org_id = $2 FOR UPDATE`, [parse(uuid, req.params.id), orgId], db);
     if (!leave) throw notFound('Leave'); if (leave.status !== 'pending') throw conflict('This leave was already decided.', 'DECIDED');
     const year = Number(String(leave.from_date instanceof Date ? leave.from_date.toISOString() : leave.from_date).slice(0, 4));
-    if (b.decision === 'approved' && leave.leave_type !== 'unpaid') {
+    if (b.decision === 'approved' && leave.leave_type === 'comp_off') await useCompOff(orgId, leave.user_id, leave.id, Number(leave.days), db);
+    else if (b.decision === 'approved' && leave.leave_type !== 'unpaid') {
       const s = await settingsOf(orgId, db); await ensureBalances(orgId, leave.user_id, year, s, db);
       const bal = await queryOne(`SELECT allotted, used FROM hr_leave_balances WHERE org_id = $1 AND user_id = $2 AND year = $3 AND leave_type = $4 FOR UPDATE`, [orgId, leave.user_id, year, leave.leave_type], db);
       if (Number(bal.allotted) - Number(bal.used) < Number(leave.days)) throw conflict(`Only ${Number(bal.allotted) - Number(bal.used)} day(s) of ${LEAVE_LABEL[leave.leave_type as LeaveType].toLowerCase()} left. Reject it, or raise the balance first.`, 'NO_BALANCE');
@@ -232,6 +241,9 @@ hrRouter.post('/leaves/:id/decide', manage, wrap(async (req, res) => {
     await act(orgId, leave.user_id, uid(req), `leave_${b.decision}`, `${LEAVE_LABEL[leave.leave_type as LeaveType]} (${Number(leave.days)} day(s))${b.note ? `: ${b.note}` : ''}`, db);
   });
   await tell(orgId, [leave.user_id], `Your leave was ${b.decision}`, `${LEAVE_LABEL[leave.leave_type as LeaveType]}, ${Number(leave.days)} day(s)${b.note ? `. ${b.note}` : ''}`, '/hrms/me/leave');
+  const fd = (v: any) => String(v instanceof Date ? v.toISOString() : v).slice(0, 10);
+  void hrAlert(orgId, leave.user_id, 'leave_decided', [(await queryOne(`SELECT full_name FROM users WHERE id = $1`, [leave.user_id]))?.full_name ?? '',
+    `${LEAVE_LABEL[leave.leave_type as LeaveType]} ${fd(leave.from_date)}${fd(leave.to_date) !== fd(leave.from_date) ? ` to ${fd(leave.to_date)}` : ''}`, b.decision]);
   ok(res, { saved: true });
 }));
 /** HR cancels an approved leave (e.g. the employee came in after all); the days go back. */
@@ -241,7 +253,8 @@ hrRouter.post('/leaves/:id/revoke', manage, wrap(async (req, res) => {
     leave = await queryOne(`SELECT * FROM hr_leaves WHERE id = $1 AND org_id = $2 FOR UPDATE`, [parse(uuid, req.params.id), orgId], db);
     if (!leave || leave.status !== 'approved') throw notFound('Approved leave');
     const year = Number(String(leave.from_date instanceof Date ? leave.from_date.toISOString() : leave.from_date).slice(0, 4));
-    if (leave.leave_type !== 'unpaid') await exec(`UPDATE hr_leave_balances SET used = GREATEST(used - $5, 0) WHERE org_id = $1 AND user_id = $2 AND year = $3 AND leave_type = $4`, [orgId, leave.user_id, year, leave.leave_type, leave.days], db);
+    if (leave.leave_type === 'comp_off') await returnCompOff(leave.id, db);
+    else if (leave.leave_type !== 'unpaid') await exec(`UPDATE hr_leave_balances SET used = GREATEST(used - $5, 0) WHERE org_id = $1 AND user_id = $2 AND year = $3 AND leave_type = $4`, [orgId, leave.user_id, year, leave.leave_type, leave.days], db);
     await exec(`UPDATE hr_leaves SET status = 'cancelled', decision_note = CONCAT(COALESCE(decision_note, ''), ' (cancelled by HR)') WHERE id = $1`, [leave.id], db);
     await act(orgId, leave.user_id, uid(req), 'leave_cancelled_by_hr', LEAVE_LABEL[leave.leave_type as LeaveType], db);
   });
@@ -262,9 +275,13 @@ hrRouter.post('/requests/:id/decide', manage, wrap(async (req, res) => {
       await exec(`INSERT INTO hr_attendance (id, org_id, user_id, work_date, kind, check_in_at, check_out_at, minutes, source, note) VALUES ($1,$2,$3,$4,'office',$5,$6,$7,'regularized',$8)`,
         [newId(), orgId, r.user_id, r.d, inAt, outAt, Math.round((outAt.getTime() - inAt.getTime()) / 60000), String(r.reason).slice(0, 300)], db);
     }
-    await act(orgId, r.user_id, uid(req), `${r.kind}_${b.decision}`, `${r.kind === 'wfh' ? 'WFH' : 'Correction'} for ${r.d}${b.note ? `: ${b.note}` : ''}`, db);
+    if (b.decision === 'approved' && r.kind === 'comp_off') {
+      const s = await settingsOf(orgId, db);
+      await exec(`INSERT INTO hr_comp_offs (id, org_id, user_id, request_id, worked_on, days, expires_on) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [newId(), orgId, r.user_id, r.id, r.d, Number(r.days), addDays(r.d, s.comp_off_expiry_days)], db);
+    }
+    await act(orgId, r.user_id, uid(req), `${r.kind}_${b.decision}`, `${REQ_LABEL[r.kind] ?? r.kind} for ${r.d}${r.kind === 'overtime' ? ` (${Math.floor(r.minutes / 60)}h ${r.minutes % 60}m)` : r.kind === 'comp_off' ? ` (${Number(r.days)} day)` : ''}${b.note ? `: ${b.note}` : ''}`, db);
   });
-  await tell(orgId, [r.user_id], `Your ${r.kind === 'wfh' ? 'WFH request' : 'attendance correction'} was ${b.decision}`, `${r.d}${b.note ? `. ${b.note}` : ''}`, '/hrms/me/attendance');
+  await tell(orgId, [r.user_id], `Your ${(REQ_LABEL[r.kind] ?? r.kind).toLowerCase()} request was ${b.decision}`, `${r.d}${b.note ? `. ${b.note}` : ''}`, r.kind === 'comp_off' ? '/hrms/me/leave' : '/hrms/me/attendance');
   ok(res, { saved: true });
 }));
 hrRouter.post('/doc-requests/:id/decide', manage, wrap(async (req, res) => {
@@ -309,6 +326,7 @@ hrRouter.post('/tasks', manage, wrap(async (req, res) => {
     await act(orgId, u, uid(req), 'task_assigned', `${b.title}${b.due_date ? ` (due ${b.due_date})` : ''}`);
   }
   await tell(orgId, ids, `New task: ${b.title}`, b.due_date ? `Due ${b.due_date}` : null, '/hrms/me/tasks');
+  for (const u of ids) void hrAlert(orgId, u, 'task_assigned', [(await queryOne(`SELECT full_name FROM users WHERE id = $1`, [u]))?.full_name ?? '', b.title, b.due_date ?? 'no due date']);
   ok(res, { created: ids.length }, undefined, 201);
 }));
 hrRouter.patch('/tasks/:id', manage, wrap(async (req, res) => {
@@ -368,7 +386,39 @@ hrRouter.put('/shifts', manage, wrap(async (req, res) => {
 // ------------------------------------------------------------------ settings and activity
 hrRouter.get('/settings', read, wrap(async (req, res) => {
   const s = await settingsOf(orgIdOf(req));
-  ok(res, { ...s, pf_wage_cap: s.pf_wage_cap_paise == null ? null : s.pf_wage_cap_paise / 100, tds_rebate_upto: s.tds_rebate_upto_paise / 100, tds_standard_deduction: s.tds_standard_deduction_paise / 100 });
+  ok(res, { ...s, pf_wage_cap: s.pf_wage_cap_paise == null ? null : s.pf_wage_cap_paise / 100, tds_rebate_upto: s.tds_rebate_upto_paise / 100, tds_standard_deduction: s.tds_standard_deduction_paise / 100,
+    pt_february_amount: s.pt_february_amount_paise == null ? null : s.pt_february_amount_paise / 100, esi_wage_limit: s.esi_wage_limit_paise / 100,
+    wa_events: WA_EVENTS.map((e) => ({ event: e, values: WA_EVENT_VALUES[e], template_id: s.wa_alerts[e] ?? null })), bank_columns: BANK_COLUMNS,
+    wa_templates: await query(`SELECT id, name, language, variable_names FROM whatsapp_templates WHERE org_id = $1 AND status = 'active' AND (meta_status IS NULL OR meta_status = 'APPROVED') AND connection_id IS NOT NULL ORDER BY name`, [orgIdOf(req)]).catch(() => []) });
+}));
+/** Phase 57: payroll extras (professional tax, ESI, overtime, comp-off, encashment, bank file), payslip e-mails and WhatsApp alerts. */
+hrRouter.put('/settings/extra', manage, wrap(async (req, res) => {
+  const b = parse(z.object({
+    pt_enabled: z.boolean(), pt_slabs: z.array(z.object({ upto: z.coerce.number().positive().nullable(), amount: z.coerce.number().min(0).max(100000) })).max(15), pt_february_amount: z.coerce.number().min(0).max(100000).nullable(),
+    esi_enabled: z.boolean(), esi_employee_percent: z.coerce.number().min(0).max(10), esi_employer_percent: z.coerce.number().min(0).max(20), esi_wage_limit: z.coerce.number().min(0).max(10_000_000),
+    bank_file_columns: z.array(z.enum(BANK_COLUMNS)).min(1).max(8), encash_divisor: z.coerce.number().int().min(1).max(31), comp_off_expiry_days: z.coerce.number().int().min(1).max(730),
+    ot_enabled: z.boolean(), ot_multiplier: z.coerce.number().min(0.5).max(5), payslip_email: z.boolean(),
+    wa_alerts: z.object(Object.fromEntries(WA_EVENTS.map((e) => [e, uuid.nullish()])) as Record<string, z.ZodType<string | null | undefined>>),
+  }), req.body);
+  if (b.pt_enabled && !b.pt_slabs.length) throw badRequest('Add your state\'s professional tax slabs, or switch professional tax off.');
+  if (b.pt_slabs.length && b.pt_slabs.filter((x) => x.upto == null).length !== 1) throw badRequest('Exactly one professional tax slab must have no upper limit.');
+  const orgId = orgIdOf(req); const alerts: Record<string, string> = {};
+  for (const ev of WA_EVENTS) {
+    const id = (b.wa_alerts as any)[ev]; if (!id) continue;
+    const t = await queryOne(`SELECT name, status, meta_status, connection_id, variable_names FROM whatsapp_templates WHERE id = $1 AND org_id = $2`, [id, orgId]);
+    if (!t) throw notFound('WhatsApp template');
+    if (t.status !== 'active' || (t.meta_status && t.meta_status !== 'APPROVED') || !t.connection_id) throw badRequest(`"${t.name}" is not an approved template on a connected number.`);
+    const n = (typeof t.variable_names === 'string' ? JSON.parse(t.variable_names || '[]') : t.variable_names ?? []).length;
+    if (n !== WA_EVENT_VALUES[ev].length) throw badRequest(`"${t.name}" has ${n} variable(s); the ${ev.replace(/_/g, ' ')} alert fills ${WA_EVENT_VALUES[ev].length}: ${WA_EVENT_VALUES[ev].join(', ')}.`);
+    alerts[ev] = id;
+  }
+  const prev = await settingsOf(orgId);
+  await exec(`UPDATE hr_settings SET pt_enabled = $2, pt_slabs = $3, pt_february_amount_paise = $4, esi_enabled = $5, esi_employee_percent = $6, esi_employer_percent = $7, esi_wage_limit_paise = $8, bank_file_columns = $9,
+      encash_divisor = $10, comp_off_expiry_days = $11, ot_enabled = $12, ot_multiplier = $13, payslip_email = $14, wa_alerts = $15 WHERE org_id = $1`,
+    [orgId, b.pt_enabled, JSON.stringify(b.pt_slabs), b.pt_february_amount == null ? null : toPaise(b.pt_february_amount), b.esi_enabled, b.esi_employee_percent, b.esi_employer_percent, toPaise(b.esi_wage_limit),
+      JSON.stringify(b.bank_file_columns), b.encash_divisor, b.comp_off_expiry_days, b.ot_enabled, b.ot_multiplier, b.payslip_email, JSON.stringify(alerts)]);
+  await audit({ orgId, actor: req.user, action: 'hr.settings_changed', entityType: 'hr_settings', entityId: orgId, previous: { pt_enabled: prev.pt_enabled, esi_enabled: prev.esi_enabled, ot_enabled: prev.ot_enabled }, next: b, req });
+  ok(res, { saved: true });
 }));
 hrRouter.put('/settings', manage, wrap(async (req, res) => {
   const list = z.array(z.string().trim().min(1).max(80)).max(100);
