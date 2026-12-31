@@ -44,7 +44,12 @@ export async function monthView(orgId: string, emp: any, month: string, tz: stri
     [orgId, emp.user_id, from, to], db);
   const hols = new Map((await query(`SELECT DATE_FORMAT(holiday_on, '%Y-%m-%d') AS d, name, kind FROM hr_holidays WHERE org_id = $1 AND holiday_on BETWEEN $2 AND $3`, [orgId, from, to], db))
     .filter((h: any) => h.kind !== 'optional').map((h: any) => [h.d, h.name]));
-  const offs = weekOffs(emp.week_offs); const shiftStart = toMin(String(emp.shift_start).slice(0, 5)); const grace = Number(emp.grace_minutes ?? 0);
+  const weekly = weekOffs(emp.week_offs); const defStart = toMin(String(emp.shift_start).slice(0, 5)); const defGrace = Number(emp.grace_minutes ?? 0);
+  // Phase 59: a roster entry for the day wins over the person's usual shift and week-offs (no shift on the roster = day off)
+  const roster = new Map((await query(`SELECT DATE_FORMAT(r.work_date, '%Y-%m-%d') AS d, r.shift_id, TIME_FORMAT(s.start_time, '%H:%i') AS st, s.grace_minutes FROM hr_roster r LEFT JOIN hr_shifts s ON s.id = r.shift_id
+     WHERE r.org_id = $1 AND r.user_id = $2 AND r.work_date BETWEEN $3 AND $4`, [orgId, emp.user_id, from, to], db)).map((r: any) => [r.d, r]));
+  const offs = { has: (wd: number, d?: string) => { const r = d ? roster.get(d) : undefined; return r ? !r.shift_id : weekly.has(wd); } };
+  const startOf = (d: string) => { const r = roster.get(d); return r?.shift_id && r.st ? { start: toMin(r.st), grace: Number(r.grace_minutes ?? 0) } : { start: defStart, grace: defGrace }; };
   const joined = emp.join_date ? String(emp.join_date instanceof Date ? emp.join_date.toISOString().slice(0, 10) : emp.join_date).slice(0, 10) : null;
   // Days before the person was added to HRMS SJ have no check-ins to go by: they are shown as "before HRMS" and never counted as absent.
   const trackedFrom = emp.created_at ? new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(emp.created_at)) : null;
@@ -59,15 +64,15 @@ export async function monthView(orgId: string, emp: any, month: string, tz: stri
       const office = ss.find((s: any) => s.kind === 'office');
       v.status = office ? 'present' : 'wfh';
       const firstOffice = office ? localHM(office.check_in_at, tz) : null;
-      v.late = !!firstOffice && toMin(firstOffice) > shiftStart + grace && !hols.has(d) && !offs.has(weekday(d));
+      const sh = startOf(d); v.late = !!firstOffice && toMin(firstOffice) > sh.start + sh.grace && !hols.has(d) && !offs.has(weekday(d), d);
     } else if (lv) v.status = lv.half_day ? 'half_leave' : 'leave';
     else if (hols.has(d)) v.status = 'holiday';
-    else if (offs.has(weekday(d))) v.status = 'weekoff';
+    else if (offs.has(weekday(d), d)) v.status = 'weekoff';
     else if (d > todayYmd || (joined && d < joined)) v.status = 'upcoming';
     else if (trackedFrom && d < trackedFrom) v.status = 'untracked';
     out.push(v);
   }
-  const working = out.filter((x) => !hols.has(x.date) && !offs.has(weekday(x.date)) && !(joined && x.date < joined));
+  const working = out.filter((x) => !hols.has(x.date) && !offs.has(weekday(x.date), x.date) && !(joined && x.date < joined));
   const totals = {
     working_days: working.length,
     present: out.filter((x) => x.status === 'present').length, wfh: out.filter((x) => x.status === 'wfh').length,

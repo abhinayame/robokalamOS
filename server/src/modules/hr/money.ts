@@ -36,7 +36,7 @@ const rs = (p: unknown) => Number(p ?? 0) / 100;
 const ymdOf = (v: unknown) => (v ? String(v instanceof Date ? v.toISOString() : v).slice(0, 10) : null);
 
 // ------------------------------------------------------------------ 5. expense claims
-export const CLAIM_CATS = ['travel', 'kits', 'food', 'phone', 'stationery', 'other'] as const;
+export const CLAIM_CATS = ['travel', 'kits', 'food', 'phone', 'stationery', 'fuel', 'toll', 'other'] as const;
 const EXPENSE_CAT: Record<string, string> = { travel: 'travel', kits: 'kits', food: 'other', phone: 'utilities', stationery: 'other', other: 'other' };
 const shapeClaim = (c: any) => ({ id: c.id, user_id: c.user_id, full_name: c.full_name, category: c.category, amount: rs(c.amount_paise), spent_on: ymdOf(c.spent_on), description: c.description, receipt_file_id: c.receipt_file_id,
   status: c.status, decision_note: c.decision_note, decided_at: c.decided_at, decided_by_name: c.decided_by_name ?? null, pay_month: c.pay_month ?? null, created_at: c.created_at });
@@ -150,6 +150,7 @@ export async function payslipPdf(slip: Awaited<ReturnType<typeof payslipOf>>) {
   const earn: [string, number][] = [['Basic', slip.earnings.basic], ['House rent allowance', slip.earnings.hra], ['Other allowances', slip.earnings.allowances]];
   if (slip.earnings.overtime) earn.push(['Overtime', slip.earnings.overtime]);
   if (slip.earnings.reimbursement) earn.push(['Expense claims paid back', slip.earnings.reimbursement]);
+  if (slip.earnings.bonus) earn.push(['Bonus and incentives', slip.earnings.bonus]);
   const ded: [string, number][] = [['Loss of pay', slip.deductions.loss_of_pay], ['Provident fund', slip.deductions.pf], ['Professional tax', slip.deductions.pt], ['ESI', slip.deductions.esi],
     ['Income tax (TDS, estimate)', slip.deductions.tds], ['Advance recovery', slip.deductions.advance], ['Other', slip.deductions.other]].filter(([k, v]) => v || ['Loss of pay', 'Provident fund', 'Income tax (TDS, estimate)'].includes(k as string)) as [string, number][];
   const y1 = table('Earnings', earn, 48, top); const y2 = table('Deductions', ded, 310, top);

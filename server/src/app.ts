@@ -80,6 +80,7 @@ import { payrollRuns } from './modules/ops/payroll.js';
 import { partnerOps } from './modules/ops/partners.js';
 import { partnerBilling } from './modules/ops/partnerbilling.js';
 import { schoolPipeline, publicSign } from './modules/ops/schoolpipeline.js';
+import ownerRoutes from './modules/owner/routes.js';
 import { expenses } from './modules/ops/expenses.js';
 import { accounts } from './modules/ops/accounts.js';
 import botRoutes from './modules/bots/routes.js';
@@ -204,6 +205,7 @@ export function createApp() {
   app.use('/api/selection', selectionRoutes);
   app.use('/api/bulk', bulkRoutes);
   app.use('/api/dashboard', dashboardRoutes);
+  app.use('/api/owner', ownerRoutes);                  // Phase 59: the owner's phone page (today's numbers)
   app.use('/api/classrooms', assessmentRouter);       // before classroomRoutes: its catch-all '/' mount must not shadow these
   app.use('/api/classrooms', sessionsRouter);
   app.use('/api/classrooms', classLogRouter);         // Phase 46: what was taught in each class

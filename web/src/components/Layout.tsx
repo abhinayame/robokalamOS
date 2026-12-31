@@ -22,7 +22,7 @@ const HUE: Record<string, string> = {
 };
 const STAFF = ['super_admin', 'owner', 'org_admin', 'branch_admin', 'counsellor', 'accountant', 'teacher', 'marketing_manager', 'sales_manager', 'support_manager', 'agent', 'analyst', 'developer', 'hr_manager'];
 const GROUPS: Group[] = [
-  { label: 'Overview', items: [{ to: '/', label: 'Dashboard', icon: '▦', end: true }] },
+  { label: 'Overview', items: [{ to: '/', label: 'Dashboard', icon: '▦', end: true }, { to: '/owner', label: 'Today (phone view)', icon: '📱', perm: 'dashboard:view|fee:read|crm:read|hr:read' }] },
   { label: 'Learners', items: [
     { to: '/learners', label: 'All Learners', icon: '👥', perm: 'learner:read' },
     { to: '/school-grades', label: 'School grades', icon: '🎒', perm: 'learner:read' },
@@ -40,7 +40,7 @@ const GROUPS: Group[] = [
   { label: 'Classroom', items: [{ to: '/messages', label: 'Messages', icon: '💬', perm: 'chat:use' }, { to: '/classroom', label: 'Classroom', icon: '🏫', perm: 'classroom:read' }, { to: '/assignments', label: 'Assignments', icon: '📝', roles: ['learner', 'parent'] }, { to: '/portal', label: 'Family portal', icon: '👨‍👩‍👧', roles: ['parent'] }, { to: '/achievements', label: 'Achievements', icon: '🏅', roles: ['learner', 'parent'] }, { to: '/gamification', label: 'Gamification', icon: '🏅', perm: 'gamification:award' }, { to: '/progress', label: 'Progress reports', icon: '📊', perm: 'classroom:manage' }, { to: '/highlights', label: 'Weekly highlights', icon: '✨', perm: 'classroom:manage' }, { to: '/portfolio/review', label: 'Portfolio review', icon: '🖼️', perm: 'portfolio:review' }] },
   { label: 'My learning', items: [{ to: '/learn', label: 'My courses', icon: '📚', roles: ['learner', 'teacher', 'counsellor', 'accountant', 'org_admin', 'branch_admin', 'super_admin'] }, { to: '/catalog', label: 'Course catalog', icon: '🔎', perm: 'lms:learn' }, { to: '/timetable', label: 'Timetable', icon: '🗓️' }, { to: '/classes', label: 'My Classes', icon: '📅', roles: ['learner', 'parent'] }, { to: '/my-certificates', label: 'My certificates', icon: '🎓', roles: ['learner', 'parent'] }, { to: '/my-report', label: 'Progress report', icon: '📊', roles: ['learner', 'parent'] }, { to: '/my-portfolio', label: 'My projects', icon: '🤖', roles: ['learner', 'parent'] }] },
   { label: 'Certificates', items: [{ to: '/question-bank', label: 'Question bank', icon: '❓', perm: 'qbank:manage' }, { to: '/courses', label: 'Courses (LMS)', icon: '📚', perm: 'lms:read' }, { to: '/certificates', label: 'Certificates', icon: '🎓', perm: 'cert:read' }] },
-  { label: 'Finance', items: [{ to: '/fees', label: 'Fees', icon: '💰', perm: 'fee:read' }, { to: '/my-fees', label: 'My fees', icon: '🧾', roles: ['learner', 'parent'] }, { to: '/expenses', label: 'Expenses & profit', icon: '🧮', perm: 'ops:read' }, { to: '/franchise', label: 'Franchise centres', icon: '🏬', perm: 'ops:read' }] },
+  { label: 'Finance', items: [{ to: '/fees', label: 'Fees', icon: '💰', perm: 'fee:read' }, { to: '/my-fees', label: 'My fees', icon: '🧾', roles: ['learner', 'parent'] }, { to: '/expenses', label: 'Expenses & profit', icon: '🧮', perm: 'ops:read' }, { to: '/branch-compare', label: 'Branch comparison', icon: '🏢', perm: 'ops:read' }, { to: '/franchise', label: 'Franchise centres', icon: '🏬', perm: 'ops:read' }] },
   { label: 'CRM', items: [{ to: '/crm', label: 'Leads', icon: '🎯', perm: 'crm:read', end: true }, { to: '/crm/follow-ups', label: 'Follow-ups', icon: '🔁', perm: 'crm:read' }, { to: '/demo', label: 'Demo classes', icon: '🎈', perm: 'crm:read', end: true }, { to: '/demo/keep', label: 'Keep families', icon: '🔁', perm: 'crm:read' }, { to: '/schools-pipeline', label: 'School pipeline', icon: '🏫', perm: 'crm:read' }, { to: '/growth/pages', label: 'Landing pages', icon: '🌐', perm: 'crm:read' }, { to: '/growth/campaigns', label: 'Campaign results', icon: '📈', perm: 'crm:read' }, { to: '/demo/my', label: 'My demo sessions', icon: '👩‍🏫', perm: 'demo:host' }, { to: '/demo/hours', label: 'Demo hours', icon: '🗓️', perm: 'demo:host' }] },
   { label: 'WhatsApp Engage', items: [{ to: '/engage', label: 'Overview', icon: '📊', perm: 'engage:read', end: true }, { to: '/engage/contacts', label: 'Contacts', icon: 'phone', perm: 'engage:read' }, { to: '/engage/campaigns', label: 'Campaigns', icon: '🚀', perm: 'engage:read' }, { to: '/engage/workflows', label: 'Workflows', icon: '🧭', perm: 'engage:read' }, { to: '/engage/agents', label: 'AI agents', icon: '✨', perm: 'engage:read' }, { to: '/engage/shop', label: 'Shop & orders', icon: '🛒', perm: 'engage:read' }, { to: '/engage/links', label: 'Links & QR', icon: '🔗', perm: 'engage:read' }, { to: '/engage/forms', label: 'Form answers', icon: '📝', perm: 'engage:read' }, { to: '/engage/reports', label: 'Reports', icon: '📈', perm: 'engage:read' }, { to: '/engage/developers', label: 'Developers', icon: '🧩', perm: 'engage:manage|engage:developer' }, { to: '/bots/inbox', label: 'Team inbox', icon: '💬', perm: 'crm:read' }, { to: '/workshops', label: 'School workshops', icon: '🏫', perm: 'crm:read' }, { to: '/bots', label: 'WhatsApp bots', icon: '🤖', perm: 'crm:read', end: true }, { to: '/bots/broadcasts', label: 'Broadcasts', icon: '📣', perm: 'comms:read' }, { to: '/bots/sequences', label: 'Drip sequences', icon: '💧', perm: 'crm:read' }, { to: '/engage/templates', label: 'Templates', icon: '🧾', perm: 'engage:read' }, { to: '/engage/numbers', label: 'Numbers', icon: '📱', perm: 'engage:read' }, { to: '/engage/consent', label: 'Consent', icon: '✅', perm: 'engage:read' }, { to: '/engage/teams', label: 'Teams', icon: '🧑‍🤝‍🧑', perm: 'engage:read' }, { to: '/bots/scorecard', label: 'Team scorecard', icon: '⏱', perm: 'crm:read' }] },
   { label: 'Communication', items: [{ to: '/communication', label: 'Communication', icon: 'megaphone', perm: 'comms:announce' }] },
@@ -62,6 +62,12 @@ const GROUPS: Group[] = [
     { to: '/hrms/me/interviews', label: 'Interviews I take', icon: '🎤', perm: 'hr:self' },
     { to: '/hrms/me/helpdesk', label: 'Ask HR', icon: '💬', perm: 'hr:self' },
     { to: '/hrms/me/tracking', label: 'My tracking & visits', icon: '📍', perm: 'hr:self' },
+    { to: '/hrms/me/plan', label: 'My plan today', icon: '🗺️', perm: 'hr:self' },
+    { to: '/hrms/me/team', label: 'My team', icon: '🧑‍🤝‍🧑', perm: 'hr:self' },
+    { to: '/hrms/me/roster', label: 'My roster & team leave', icon: '📆', perm: 'hr:self' },
+    { to: '/hrms/me/tax', label: 'My tax', icon: '🧮', perm: 'hr:self' },
+    { to: '/hrms/me/targets', label: 'My targets', icon: '🎯', perm: 'hr:self' },
+    { to: '/hrms/me/surveys', label: 'Surveys', icon: '🗳️', perm: 'hr:self' },
     { to: '/hrms/org-chart', label: 'Org chart', icon: '🌳', perm: 'hr:self|hr:read' },
     { to: '/hrms/recognition', label: 'Recognition', icon: '🏅', perm: 'hr:self|hr:read' },
     { to: '/hrms/dashboard', label: 'HR dashboard', icon: '▦', perm: 'hr:read' },
@@ -71,6 +77,13 @@ const GROUPS: Group[] = [
     { to: '/hrms/tasks', label: 'Team tasks', icon: '📝', perm: 'hr:read' },
     { to: '/hrms/payroll', label: 'Payroll', icon: '💰', perm: 'hr:read|hr:payroll_confirm' },
     { to: '/hrms/tracking', label: 'Live tracking', icon: '🛰️', perm: 'hr:read' },
+    { to: '/hrms/beats', label: 'Day plans', icon: '🗺️', perm: 'hr:read' },
+    { to: '/hrms/field-setup', label: 'Field setup', icon: '🧭', perm: 'hr:read' },
+    { to: '/hrms/roster', label: 'Shifts & roster', icon: '📆', perm: 'hr:read' },
+    { to: '/hrms/leave-calendar', label: 'Leave calendar', icon: '🗓️', perm: 'hr:read' },
+    { to: '/hrms/tax', label: 'Tax, bonuses & PF', icon: '🧮', perm: 'hr:read' },
+    { to: '/hrms/targets', label: 'Targets & incentives', icon: '🎯', perm: 'hr:read' },
+    { to: '/hrms/surveys', label: 'Staff surveys', icon: '🗳️', perm: 'hr:read' },
     { to: '/hrms/money', label: 'Claims, advances & exits', icon: '💳', perm: 'hr:read' },
     { to: '/hrms/hiring', label: 'Hiring', icon: '🧑‍💼', perm: 'hr:read' },
     { to: '/hrms/onboarding', label: 'Joining & exit checklists', icon: '📋', perm: 'hr:read' },
@@ -82,6 +95,7 @@ const GROUPS: Group[] = [
     { to: '/hrms/announcements', label: 'Post notices', icon: '📢', perm: 'hr:read' },
     { to: '/hrms/analytics', label: 'HR analytics', icon: '📈', perm: 'hr:read' },
     { to: '/hrms/settings', label: 'HR settings', icon: '⚙️', perm: 'hr:read' },
+    { to: '/hrms/people-rules', label: 'People rules', icon: '📏', perm: 'hr:read' },
   ] },
   { label: 'Settings', items: [
     { to: '/settings/catalog', label: 'Programs & Courses', icon: '📚', perm: 'catalog:read', roles: STAFF },

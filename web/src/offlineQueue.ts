@@ -2,7 +2,7 @@ import { api, ApiError } from './api';
 
 /**
  * Phase 55: attendance marked without a connection is kept on this phone and uploaded when the connection is back.
- * - Only attendance saves are queued (the same request the Save button makes; saving again sets the same marks, so a repeat is harmless).
+ * - Only attendance saves and (Phase 59) class logs are queued (the same request the Save button makes; saving again sets the same values, so a repeat is harmless).
  * - The queue is per signed-in user, so a shared phone never uploads one trainer's marks as another; it is cleared on sign-out.
  * - It holds the marks (learner ids and present/absent), the class title and when it was marked. Nothing is sent anywhere else.
  * - A save the server refuses (for example, the class was cancelled meanwhile) is dropped from the queue and reported, never retried forever.

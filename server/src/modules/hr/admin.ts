@@ -1,12 +1,12 @@
 import express, { Router, type Request } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
-import { Params, exec, newId, query, queryOne, tx } from '../../db/pool.js';
+import { Params, exec, newId, query, queryOne, tx, type Db } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
-import { badRequest, conflict, notFound } from '../../lib/errors.js';
+import { badRequest, conflict, forbidden, notFound } from '../../lib/errors.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { limit } from '../../middleware/limits.js';
-import { orgIdOf, requireOrg, requirePerm } from '../../middleware/auth.js';
+import { orgIdOf, requireAnyPerm, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { toPaise } from '../fees/money.js';
 import { BALANCE_TYPES, BANK_COLUMNS, DOC_TYPES, LEAVE_LABEL, WA_EVENTS, WA_EVENT_VALUES, act, addDays, employeeOf, settingsOf, tell, today, tzOf, type LeaveType } from './common.js';
 import { balances, ensureBalances, monthView, returnCompOff, useCompOff } from './logic.js';
@@ -224,11 +224,40 @@ hrRouter.get('/approvals', read, wrap(async (req, res) => {
 }));
 const REQ_LABEL: Record<string, string> = { wfh: 'WFH', regularization: 'Attendance correction', comp_off: 'Comp-off', overtime: 'Overtime' };
 const decision = z.object({ decision: z.enum(['approved', 'rejected']), note: z.string().trim().max(300).nullish() });
-hrRouter.post('/leaves/:id/decide', manage, wrap(async (req, res) => {
+/** Phase 59: HR decides; a reporting manager may decide their own direct reports' leave and requests when HR switched that on. Nobody decides their own. */
+const decider = requireAnyPerm('hr:manage', 'hr:self');
+async function mayDecide(req: Request, orgId: string, userId: string, db?: Db) {
+  if (userId === uid(req) && !req.user!.permissions.has('hr:manage')) throw forbidden('You cannot decide your own request.');
+  if (req.user!.permissions.has('hr:manage')) return;
+  const s = await settingsOf(orgId, db);
+  const e = await queryOne(`SELECT reporting_manager_id FROM hr_employees WHERE org_id = $1 AND user_id = $2`, [orgId, userId], db);
+  if (!s.manager_approvals || e?.reporting_manager_id !== uid(req)) throw forbidden('Only HR, or this person\'s reporting manager when HR allows it, can decide this.');
+}
+/** Phase 59: how many of the same department are away on each day of a leave (approved leave), to warn before approving. */
+export async function leaveImpact(orgId: string, leave: { user_id: string; from_date: any; to_date: any; id?: string }, db?: Db) {
+  const fd = (v: any) => String(v instanceof Date ? v.toISOString() : v).slice(0, 10);
+  const from = fd(leave.from_date); const to = fd(leave.to_date); const s = await settingsOf(orgId, db);
+  const e = await queryOne(`SELECT department FROM hr_employees WHERE org_id = $1 AND user_id = $2`, [orgId, leave.user_id], db);
+  const team = Number((await queryOne(`SELECT COUNT(*) AS n FROM hr_employees WHERE org_id = $1 AND status = 'active' AND department <=> $2`, [orgId, e?.department ?? null], db)).n);
+  const away = await query(`SELECT l.user_id, u.full_name, DATE_FORMAT(l.from_date, '%Y-%m-%d') AS f, DATE_FORMAT(l.to_date, '%Y-%m-%d') AS t FROM hr_leaves l JOIN users u ON u.id = l.user_id
+     JOIN hr_employees x ON x.org_id = l.org_id AND x.user_id = l.user_id WHERE l.org_id = $1 AND l.status = 'approved' AND l.user_id <> $2 AND x.department <=> $3 AND l.from_date <= $5 AND l.to_date >= $4`,
+    [orgId, leave.user_id, e?.department ?? null, from, to], db);
+  const days: { date: string; away: number; names: string[] }[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) { const on = away.filter((a: any) => d >= a.f && d <= a.t); days.push({ date: d, away: on.length + 1, names: on.map((a: any) => a.full_name) }); }
+  const worst = days.reduce((m, d) => Math.max(m, d.away), 0);
+  const pct = team ? Math.round(worst / team * 100) : 0;
+  return { department: e?.department ?? null, team_size: team, days, worst_away: worst, worst_pct: pct, warn_pct: s.leave_away_warn_pct,
+    warning: team > 1 && pct >= s.leave_away_warn_pct ? `${worst} of ${team} in ${e?.department ?? 'this team'} would be away on the busiest day (${pct}%).` : null };
+}
+hrRouter.get('/leaves/:id/impact', decider, wrap(async (req, res) => {
+  const orgId = orgIdOf(req); const l = await queryOne(`SELECT id, user_id, from_date, to_date FROM hr_leaves WHERE id = $1 AND org_id = $2`, [parse(uuid, req.params.id), orgId]);
+  if (!l) throw notFound('Leave'); await mayDecide(req, orgId, l.user_id); ok(res, await leaveImpact(orgId, l));
+}));
+hrRouter.post('/leaves/:id/decide', decider, wrap(async (req, res) => {
   const b = parse(decision, req.body); const orgId = orgIdOf(req); let leave: any;
   await tx(async (db) => {
     leave = await queryOne(`SELECT * FROM hr_leaves WHERE id = $1 AND org_id = $2 FOR UPDATE`, [parse(uuid, req.params.id), orgId], db);
-    if (!leave) throw notFound('Leave'); if (leave.status !== 'pending') throw conflict('This leave was already decided.', 'DECIDED');
+    if (!leave) throw notFound('Leave'); await mayDecide(req, orgId, leave.user_id, db); if (leave.status !== 'pending') throw conflict('This leave was already decided.', 'DECIDED');
     const year = Number(String(leave.from_date instanceof Date ? leave.from_date.toISOString() : leave.from_date).slice(0, 4));
     if (b.decision === 'approved' && leave.leave_type === 'comp_off') await useCompOff(orgId, leave.user_id, leave.id, Number(leave.days), db);
     else if (b.decision === 'approved' && leave.leave_type !== 'unpaid') {
@@ -244,7 +273,8 @@ hrRouter.post('/leaves/:id/decide', manage, wrap(async (req, res) => {
   const fd = (v: any) => String(v instanceof Date ? v.toISOString() : v).slice(0, 10);
   void hrAlert(orgId, leave.user_id, 'leave_decided', [(await queryOne(`SELECT full_name FROM users WHERE id = $1`, [leave.user_id]))?.full_name ?? '',
     `${LEAVE_LABEL[leave.leave_type as LeaveType]} ${fd(leave.from_date)}${fd(leave.to_date) !== fd(leave.from_date) ? ` to ${fd(leave.to_date)}` : ''}`, b.decision]);
-  ok(res, { saved: true });
+  const impact = b.decision === 'approved' ? await leaveImpact(orgId, leave) : null;
+  ok(res, { saved: true, warning: impact?.warning ?? null });
 }));
 /** HR cancels an approved leave (e.g. the employee came in after all); the days go back. */
 hrRouter.post('/leaves/:id/revoke', manage, wrap(async (req, res) => {
@@ -261,11 +291,11 @@ hrRouter.post('/leaves/:id/revoke', manage, wrap(async (req, res) => {
   await tell(orgId, [leave.user_id], 'HR cancelled one of your leaves', LEAVE_LABEL[leave.leave_type as LeaveType], '/hrms/me/leave');
   ok(res, { saved: true });
 }));
-hrRouter.post('/requests/:id/decide', manage, wrap(async (req, res) => {
+hrRouter.post('/requests/:id/decide', decider, wrap(async (req, res) => {
   const b = parse(decision, req.body); const orgId = orgIdOf(req); let r: any;
   await tx(async (db) => {
     r = await queryOne(`SELECT *, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, TIME_FORMAT(check_in, '%H:%i') AS ci, TIME_FORMAT(check_out, '%H:%i') AS co FROM hr_requests WHERE id = $1 AND org_id = $2 FOR UPDATE`, [parse(uuid, req.params.id), orgId], db);
-    if (!r) throw notFound('Request'); if (r.status !== 'pending') throw conflict('This request was already decided.', 'DECIDED');
+    if (!r) throw notFound('Request'); await mayDecide(req, orgId, r.user_id, db); if (r.status !== 'pending') throw conflict('This request was already decided.', 'DECIDED');
     await exec(`UPDATE hr_requests SET status = $2, decided_by = $3, decided_at = NOW(3), decision_note = $4 WHERE id = $1`, [r.id, b.decision, uid(req), b.note || null], db);
     if (b.decision === 'approved' && r.kind === 'regularization') {
       const { zonedToUtc } = await import('../attendance/time.js'); const tz = await tzOf(orgId);

@@ -97,7 +97,9 @@ selfRouter.post('/check-out', limit('hr check', 20), wrap(async (req, res) => {
   await exec(`UPDATE hr_attendance SET check_out_at = NOW(3), minutes = GREATEST(TIMESTAMPDIFF(MINUTE, check_in_at, NOW(3)), 0) WHERE id = $1`, [open.id]);
   const r = await queryOne(`SELECT id, kind, check_in_at, check_out_at, minutes FROM hr_attendance WHERE id = $1`, [open.id]);
   await act(orgId, me(req), me(req), 'checked_out', `Checked out after ${Math.floor(r.minutes / 60)}h ${r.minutes % 60}m`);
-  ok(res, r);
+  const { daySummary } = await import('./field.js');           // Phase 59: the day summary (in the app; WhatsApp only with opt-in)
+  const summary = await daySummary(orgId, me(req));
+  ok(res, { ...r, summary: summary?.values ?? null });
 }));
 selfRouter.get('/attendance', wrap(async (req, res) => {
   const orgId = orgIdOf(req); const e = await selfOf(orgId, me(req)); const d = await today(orgId);
@@ -132,6 +134,11 @@ selfRouter.post('/requests', limit('hr request', 20), wrap(async (req, res) => {
     if (!b.check_in || !b.check_out) throw badRequest('Enter the check-in and check-out times to correct.');
     if (b.check_out <= b.check_in) throw badRequest('Check-out must be after check-in.');
     if (b.work_date > d) throw badRequest('You can correct only today or earlier days.');
+    const lim = (await settingsOf(orgId)).regularization_limit;      // Phase 59: corrections allowed per month
+    if (lim != null) {
+      const used = Number((await queryOne(`SELECT COUNT(*) AS n FROM hr_requests WHERE org_id = $1 AND user_id = $2 AND kind = 'regularization' AND status IN ('pending','approved') AND DATE_FORMAT(work_date, '%Y-%m') = $3`, [orgId, me(req), b.work_date.slice(0, 7)])).n);
+      if (used >= lim) throw conflict(`You can ask for ${lim} attendance correction(s) a month, and ${b.work_date.slice(0, 7)} already has ${used}. Speak to HR.`, 'LIMIT');
+    }
   } else if (b.work_date < d) throw badRequest('Ask for WFH for today or a later day.');
   if (await queryOne(`SELECT 1 AS x FROM hr_requests WHERE org_id = $1 AND user_id = $2 AND kind = $3 AND work_date = $4 AND status IN ('pending','approved')`, [orgId, me(req), b.kind, b.work_date]))
     throw conflict('You already have a request for that day.', 'DUPLICATE');
@@ -141,6 +148,8 @@ selfRouter.post('/requests', limit('hr request', 20), wrap(async (req, res) => {
   const label = ({ wfh: 'WFH request', regularization: 'Attendance correction', comp_off: 'Comp-off request', overtime: 'Overtime claim' } as const)[b.kind];
   await act(orgId, me(req), me(req), `${b.kind}_requested`, `${label} for ${b.work_date}`);
   await tell(orgId, await hrPeople(orgId), `${label} from ${req.user!.email}`, `${b.work_date}: ${b.reason}`, '/hrms/approvals');
+  if (e.reporting_manager_id && e.reporting_manager_id !== me(req) && (await settingsOf(orgId)).manager_approvals)
+    await tell(orgId, [e.reporting_manager_id], `${label} from ${e.full_name ?? req.user!.email}`, `${b.work_date}: ${b.reason}`, '/hrms/me/team');
   ok(res, { id }, undefined, 201);
 }));
 selfRouter.post('/requests/:id/cancel', wrap(async (req, res) => {
@@ -156,32 +165,36 @@ selfRouter.get('/leaves', wrap(async (req, res) => {
     leaves: await query(`SELECT id, leave_type, DATE_FORMAT(from_date, '%Y-%m-%d') AS from_date, DATE_FORMAT(to_date, '%Y-%m-%d') AS to_date, half_day, days, reason, status, decision_note, decided_at, created_at
       FROM hr_leaves WHERE org_id = $1 AND user_id = $2 ORDER BY from_date DESC LIMIT 200`, [orgId, me(req)]) });
 }));
-const leaveBody = z.object({ leave_type: z.enum(LEAVE_TYPES), from_date: date, to_date: date, half_day: z.boolean().default(false), reason: z.string().trim().min(3, 'Give a short reason.').max(500) });
+export const leaveBody = z.object({ leave_type: z.enum(LEAVE_TYPES), from_date: date, to_date: date, half_day: z.boolean().default(false), reason: z.string().trim().min(3, 'Give a short reason.').max(500) });
 selfRouter.post('/leaves/preview', wrap(async (req, res) => {
   const b = parse(leaveBody.partial({ reason: true }), req.body); const orgId = orgIdOf(req); const e = await selfOf(orgId, me(req));
   ok(res, await leaveDays(orgId, e, b.from_date, b.to_date, b.half_day));
 }));
 selfRouter.post('/leaves', limit('hr leave', 20), wrap(async (req, res) => {
-  const b = parse(leaveBody, req.body); const orgId = orgIdOf(req); const e = await selfOf(orgId, me(req)); const s = await settingsOf(orgId);
+  ok(res, await applyLeave(orgIdOf(req), me(req), parse(leaveBody, req.body)), undefined, 201);
+}));
+/** Apply for leave (the website and Phase 59 WhatsApp self-service use the same rules). */
+export async function applyLeave(orgId: string, userId: string, b: z.infer<typeof leaveBody>) {
+  const e = await selfOf(orgId, userId); const s = await settingsOf(orgId);
   if (b.from_date.slice(0, 4) !== b.to_date.slice(0, 4)) throw badRequest('Apply separately for each calendar year.');
   const { days } = await leaveDays(orgId, e, b.from_date, b.to_date, b.half_day);
-  if (await queryOne(`SELECT 1 AS x FROM hr_leaves WHERE org_id = $1 AND user_id = $2 AND status IN ('pending','approved') AND from_date <= $4 AND to_date >= $3`, [orgId, me(req), b.from_date, b.to_date]))
+  if (await queryOne(`SELECT 1 AS x FROM hr_leaves WHERE org_id = $1 AND user_id = $2 AND status IN ('pending','approved') AND from_date <= $4 AND to_date >= $3`, [orgId, userId, b.from_date, b.to_date]))
     throw conflict('You already have leave on some of those dates.', 'OVERLAP');
   if (b.leave_type === 'comp_off') {
-    const pend = Number((await queryOne(`SELECT COALESCE(SUM(days),0) AS d FROM hr_leaves WHERE org_id = $1 AND user_id = $2 AND leave_type = 'comp_off' AND status = 'pending'`, [orgId, me(req)])).d);
-    const left = await compOffLeft(orgId, me(req));
+    const pend = Number((await queryOne(`SELECT COALESCE(SUM(days),0) AS d FROM hr_leaves WHERE org_id = $1 AND user_id = $2 AND leave_type = 'comp_off' AND status = 'pending'`, [orgId, userId])).d);
+    const left = await compOffLeft(orgId, userId);
     if (days > left - pend) throw badRequest(`Not enough comp-off: ${Math.max(left - pend, 0)} day(s) left (counting requests waiting for approval).`);
   } else if (b.leave_type !== 'unpaid') {
-    const bal = (await balances(orgId, me(req), Number(b.from_date.slice(0, 4)), s)).find((x) => x.leave_type === b.leave_type)!;
+    const bal = (await balances(orgId, userId, Number(b.from_date.slice(0, 4)), s)).find((x) => x.leave_type === b.leave_type)!;
     if (days > bal.left - bal.pending) throw badRequest(`Not enough ${LEAVE_LABEL[b.leave_type].toLowerCase()}: ${Math.max(bal.left - bal.pending, 0)} day(s) left (counting requests waiting for approval). Choose unpaid leave for the rest.`);
   }
   const id = newId();
-  await exec(`INSERT INTO hr_leaves (id, org_id, user_id, leave_type, from_date, to_date, half_day, days, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [id, orgId, me(req), b.leave_type, b.from_date, b.to_date, b.half_day, days, b.reason]);
-  await act(orgId, me(req), me(req), 'leave_applied', `${LEAVE_LABEL[b.leave_type]}: ${b.from_date}${b.to_date !== b.from_date ? ` to ${b.to_date}` : ''} (${days} day${days === 1 ? '' : 's'})`);
-  await tell(orgId, [...(await hrPeople(orgId)), ...(e.reporting_manager_id ? [e.reporting_manager_id] : [])].filter((u) => u !== me(req)),
+  await exec(`INSERT INTO hr_leaves (id, org_id, user_id, leave_type, from_date, to_date, half_day, days, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [id, orgId, userId, b.leave_type, b.from_date, b.to_date, b.half_day, days, b.reason]);
+  await act(orgId, userId, userId, 'leave_applied', `${LEAVE_LABEL[b.leave_type]}: ${b.from_date}${b.to_date !== b.from_date ? ` to ${b.to_date}` : ''} (${days} day${days === 1 ? '' : 's'})`);
+  await tell(orgId, [...(await hrPeople(orgId)), ...(e.reporting_manager_id ? [e.reporting_manager_id] : [])].filter((u) => u !== userId),
     `Leave request: ${e.full_name}`, `${LEAVE_LABEL[b.leave_type]}, ${b.from_date} to ${b.to_date} (${days} day(s)): ${b.reason}`, '/hrms/approvals');
-  ok(res, { id, days }, undefined, 201);
-}));
+  return { id, days };
+}
 /** Cancel a pending leave, or an approved one that has not started yet (the days go back to the balance). */
 selfRouter.post('/leaves/:id/cancel', wrap(async (req, res) => {
   const orgId = orgIdOf(req); const d = await today(orgId);
@@ -304,7 +317,7 @@ export async function payslipOf(orgId: string, p: any) {
   const s = await settingsOf(orgId); const org = await queryOne(`SELECT name FROM organizations WHERE id = $1`, [orgId]);
   const r = (k: string) => Number(p[k]) / 100;
   return { company: s.company_name || org?.name, company_address: s.company_address, month: p.pay_month, employee: e,
-    earnings: { basic: r('basic_paise'), hra: r('hra_paise'), allowances: r('allowances_paise'), gross: r('gross_paise'), overtime: r('ot_paise'), overtime_minutes: Number(p.ot_minutes ?? 0), reimbursement: r('reimbursement_paise') },
+    earnings: { basic: r('basic_paise'), hra: r('hra_paise'), allowances: r('allowances_paise'), gross: r('gross_paise'), overtime: r('ot_paise'), overtime_minutes: Number(p.ot_minutes ?? 0), reimbursement: r('reimbursement_paise'), bonus: r('bonus_paise') },
     deductions: { pf: r('pf_paise'), tds: r('tds_paise'), loss_of_pay: r('lop_paise'), pt: r('pt_paise'), esi: r('esi_paise'), advance: r('advance_paise'), other: r('other_deduction_paise') },
     employer: { esi: r('esi_employer_paise') }, payslip_file_id: p.payslip_file_id ?? null, id: p.id,
     days: { working: Number(p.working_days), present: Number(p.present_days), paid_leave: Number(p.paid_leave_days), loss_of_pay: Number(p.lop_days) },

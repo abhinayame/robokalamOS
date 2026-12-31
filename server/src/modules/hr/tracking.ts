@@ -1,9 +1,9 @@
 import express, { Router, type Request } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
-import { exec, newId, query, queryOne } from '../../db/pool.js';
+import { exec, newId, query, queryOne, tx } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
-import { badRequest, conflict, notFound, unauthorized } from '../../lib/errors.js';
+import { badRequest, conflict, forbidden, notFound, unauthorized } from '../../lib/errors.js';
 import { haversineKm } from '../../lib/geo.js';
 import { ok, parse, uuid, wrap } from '../../lib/http.js';
 import { logger } from '../../lib/logger.js';
@@ -11,8 +11,10 @@ import { csvCell, randomToken, sha256 } from '../../lib/security.js';
 import { limit } from '../../middleware/limits.js';
 import { orgIdOf, requireOrg, requirePerm } from '../../middleware/auth.js';
 import { zonedToUtc } from '../attendance/time.js';
-import { act, addDays, hrPeople, selfOf, settingsOf, tell, today, tzOf } from './common.js';
+import { act, addDays, hrPeople, selfOf, settingsOf, tell, today, tzOf, VEHICLES } from './common.js';
 import { storeHrFile } from './self.js';
+import { createFollowUp, logCrmActivity } from '../crm/service.js';
+import { move as moveStock } from '../ops/inventory.js';
 
 /**
  * Phase 58: live tracking of field staff.
@@ -26,12 +28,12 @@ import { storeHrFile } from './self.js';
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD.');
 const monthQ = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM.');
 const rs = (p: number | string | null) => (p == null ? null : Number(p) / 100);
-const PURPOSES = ['meeting', 'demo', 'workshop', 'class', 'delivery', 'collection', 'follow_up', 'other'] as const;
+export const PURPOSES = ['meeting', 'demo', 'workshop', 'class', 'delivery', 'collection', 'follow_up', 'other'] as const;
 const EVENT_KINDS = ['gps_off', 'gps_on', 'permission_off', 'permission_on', 'mock', 'battery_low', 'tracking_start', 'tracking_stop', 'app_stopped'] as const;
 const EVENT_LABEL: Record<string, string> = {
   gps_off: 'Turned location off', gps_on: 'Turned location back on', permission_off: 'Took away the location permission', permission_on: 'Gave the location permission',
   mock: 'Used a fake-location app', no_signal: 'Nothing received', signal_back: 'Location received again', battery_low: 'Battery low', tracking_start: 'Tracking started',
-  tracking_stop: 'Tracking stopped', app_stopped: 'The app was closed or stopped by the phone', consent_on: 'Agreed to tracking', consent_off: 'Withdrew agreement to tracking', jump: 'Impossible jump left out',
+  tracking_stop: 'Tracking stopped', outside_area: 'Worked outside the assigned area', app_stopped: 'The app was closed or stopped by the phone', consent_on: 'Agreed to tracking', consent_off: 'Withdrew agreement to tracking', jump: 'Impossible jump left out',
 };
 const ALERT_KINDS = new Set(['gps_off', 'permission_off', 'mock', 'app_stopped']);
 
@@ -72,8 +74,8 @@ export function analyzeDay(points: TrackPoint[]) {
 }
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
-async function dayBounds(orgId: string, d: string) { const tz = await tzOf(orgId); return { tz, from: zonedToUtc(d, '00:00', tz), to: zonedToUtc(addDays(d, 1), '00:00', tz) }; }
-async function pointsOf(orgId: string, userId: string, from: Date, to: Date): Promise<TrackPoint[]> {
+export async function dayBounds(orgId: string, d: string) { const tz = await tzOf(orgId); return { tz, from: zonedToUtc(d, '00:00', tz), to: zonedToUtc(addDays(d, 1), '00:00', tz) }; }
+export async function pointsOf(orgId: string, userId: string, from: Date, to: Date): Promise<TrackPoint[]> {
   return (await query(`SELECT at, lat, lng, accuracy_m, speed_kmh, battery, mock FROM hr_track_points WHERE org_id = $1 AND user_id = $2 AND at >= $3 AND at < $4 ORDER BY at LIMIT 20000`, [orgId, userId, from, to]))
     .map((r: any) => ({ at: new Date(r.at), lat: Number(r.lat), lng: Number(r.lng), accuracy_m: r.accuracy_m == null ? null : Number(r.accuracy_m), speed_kmh: r.speed_kmh == null ? null : Number(r.speed_kmh), battery: r.battery == null ? null : Number(r.battery), mock: !!r.mock }));
 }
@@ -82,16 +84,18 @@ async function pointsOf(orgId: string, userId: string, from: Date, to: Date): Pr
 export async function dayDetail(orgId: string, userId: string, d: string) {
   const { from, to } = await dayBounds(orgId, d);
   const pts = await pointsOf(orgId, userId, from, to); const a = analyzeDay(pts);
-  const visits = await query(`SELECT v.*, l.name AS location_name FROM hr_visits v LEFT JOIN hr_locations l ON l.id = v.location_id WHERE v.org_id = $1 AND v.user_id = $2 AND v.started_at >= $3 AND v.started_at < $4 ORDER BY v.started_at`, [orgId, userId, from, to]);
+  const visits = await query(`SELECT v.*, l.name AS location_name, dp.name AS partner_name, ln.full_name AS learner_name FROM hr_visits v LEFT JOIN hr_locations l ON l.id = v.location_id LEFT JOIN demo_partners dp ON dp.id = v.partner_id LEFT JOIN learners ln ON ln.id = v.learner_id WHERE v.org_id = $1 AND v.user_id = $2 AND v.started_at >= $3 AND v.started_at < $4 ORDER BY v.started_at`, [orgId, userId, from, to]);
   const events = await query(`SELECT at, kind, detail FROM hr_track_events WHERE org_id = $1 AND user_id = $2 AND at >= $3 AND at < $4 ORDER BY at`, [orgId, userId, from, to]);
   const sessions = await query(`SELECT a.id, a.kind, a.check_in_at, a.check_out_at, a.minutes, a.lat, a.lng, a.selfie_file_id, a.note, l.name AS location_name FROM hr_attendance a LEFT JOIN hr_locations l ON l.id = a.location_id
      WHERE a.org_id = $1 AND a.user_id = $2 AND a.work_date = $3 ORDER BY a.check_in_at`, [orgId, userId, d]);
   return { date: d, ...a, path: pts.map((p) => ({ at: p.at.toISOString(), lat: p.lat, lng: p.lng, accuracy_m: p.accuracy_m, speed_kmh: p.speed_kmh, battery: p.battery, mock: p.mock })),
     visits: visits.map(shapeVisit), events: events.map((e: any) => ({ ...e, label: EVENT_LABEL[e.kind] ?? e.kind })), sessions };
 }
-const shapeVisit = (v: any) => ({ id: v.id, user_id: v.user_id, full_name: v.full_name, client_name: v.client_name, purpose: v.purpose, notes: v.notes, outcome: v.outcome, started_at: v.started_at, ended_at: v.ended_at,
+export const shapeVisit = (v: any) => ({ id: v.id, user_id: v.user_id, full_name: v.full_name, client_name: v.client_name, purpose: v.purpose, notes: v.notes, outcome: v.outcome, started_at: v.started_at, ended_at: v.ended_at,
   minutes: v.ended_at ? Math.round((new Date(v.ended_at).getTime() - new Date(v.started_at).getTime()) / 60000) : null, lat: v.lat == null ? null : Number(v.lat), lng: v.lng == null ? null : Number(v.lng),
-  accuracy_m: v.accuracy_m, photo_file_id: v.photo_file_id, location_name: v.location_name ?? null });
+  accuracy_m: v.accuracy_m, photo_file_id: v.photo_file_id, location_name: v.location_name ?? null,
+  partner_id: v.partner_id ?? null, learner_id: v.learner_id ?? null, beat_stop_id: v.beat_stop_id ?? null, partner_name: v.partner_name ?? null, learner_name: v.learner_name ?? null,
+  form_answers: typeof v.form_answers === 'string' ? JSON.parse(v.form_answers) : v.form_answers ?? null, followup_on: v.followup_on ? String(v.followup_on instanceof Date ? v.followup_on.toISOString() : v.followup_on).slice(0, 10) : null });
 
 // ------------------------------------------------------------------ receiving points (from the app or the website)
 const pointIn = z.object({ at: z.union([z.string().min(10).max(40), z.number()]), lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180),
@@ -142,6 +146,7 @@ export async function takeBatch(orgId: string, userId: string, raw: unknown, sou
     if (e?.track_alerted_at) { await exec(`UPDATE hr_employees SET track_alerted_at = NULL WHERE org_id = $1 AND user_id = $2`, [orgId, userId]); await addEvent(orgId, userId, new Date(), 'signal_back', null); }
   }
   if (mock) await alertOnce(orgId, userId, 'mock', mock, 'The phone reported a fake-location app. Those points are not counted.');
+  if (out.stored) await checkArea(orgId, userId, pts.filter((p) => !p.mock && (p.accuracy == null || p.accuracy <= 150)).map((p) => ({ lat: p.lat, lng: p.lng, at: p.when! })));
   for (const ev of b.events) {
     const at = when(ev.at); if (!at || at.getTime() > now + 120_000) continue;
     if (await queryOne(`SELECT 1 AS x FROM hr_track_events WHERE org_id = $1 AND user_id = $2 AND kind = $3 AND at = $4`, [orgId, userId, ev.kind, at])) continue;   // sent again after a network error
@@ -150,6 +155,29 @@ export async function takeBatch(orgId: string, userId: string, raw: unknown, sou
     out.events++;
   }
   return out;
+}
+/** Ray casting: whether a point is inside a polygon given as [[lat, lng], ...]. */
+export function insidePolygon(pt: { lat: number; lng: number }, poly: [number, number][]) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [yi, xi] = poly[i]!; const [yj, xj] = poly[j]!;
+    if ((yi > pt.lat) !== (yj > pt.lat) && pt.lng < ((xj - xi) * (pt.lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+/** Phase 59: tell HR (once a day per person) when someone with an assigned area works outside it. Two points in a row outside, so one rough point does not alert. */
+async function checkArea(orgId: string, userId: string, pts: { lat: number; lng: number; at: Date }[]) {
+  if (pts.length < 1) return;
+  const e = await queryOne(`SELECT t.name, t.polygon FROM hr_employees e JOIN hr_territories t ON t.id = e.territory_id WHERE e.org_id = $1 AND e.user_id = $2`, [orgId, userId]);
+  if (!e) return;
+  const poly = (typeof e.polygon === 'string' ? JSON.parse(e.polygon) : e.polygon) as [number, number][];
+  const last2 = [...pts].sort((a, b) => a.at.getTime() - b.at.getTime()).slice(-2);
+  if (last2.length < 2 || last2.some((p) => insidePolygon(p, poly))) return;
+  const { from } = await dayBounds(orgId, await today(orgId));
+  if (await queryOne(`SELECT 1 AS x FROM hr_track_events WHERE org_id = $1 AND user_id = $2 AND kind = 'outside_area' AND at >= $3`, [orgId, userId, from])) return;
+  await addEvent(orgId, userId, last2[1]!.at, 'outside_area', `Outside ${e.name}`);
+  const u = await queryOne(`SELECT full_name FROM users WHERE id = $1`, [userId]);
+  await tell(orgId, await hrPeople(orgId), `${u?.full_name ?? 'An employee'} is outside their area`, `Working outside ${e.name}. This is told once a day.`, `/hrms/tracking?user=${userId}`);
 }
 async function addEvent(orgId: string, userId: string, at: Date, kind: string, detail: string | null) {
   await exec(`INSERT INTO hr_track_events (id, org_id, user_id, at, kind, detail) VALUES ($1,$2,$3,$4,$5,$6)`, [newId(), orgId, userId, at, kind, detail?.slice(0, 200) ?? null]);
@@ -235,7 +263,25 @@ trackSelfRouter.post('/selfie/:attendanceId', limit('upload', 20), express.raw({
 
 // visits and meetings
 const visitIn = z.object({ client_name: z.string().trim().min(2).max(160), purpose: z.enum(PURPOSES).default('meeting'), notes: z.string().trim().max(2000).nullish(),
-  lat: z.coerce.number().min(-90).max(90).nullish(), lng: z.coerce.number().min(-180).max(180).nullish(), accuracy: z.coerce.number().min(0).max(100000).nullish() });
+  lat: z.coerce.number().min(-90).max(90).nullish(), lng: z.coerce.number().min(-180).max(180).nullish(), accuracy: z.coerce.number().min(0).max(100000).nullish(),
+  partner_id: uuid.nullish(), learner_id: uuid.nullish(), beat_stop_id: uuid.nullish() });
+const answersIn = z.record(z.string().max(40), z.union([z.string().max(1000), z.number(), z.boolean(), z.null()])).refine((o) => Object.keys(o).length <= 40, 'Too many answers.');
+export interface FormField { key: string; label: string; type: 'text' | 'number' | 'yesno' | 'choice'; options?: string[]; required?: boolean }
+/** Phase 59: check visit-form answers against the form for the purpose. Only known keys are kept. */
+export async function checkAnswers(orgId: string, purpose: string, answers: Record<string, unknown> | null | undefined) {
+  const f = await queryOne(`SELECT fields FROM hr_visit_forms WHERE org_id = $1 AND purpose = $2 AND active = TRUE`, [orgId, purpose]);
+  if (!f) return answers && Object.keys(answers).length ? null : null;
+  const fields = (typeof f.fields === 'string' ? JSON.parse(f.fields) : f.fields) as FormField[]; const out: Record<string, unknown> = {};
+  for (const fl of fields) {
+    const v = answers?.[fl.key]; const empty = v == null || v === '';
+    if (empty) { if (fl.required) throw badRequest(`Answer "${fl.label}" in the visit form.`); continue; }
+    if (fl.type === 'number' && (typeof v !== 'number' && Number.isNaN(Number(v)))) throw badRequest(`"${fl.label}" must be a number.`);
+    if (fl.type === 'yesno' && typeof v !== 'boolean') throw badRequest(`Answer yes or no for "${fl.label}".`);
+    if (fl.type === 'choice' && !(fl.options ?? []).includes(String(v))) throw badRequest(`Pick one of the choices for "${fl.label}".`);
+    out[fl.key] = fl.type === 'number' ? Number(v) : v;
+  }
+  return out;
+}
 async function nearestPlace(orgId: string, lat: number | null | undefined, lng: number | null | undefined) {
   if (lat == null || lng == null) return null;
   const locs = await query(`SELECT id, lat, lng, radius_m FROM hr_locations WHERE org_id = $1 AND active = TRUE`, [orgId]);
@@ -245,16 +291,21 @@ async function nearestPlace(orgId: string, lat: number | null | undefined, lng: 
 }
 trackSelfRouter.get('/visits', wrap(async (req, res) => {
   const orgId = orgIdOf(req); const d = parse(z.object({ date: date.optional() }), req.query).date ?? await today(orgId); const { from, to } = await dayBounds(orgId, d);
-  ok(res, (await query(`SELECT v.*, l.name AS location_name FROM hr_visits v LEFT JOIN hr_locations l ON l.id = v.location_id WHERE v.org_id = $1 AND v.user_id = $2 AND v.started_at >= $3 AND v.started_at < $4 ORDER BY v.started_at DESC`, [orgId, me(req), from, to])).map(shapeVisit));
+  ok(res, (await query(`SELECT v.*, l.name AS location_name, dp.name AS partner_name, ln.full_name AS learner_name FROM hr_visits v LEFT JOIN hr_locations l ON l.id = v.location_id LEFT JOIN demo_partners dp ON dp.id = v.partner_id LEFT JOIN learners ln ON ln.id = v.learner_id WHERE v.org_id = $1 AND v.user_id = $2 AND v.started_at >= $3 AND v.started_at < $4 ORDER BY v.started_at DESC`, [orgId, me(req), from, to])).map(shapeVisit));
 }));
 trackSelfRouter.post('/visits', limit('hr visit', 30), wrap(async (req, res) => {
   const b = parse(visitIn, req.body); const orgId = orgIdOf(req); await selfOf(orgId, me(req));
   const open = await queryOne(`SELECT id, kind FROM hr_attendance WHERE org_id = $1 AND user_id = $2 AND check_out_at IS NULL ORDER BY check_in_at DESC LIMIT 1`, [orgId, me(req)]);
   if (!open) throw conflict('Check in first, then start the visit.', 'NOT_IN');
   if (await queryOne(`SELECT 1 AS x FROM hr_visits WHERE org_id = $1 AND user_id = $2 AND ended_at IS NULL`, [orgId, me(req)])) throw conflict('Finish your current visit first.', 'VISIT_OPEN');
+  if (b.partner_id && !(await queryOne(`SELECT 1 AS x FROM demo_partners WHERE id = $1 AND org_id = $2`, [b.partner_id, orgId]))) throw notFound('School');
+  if (b.learner_id && !(await queryOne(`SELECT 1 AS x FROM learners WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [b.learner_id, orgId]))) throw notFound('Family');
+  if (b.beat_stop_id && !(await queryOne(`SELECT 1 AS x FROM hr_beat_stops s JOIN hr_beats t ON t.id = s.beat_id WHERE s.id = $1 AND t.org_id = $2 AND t.user_id = $3 AND s.done_at IS NULL`, [b.beat_stop_id, orgId, me(req)]))) throw notFound('Planned stop');
   const id = newId();
-  await exec(`INSERT INTO hr_visits (id, org_id, user_id, attendance_id, client_name, purpose, notes, started_at, lat, lng, accuracy_m, location_id) VALUES ($1,$2,$3,$4,$5,$6,$7,NOW(3),$8,$9,$10,$11)`,
-    [id, orgId, me(req), open.id, b.client_name, b.purpose, b.notes || null, b.lat ?? null, b.lng ?? null, b.accuracy == null ? null : Math.round(b.accuracy), await nearestPlace(orgId, b.lat, b.lng)]);
+  await exec(`INSERT INTO hr_visits (id, org_id, user_id, attendance_id, client_name, purpose, notes, started_at, lat, lng, accuracy_m, location_id, partner_id, learner_id, beat_stop_id) VALUES ($1,$2,$3,$4,$5,$6,$7,NOW(3),$8,$9,$10,$11,$12,$13,$14)`,
+    [id, orgId, me(req), open.id, b.client_name, b.purpose, b.notes || null, b.lat ?? null, b.lng ?? null, b.accuracy == null ? null : Math.round(b.accuracy), await nearestPlace(orgId, b.lat, b.lng),
+      b.partner_id ?? null, b.learner_id ?? null, b.beat_stop_id ?? null]);
+  if (b.beat_stop_id) await exec(`UPDATE hr_beat_stops SET visit_id = $2 WHERE id = $1`, [b.beat_stop_id, id]);
   await act(orgId, me(req), me(req), 'visit_started', `${b.client_name} (${b.purpose.replace('_', ' ')})`);
   ok(res, shapeVisit(await queryOne(`SELECT * FROM hr_visits WHERE id = $1`, [id])), undefined, 201);
 }));
@@ -263,12 +314,38 @@ trackSelfRouter.post('/visits/:id/photo', limit('upload', 20), express.raw({ typ
   if (!v) throw notFound('Visit'); const f = await storeHrFile(req, me(req)); await exec(`UPDATE hr_visits SET photo_file_id = $2 WHERE id = $1`, [v.id, f.id]);
   ok(res, { file_id: f.id }, undefined, 201);
 }));
+const kitIn = z.object({ item_id: uuid, qty: z.coerce.number().int().min(1).max(10000), kind: z.enum(['issue', 'return']).default('issue'), branch_id: z.string().max(36).optional() });
 trackSelfRouter.post('/visits/:id/end', wrap(async (req, res) => {
-  const b = parse(z.object({ outcome: z.string().trim().max(500).nullish(), notes: z.string().trim().max(2000).nullish(), lat: z.coerce.number().min(-90).max(90).nullish(), lng: z.coerce.number().min(-180).max(180).nullish() }), req.body);
-  const orgId = orgIdOf(req); const v = await queryOne(`SELECT id, client_name, notes FROM hr_visits WHERE id = $1 AND org_id = $2 AND user_id = $3`, [parse(uuid, req.params.id), orgId, me(req)]);
+  const b = parse(z.object({ outcome: z.string().trim().max(500).nullish(), notes: z.string().trim().max(2000).nullish(), lat: z.coerce.number().min(-90).max(90).nullish(), lng: z.coerce.number().min(-180).max(180).nullish(),
+    form_answers: answersIn.nullish(), followup_on: date.nullish(), kits: z.array(kitIn).max(20).default([]) }), req.body);
+  const orgId = orgIdOf(req); const v = await queryOne(`SELECT id, client_name, notes, purpose, partner_id, learner_id, beat_stop_id, ended_at FROM hr_visits WHERE id = $1 AND org_id = $2 AND user_id = $3`, [parse(uuid, req.params.id), orgId, me(req)]);
   if (!v) throw notFound('Visit');
-  await exec(`UPDATE hr_visits SET ended_at = COALESCE(ended_at, NOW(3)), outcome = $2, notes = COALESCE($3, notes), end_lat = $4, end_lng = $5 WHERE id = $1`, [v.id, b.outcome || null, b.notes || null, b.lat ?? null, b.lng ?? null]);
-  await act(orgId, me(req), me(req), 'visit_ended', `${v.client_name}${b.outcome ? `: ${b.outcome}` : ''}`);
+  if (v.ended_at) throw conflict('This visit is already finished.', 'VISIT_ENDED');
+  const answers = await checkAnswers(orgId, v.purpose, b.form_answers);
+  const d = await today(orgId);
+  if (b.followup_on && b.followup_on < d) throw badRequest('The next follow-up must be today or later.');
+  if (b.kits.length && !req.user!.permissions.has('inventory:manage')) throw forbidden('Recording kits needs stock permission (inventory). Ask your admin, or leave the kits out.');
+  const e = await queryOne(`SELECT branch_id FROM hr_employees WHERE org_id = $1 AND user_id = $2`, [orgId, me(req)]);
+  await tx(async (db) => {
+    await exec(`UPDATE hr_visits SET ended_at = NOW(3), outcome = $2, notes = COALESCE($3, notes), end_lat = $4, end_lng = $5, form_answers = $6, followup_on = $7 WHERE id = $1`,
+      [v.id, b.outcome || null, b.notes || null, b.lat ?? null, b.lng ?? null, answers ? JSON.stringify(answers) : null, b.followup_on ?? null], db);
+    for (const k of b.kits) {      // kits handed over (issue) or collected back (return): the normal stock move, linked to the visit
+      const item = await queryOne(`SELECT id, name FROM inventory_items WHERE id = $1 AND org_id = $2`, [k.item_id, orgId], db); if (!item) throw notFound('Stock item');
+      const branch = k.branch_id ?? e?.branch_id ?? '';
+      if (branch && !(await queryOne(`SELECT 1 AS x FROM branches WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [branch, orgId], db))) throw notFound('Branch');
+      await moveStock(db, { orgId, itemId: item.id, branchId: branch, kind: k.kind, qty: k.kind === 'issue' ? -k.qty : k.qty, learnerId: v.learner_id ?? null, note: `Visit: ${v.client_name}`, userId: me(req), visitId: v.id });
+    }
+    if (v.beat_stop_id) await exec(`UPDATE hr_beat_stops SET done_at = NOW(3), visit_id = $2 WHERE id = $1`, [v.beat_stop_id, v.id], db);
+    // the CRM: a family's timeline and follow-up; a school's next follow-up date
+    const summary = [`Visit (${String(v.purpose).replace('_', ' ')}) by ${req.user!.fullName ?? 'staff'}`, b.outcome, b.notes].filter(Boolean).join(': ').slice(0, 1000);
+    if (v.learner_id) {
+      const due = b.followup_on ? zonedToUtc(b.followup_on, '10:00', await tzOf(orgId)) : null;
+      await logCrmActivity(db, { orgId, learnerId: v.learner_id, type: 'visit', description: summary, staffId: me(req), nextFollowUpAt: due });
+      if (due) await createFollowUp(db, { orgId, learnerId: v.learner_id, assignedTo: me(req), dueAt: due, note: `After visit: ${b.outcome ?? v.client_name}`.slice(0, 500), actorId: me(req), quiet: true });
+    }
+    if (v.partner_id && b.followup_on) await exec(`UPDATE demo_partners SET next_followup_on = $2 WHERE id = $1 AND org_id = $3`, [v.partner_id, b.followup_on, orgId], db);
+  });
+  await act(orgId, me(req), me(req), 'visit_ended', `${v.client_name}${b.outcome ? `: ${b.outcome}` : ''}${b.kits.length ? ` (${b.kits.length} kit line(s))` : ''}`);
   ok(res, shapeVisit(await queryOne(`SELECT * FROM hr_visits WHERE id = $1`, [v.id])));
 }));
 
@@ -278,12 +355,14 @@ trackingRouter.use(requireOrg);
 const read = requirePerm('hr:read'); const manage = requirePerm('hr:manage');
 
 /** Everyone on the live map, with where they are now and how their day looks. */
-trackingRouter.get('/live', read, wrap(async (req, res) => {
-  const orgId = orgIdOf(req); const s = await settingsOf(orgId); const d = await today(orgId); const { from, to } = await dayBounds(orgId, d);
-  const people = await query(`SELECT e.user_id, u.full_name, e.employee_code, e.department, e.designation, e.track_on, e.track_consent_at,
+trackingRouter.get('/live', read, wrap(async (req, res) => ok(res, await liveOf(orgIdOf(req), null))));
+/** The live map data, for everyone (HR) or for one manager's direct reports (Phase 59 team view). */
+export async function liveOf(orgId: string, managerId: string | null) {
+  const s = await settingsOf(orgId); const d = await today(orgId); const { from, to } = await dayBounds(orgId, d);
+  const people = await query(`SELECT e.user_id, u.full_name, e.employee_code, e.department, e.designation, e.track_on, e.track_consent_at, e.territory_id,
       (SELECT COUNT(*) FROM hr_track_devices t WHERE t.user_id = e.user_id AND t.revoked_at IS NULL) AS phones,
       (SELECT MAX(t.last_seen_at) FROM hr_track_devices t WHERE t.user_id = e.user_id AND t.revoked_at IS NULL) AS app_seen_at
-     FROM hr_employees e JOIN users u ON u.id = e.user_id WHERE e.org_id = $1 AND e.status <> 'exited' ORDER BY u.full_name`, [orgId]);
+     FROM hr_employees e JOIN users u ON u.id = e.user_id WHERE e.org_id = $1 AND e.status <> 'exited' ${managerId ? 'AND e.reporting_manager_id = $2' : ''} ORDER BY u.full_name`, [orgId, ...(managerId ? [managerId] : [])]);
   const open = await query(`SELECT a.user_id, a.id, a.kind, a.check_in_at, a.selfie_file_id FROM hr_attendance a WHERE a.org_id = $1 AND a.check_out_at IS NULL`, [orgId]);
   const visits = await query(`SELECT user_id, client_name, purpose, started_at FROM hr_visits WHERE org_id = $1 AND ended_at IS NULL`, [orgId]);
   const lastEv = await query(`SELECT e.user_id, e.kind, e.at FROM hr_track_events e JOIN (SELECT user_id, MAX(at) AS at FROM hr_track_events WHERE org_id = $1 AND at >= $2 AND kind IN ('gps_off','gps_on','permission_off','permission_on') GROUP BY user_id) m ON m.user_id = e.user_id AND m.at = e.at WHERE e.org_id = $1 AND e.kind IN ('gps_off','gps_on','permission_off','permission_on')`, [orgId, from]);
@@ -300,10 +379,11 @@ trackingRouter.get('/live', read, wrap(async (req, res) => {
     out.push({ user_id: p.user_id, full_name: p.full_name, employee_code: p.employee_code, department: p.department, designation: p.designation, track_on: !!p.track_on,
       consent: !!p.track_consent_at, phones: Number(p.phones), app_seen_at: p.app_seen_at, status, checked_in: sess, visit: visits.find((v: any) => v.user_id === p.user_id) ?? null,
       last: last ? { at: last.at.toISOString(), lat: last.lat, lng: last.lng, accuracy_m: last.accuracy_m, battery: last.battery, speed_kmh: last.speed_kmh, mock: last.mock, minutes_ago: Math.round(ageMin!) } : null,
-      today: { km: a.km, stops: a.stops.length, points: a.points, first_at: a.first_at } });
+      today: { km: a.km, stops: a.stops.length, points: a.points, first_at: a.first_at }, territory_id: p.territory_id ?? null });
   }
-  ok(res, { date: d, ping_seconds: s.track_ping_seconds, offline_after_min: s.track_offline_alert_min, people: out });
-}));
+  const areas = (await query(`SELECT id, name, polygon, color FROM hr_territories WHERE org_id = $1 ORDER BY name`, [orgId])).map((t: any) => ({ ...t, polygon: typeof t.polygon === 'string' ? JSON.parse(t.polygon) : t.polygon }));
+  return { date: d, ping_seconds: s.track_ping_seconds, offline_after_min: s.track_offline_alert_min, people: out, areas };
+}
 trackingRouter.get('/day/:userId', read, wrap(async (req, res) => {
   const orgId = orgIdOf(req); const userId = parse(uuid, req.params.userId); const d = parse(z.object({ date: date.optional() }), req.query).date ?? await today(orgId);
   const e = await queryOne(`SELECT u.full_name, e.employee_code, e.department FROM hr_employees e JOIN users u ON u.id = e.user_id WHERE e.org_id = $1 AND e.user_id = $2`, [orgId, userId]);
@@ -312,13 +392,19 @@ trackingRouter.get('/day/:userId', read, wrap(async (req, res) => {
   ok(res, { employee: e, ...(await dayDetail(orgId, userId, d)) });
 }));
 
+/** Phase 59: the per-km rate for a person, from their vehicle type, else the single rate. Null = no allowance. */
+export function rateFor(s: { track_km_rate_paise: number | null; track_rates_paise: Partial<Record<string, number>> }, vehicle: string | null | undefined) {
+  if (vehicle === 'none') return null;
+  const v = vehicle ? s.track_rates_paise[vehicle] : undefined;
+  return v != null && v > 0 ? v : s.track_km_rate_paise;
+}
 /** Distance and visits per person per day, for a date range (CSV with ?format=csv). */
 trackingRouter.get('/report', read, wrap(async (req, res) => {
   const q = parse(z.object({ from: date, to: date, user_id: uuid.optional(), format: z.enum(['json', 'csv']).default('json') }), req.query); const orgId = orgIdOf(req);
   if (q.to < q.from) throw badRequest('The end date is before the start date.');
   if ((new Date(q.to).getTime() - new Date(q.from).getTime()) / 86400_000 > 62) throw badRequest('Choose at most two months.');
   const s = await settingsOf(orgId); const tz = await tzOf(orgId);
-  const people = await query(`SELECT e.user_id, u.full_name, e.employee_code, e.department FROM hr_employees e JOIN users u ON u.id = e.user_id WHERE e.org_id = $1 ${q.user_id ? 'AND e.user_id = $2' : ''}
+  const people = await query(`SELECT e.user_id, u.full_name, e.employee_code, e.department, e.vehicle_type FROM hr_employees e JOIN users u ON u.id = e.user_id WHERE e.org_id = $1 ${q.user_id ? 'AND e.user_id = $2' : ''}
      AND EXISTS (SELECT 1 FROM hr_track_points p WHERE p.org_id = e.org_id AND p.user_id = e.user_id) ORDER BY u.full_name`, [orgId, ...(q.user_id ? [q.user_id] : [])]);
   const rows: any[] = [];
   for (const p of people) {
@@ -329,7 +415,7 @@ trackingRouter.get('/report', read, wrap(async (req, res) => {
       const ev = await queryOne(`SELECT SUM(kind IN ('gps_off','permission_off')) AS off, SUM(kind = 'no_signal') AS gaps FROM hr_track_events WHERE org_id = $1 AND user_id = $2 AND at >= $3 AND at < $4`, [orgId, p.user_id, from, to]);
       rows.push({ date: d, user_id: p.user_id, full_name: p.full_name, employee_code: p.employee_code, department: p.department, km: a.km, moving_minutes: a.moving_minutes, stops: a.stops.length,
         visits: Number(v.n), location_off: Number(ev.off ?? 0), gaps: Number(ev.gaps ?? 0), mock_points: a.mock_points, first_at: a.first_at, last_at: a.last_at,
-        allowance: s.track_km_rate_paise == null ? null : Math.round(a.km * s.track_km_rate_paise) / 100 });
+        vehicle_type: p.vehicle_type ?? null, allowance: rateFor(s, p.vehicle_type) == null ? null : Math.round(a.km * rateFor(s, p.vehicle_type)!) / 100 });
     }
   }
   if (q.format === 'csv') {
@@ -344,12 +430,12 @@ trackingRouter.get('/report', read, wrap(async (req, res) => {
 trackingRouter.get('/visits', read, wrap(async (req, res) => {
   const q = parse(z.object({ from: date, to: date, user_id: uuid.optional(), format: z.enum(['json', 'csv']).default('json') }), req.query); const orgId = orgIdOf(req); const tz = await tzOf(orgId);
   const from = zonedToUtc(q.from, '00:00', tz); const to = zonedToUtc(addDays(q.to, 1), '00:00', tz);
-  const rows = (await query(`SELECT v.*, u.full_name, l.name AS location_name FROM hr_visits v JOIN users u ON u.id = v.user_id LEFT JOIN hr_locations l ON l.id = v.location_id
+  const rows = (await query(`SELECT v.*, u.full_name, l.name AS location_name, dp.name AS partner_name, ln.full_name AS learner_name FROM hr_visits v JOIN users u ON u.id = v.user_id LEFT JOIN hr_locations l ON l.id = v.location_id LEFT JOIN demo_partners dp ON dp.id = v.partner_id LEFT JOIN learners ln ON ln.id = v.learner_id
      WHERE v.org_id = $1 AND v.started_at >= $2 AND v.started_at < $3 ${q.user_id ? 'AND v.user_id = $4' : ''} ORDER BY v.started_at DESC LIMIT 2000`, [orgId, from, to, ...(q.user_id ? [q.user_id] : [])])).map(shapeVisit);
   if (q.format === 'csv') {
     const local = (v: any) => (v ? new Intl.DateTimeFormat('en-GB', { timeZone: tz, dateStyle: 'short', timeStyle: 'short' }).format(new Date(v)) : '');
-    const head = ['Employee', 'Client / school', 'Purpose', 'Started', 'Ended', 'Minutes', 'Saved location', 'Latitude', 'Longitude', 'Notes', 'Outcome', 'Photo'];
-    const body = rows.map((r) => [r.full_name, r.client_name, r.purpose, local(r.started_at), local(r.ended_at), r.minutes ?? '', r.location_name ?? '', r.lat ?? '', r.lng ?? '', r.notes ?? '', r.outcome ?? '', r.photo_file_id ? 'yes' : 'no'].map(csvCell).join(','));
+    const head = ['Employee', 'Client / school', 'Purpose', 'Started', 'Ended', 'Minutes', 'Saved location', 'Latitude', 'Longitude', 'Notes', 'Outcome', 'Photo', 'School (CRM)', 'Family (CRM)', 'Next follow-up', 'Form answers'];
+    const body = rows.map((r) => [r.full_name, r.client_name, r.purpose, local(r.started_at), local(r.ended_at), r.minutes ?? '', r.location_name ?? '', r.lat ?? '', r.lng ?? '', r.notes ?? '', r.outcome ?? '', r.photo_file_id ? 'yes' : 'no', r.partner_name ?? '', r.learner_name ?? '', r.followup_on ?? '', r.form_answers ? Object.entries(r.form_answers).map(([k, x]) => `${k}: ${x}`).join('; ') : ''].map(csvCell).join(','));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="visits-${q.from}-to-${q.to}.csv"`);
     return res.send(`\ufeff${[head.join(','), ...body].join('\r\n')}`);
   }
@@ -367,11 +453,18 @@ trackingRouter.put('/people/:userId', manage, wrap(async (req, res) => {
 }));
 trackingRouter.get('/settings', read, wrap(async (req, res) => {
   const s = await settingsOf(orgIdOf(req));
-  ok(res, { ping_seconds: s.track_ping_seconds, offline_alert_min: s.track_offline_alert_min, keep_days: s.track_keep_days, km_rate: rs(s.track_km_rate_paise), selfie_check_in: s.selfie_check_in });
+  ok(res, { ping_seconds: s.track_ping_seconds, offline_alert_min: s.track_offline_alert_min, keep_days: s.track_keep_days, km_rate: rs(s.track_km_rate_paise), selfie_check_in: s.selfie_check_in,
+    vehicle_rates: Object.fromEntries(VEHICLES.map((v) => [v, rs(s.track_rates_paise[v] ?? null)])), daily_summary_manager: s.daily_summary_manager });
 }));
 trackingRouter.put('/settings', manage, wrap(async (req, res) => {
   const b = parse(z.object({ ping_seconds: z.coerce.number().int().min(15).max(900), offline_alert_min: z.coerce.number().int().min(5).max(240), keep_days: z.coerce.number().int().min(7).max(400),
-    km_rate: z.coerce.number().min(0).max(1000).nullish(), selfie_check_in: z.boolean() }), req.body); const orgId = orgIdOf(req); await settingsOf(orgId);
+    km_rate: z.coerce.number().min(0).max(1000).nullish(), selfie_check_in: z.boolean(), vehicle_rates: z.record(z.enum(VEHICLES), z.coerce.number().min(0).max(1000).nullish()).optional(),
+    daily_summary_manager: z.boolean().optional() }), req.body); const orgId = orgIdOf(req); await settingsOf(orgId);
+  if (b.vehicle_rates) {
+    const rates = Object.fromEntries(Object.entries(b.vehicle_rates).filter(([, v]) => v != null && v > 0).map(([k, v]) => [k, Math.round(v! * 100)]));
+    await exec(`UPDATE hr_settings SET track_rates_paise = $2 WHERE org_id = $1`, [orgId, JSON.stringify(rates)]);
+  }
+  if (b.daily_summary_manager != null) await exec(`UPDATE hr_settings SET daily_summary_manager = $2 WHERE org_id = $1`, [orgId, b.daily_summary_manager]);
   await exec(`UPDATE hr_settings SET track_ping_seconds = $2, track_offline_alert_min = $3, track_keep_days = $4, track_km_rate_paise = $5, selfie_check_in = $6 WHERE org_id = $1`,
     [orgId, b.ping_seconds, b.offline_alert_min, b.keep_days, b.km_rate == null || b.km_rate === 0 ? null : Math.round(b.km_rate * 100), b.selfie_check_in]);
   await audit({ orgId, actor: req.user, action: 'hr.tracking_settings', entityType: 'hr_settings', entityId: null, next: b, req });
@@ -381,21 +474,22 @@ trackingRouter.put('/settings', manage, wrap(async (req, res) => {
 /** Travel allowance for a month: one expense claim per person (km × rate), waiting for approval like any claim. Once per person and month. */
 trackingRouter.post('/allowance', manage, wrap(async (req, res) => {
   const b = parse(z.object({ month: monthQ }), req.body); const orgId = orgIdOf(req); const s = await settingsOf(orgId); const tz = await tzOf(orgId);
-  if (s.track_km_rate_paise == null) throw conflict('Set the travel allowance per km in the tracking settings first.', 'NO_RATE');
+  if (s.track_km_rate_paise == null && !Object.values(s.track_rates_paise).some((v) => (v ?? 0) > 0)) throw conflict('Set the travel allowance per km in the tracking settings first.', 'NO_RATE');
   const d = await today(orgId); if (b.month > d.slice(0, 7)) throw badRequest('That month has not started yet.');
   const first = `${b.month}-01`; const last = addDays(`${addDays(first, 32).slice(0, 7)}-01`, -1);
   const from = zonedToUtc(first, '00:00', tz); const to = zonedToUtc(addDays(last, 1), '00:00', tz);
-  const people = await query(`SELECT DISTINCT p.user_id, u.full_name FROM hr_track_points p JOIN users u ON u.id = p.user_id WHERE p.org_id = $1 AND p.at >= $2 AND p.at < $3`, [orgId, from, to]);
+  const people = await query(`SELECT DISTINCT p.user_id, u.full_name, e.vehicle_type FROM hr_track_points p JOIN users u ON u.id = p.user_id LEFT JOIN hr_employees e ON e.org_id = p.org_id AND e.user_id = p.user_id WHERE p.org_id = $1 AND p.at >= $2 AND p.at < $3`, [orgId, from, to]);
   const made: any[] = []; const skipped: any[] = [];
   for (const p of people) {
     if (await queryOne(`SELECT 1 AS x FROM hr_claims WHERE org_id = $1 AND user_id = $2 AND track_month = $3`, [orgId, p.user_id, b.month])) { skipped.push({ full_name: p.full_name, reason: 'already made' }); continue; }
+    const rate = rateFor(s, p.vehicle_type); if (rate == null) { skipped.push({ full_name: p.full_name, reason: p.vehicle_type === 'none' ? 'no vehicle' : 'no rate for the vehicle' }); continue; }
     let km = 0;
     for (let day = first; day <= last; day = addDays(day, 1)) km += analyzeDay(await pointsOf(orgId, p.user_id, zonedToUtc(day, '00:00', tz), zonedToUtc(addDays(day, 1), '00:00', tz))).km;
-    km = Math.round(km * 10) / 10; const paise = Math.round(km * s.track_km_rate_paise);
+    km = Math.round(km * 10) / 10; const paise = Math.round(km * rate);
     if (paise < 100) { skipped.push({ full_name: p.full_name, reason: 'under ₹1' }); continue; }
     const id = newId();
     await exec(`INSERT INTO hr_claims (id, org_id, user_id, category, amount_paise, spent_on, description, track_month) VALUES ($1,$2,$3,'travel',$4,$5,$6,$7)`,
-      [id, orgId, p.user_id, paise, last > d ? d : last, `Travel allowance ${b.month}: ${km} km (GPS estimate) × ₹${s.track_km_rate_paise / 100}/km`, b.month]);
+      [id, orgId, p.user_id, paise, last > d ? d : last, `Travel allowance ${b.month}: ${km} km (GPS estimate) × ₹${rate / 100}/km${p.vehicle_type ? ` (${String(p.vehicle_type).replace('_', ' ')})` : ''}`, b.month]);
     await act(orgId, p.user_id, req.user!.id, 'travel_allowance_made', `${km} km for ${b.month}: ₹${paise / 100}, waiting for approval`);
     made.push({ user_id: p.user_id, full_name: p.full_name, km, amount: paise / 100, claim_id: id });
   }
