@@ -24,11 +24,13 @@ final class Store {
     static String key(Context c) { return prefs(c).getString("key", null); }
     static boolean linked(Context c) { return key(c) != null; }
     static String base(Context c) { return prefs(c).getString("base", c.getString(R.string.base_url)); }
+    static boolean baseConfirmed(Context c) { return prefs(c).getBoolean("base_ok", false); }
+    static void confirmBase(Context c, String base) { prefs(c).edit().putString("base", base).putBoolean("base_ok", true).apply(); }
     static int ping(Context c) { return Math.max(15, prefs(c).getInt("ping", 60)); }
     static void setPing(Context c, int s) { prefs(c).edit().putInt("ping", s).apply(); }
 
     static void link(Context c, String key, String base, int ping) {
-        prefs(c).edit().putString("key", key).putString("base", base).putInt("ping", ping).apply();
+        prefs(c).edit().putString("key", key).putString("base", base).putBoolean("base_ok", true).putInt("ping", ping).apply();
     }
     static void unlink(Context c) {
         prefs(c).edit().remove("key").apply();

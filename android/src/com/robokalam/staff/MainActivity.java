@@ -59,6 +59,9 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) { currentHost = ours(url) ? baseHost() : ""; }
             @Override public void onPageFinished(WebView v, String url) { currentHost = ours(url) ? baseHost() : ""; CookieManager.getInstance().flush(); }
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) {
+                if (r.isForMainFrame()) showSetup("Could not open " + r.getUrl().getHost() + " (" + e.getDescription() + "). Check the internet connection, or enter the right address.");
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
@@ -69,12 +72,61 @@ public class MainActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) { return chooseFile(cb, p); }
         });
         web.setDownloadListener((url, ua, cd, mime, len) -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) { } });
-        if (saved != null) web.restoreState(saved); else web.loadUrl(Store.base(this) + "/hrms");
+        if (!Store.baseConfirmed(this)) showSetup(null);
+        else if (saved != null) web.restoreState(saved); else web.loadUrl(Store.base(this) + "/hrms");
+    }
+
+    // ---------------------------------------------------------------- which Robokalam OS to open (asked once; checked before saving)
+    private void showSetup(String problem) {
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL); int pad = (int) (24 * getResources().getDisplayMetrics().density); box.setPadding(pad, pad * 2, pad, pad);
+        android.widget.TextView title = new android.widget.TextView(this); title.setText("Robokalam Staff"); title.setTextSize(24); title.setTextColor(0xFFE8352A);
+        android.widget.TextView info = new android.widget.TextView(this); info.setTextSize(15); info.setPadding(0, pad / 2, 0, pad / 2);
+        info.setText("Enter the address of your Robokalam OS, the same one you open in the browser to sign in (for example https://os.yourschool.in). Ask HR if you are not sure.");
+        android.widget.TextView err = new android.widget.TextView(this); err.setTextColor(0xFFB91C1C); err.setText(problem == null ? "" : problem);
+        final android.widget.EditText url = new android.widget.EditText(this); url.setSingleLine(true); url.setHint("https://");
+        url.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI); url.setText(Store.base(this));
+        final android.widget.Button go = new android.widget.Button(this); go.setText("Connect");
+        go.setOnClickListener(v -> {
+            String in = url.getText().toString().trim().replaceAll("/+$", "");
+            if (!in.contains("://")) in = "https://" + in;
+            final String base = in; Uri u = Uri.parse(base);
+            if (!"https".equals(u.getScheme()) || u.getHost() == null || u.getHost().indexOf('.') < 0) { err.setText("Enter an https:// address, for example https://os.yourschool.in"); return; }
+            go.setEnabled(false); err.setText("Checking " + u.getHost() + " ...");
+            new Thread(() -> {
+                String bad = checkOs(base);
+                runOnUiThread(() -> {
+                    go.setEnabled(true);
+                    if (bad != null) { err.setText(bad); return; }
+                    if (Store.linked(this) && !base.equalsIgnoreCase(Store.base(this))) {   // a key belongs to one server
+                        stopService(new Intent(this, TrackService.class)); Store.unlink(this); CheckReceiver.cancel(getApplicationContext());
+                    }
+                    Store.confirmBase(this, base);
+                    setContentView(web); web.clearHistory(); web.loadUrl(base + "/hrms");
+                });
+            }).start();
+        });
+        box.addView(title); box.addView(info); box.addView(url); box.addView(go); box.addView(err);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box); setContentView(sv);
+    }
+
+    /** Robokalam OS answers its staff-app endpoint with a JSON 401 when no key is sent; any other site does not. Returns a problem, or null if it is OS. */
+    private static String checkOs(String base) {
+        java.net.HttpURLConnection h = null;
+        try {
+            h = (java.net.HttpURLConnection) new java.net.URL(base + "/api/public/hr-track/status").openConnection();
+            h.setConnectTimeout(15000); h.setReadTimeout(15000); h.setRequestProperty("Accept", "application/json");
+            int code = h.getResponseCode(); String type = String.valueOf(h.getContentType());
+            if (code == 401 && type.contains("json")) return null;
+            return "This address answers, but it is not Robokalam OS with HRMS (or it runs an older version). Check the address with HR.";
+        } catch (java.net.UnknownHostException e) { return "This address does not exist. Check the spelling.";
+        } catch (Exception e) { return "Could not reach this address: " + e.getMessage();
+        } finally { if (h != null) h.disconnect(); }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); web.saveState(out); }
     @Override protected void onResume() { super.onResume(); new Thread(() -> TrackService.check(getApplicationContext())).start(); }
-    @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
+    @Override public void onBackPressed() { if (web.getParent() != null && web.canGoBack()) web.goBack(); else super.onBackPressed(); }
 
     private boolean hasLocation() { return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED; }
     private boolean hasBackground() { return Build.VERSION.SDK_INT < 29 || checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED; }
