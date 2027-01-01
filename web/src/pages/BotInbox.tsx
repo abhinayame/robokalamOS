@@ -69,7 +69,15 @@ export default function BotInbox() {
   // "/" opens the quick replies: "/fe" filters to shortcuts starting with fe
   const slash = text.startsWith('/') ? text.slice(1).toLowerCase() : null;
   const matches = slash === null ? [] : (qr.data ?? []).filter((x) => x.shortcut.startsWith(slash) || x.body.toLowerCase().includes(slash)).slice(0, 8);
-  const fillQr = (body: string) => { setText(body.replace(/\{name\}/g, (c?.name || '').split(' ')[0] || 'there')); setPick(0); };
+  // Phase 63: {name}, {first_name}, {child}, {batch}, {fee_due}, {next_class} are filled from the family's real records; unknown ones stay for the agent to edit
+  const fillQr = (body: string) => {
+    const quick = body.replace(/\{name\}/g, (c?.name || '').split(' ')[0] || 'there'); setText(quick); setPick(0);
+    if (!c || c.phone.includes(':') || !/\{(first_name|child|batch|fee_due|next_class)\}/.test(body)) return;
+    api.post<{ text: string; missing: string[] }>('/api/p63/quick-replies/render', { body, phone: c.phone }).then((r) => {
+      setText(r.data.text.replace(/\{name\}/g, (c?.name || '').split(' ')[0] || 'there'));
+      if (r.data.missing.length) setErr(`Not known for this chat: ${r.data.missing.map((m) => `{${m}}`).join(', ')}. Edit before sending.`);
+    }).catch(() => undefined);
+  };
   const send = (force = false) => { const t = text.trim(); if (!t || !c) return; setBusy(true); setErr(''); setLockedErr(false);
     api.post(`/api/bots/inbox/${enc(c.phone)}/reply`, { text: t, force }).then(() => { setText(''); lockAt.current = 0; thread.reload(); list.reload(); })
       .catch((e: any) => { if (e?.code === 'LOCKED') setLockedErr(true); setErr(friendly(e)); }).finally(() => setBusy(false)); };

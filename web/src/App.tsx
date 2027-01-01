@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './auth';
 import Layout from './components/Layout';
+import P63Tools from './pages/P63Tools';
+import { CounselBook, FaceKiosk, KidPage, StatusPage } from './pages/P63Public';
 import { Skeleton } from './components/ui';
 import Account from './pages/Account';
 import Audit from './pages/Audit';
@@ -142,6 +144,10 @@ export default function App() {
   if (loc.pathname.startsWith('/checkin/')) return <Routes><Route path="/checkin/:token" element={<CheckinPage />} /></Routes>;
   if (loc.pathname.startsWith('/owner-report/')) return <Routes><Route path="/owner-report/:token" element={<OwnerReportPage />} /></Routes>;
   if (loc.pathname.startsWith('/partner/')) return <Routes><Route path="/partner/:token" element={<PartnerReport />} /></Routes>;
+  if (loc.pathname.startsWith('/counsel/')) return <Routes><Route path="/counsel/:slug" element={<CounselBook />} /></Routes>;
+  if (loc.pathname.startsWith('/kid/')) return <Routes><Route path="/kid/:token" element={<KidPage />} /></Routes>;
+  if (loc.pathname === '/status') return <StatusPage />;
+  if (loc.pathname === '/kiosk/face') return <FaceKiosk />;
   if (loc.pathname.startsWith('/robot/')) return <Routes><Route path="/robot/:token" element={<RobotShare />} /></Routes>;
   if (loc.pathname.startsWith('/sign/')) return <Routes><Route path="/sign/:token" element={<SignPage />} /></Routes>;
   if (loc.pathname.startsWith('/careers/')) return <Routes><Route path="/careers/:slug" element={<PublicCareers />} /><Route path="/careers/:slug/:jobId" element={<PublicCareers />} /></Routes>;
@@ -162,6 +168,7 @@ export default function App() {
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="learners" element={<Guard perm="learner:read"><Learners /></Guard>} />
+        <Route path="tools/:tool" element={<P63Tools />} />
         <Route path="learners/import" element={<Guard perm="learner:create"><ImportLearners /></Guard>} />
         <Route path="learners/:id" element={<Learner360 />} />
         <Route path="parents" element={<Guard perm="parent:read"><Parents /></Guard>} />

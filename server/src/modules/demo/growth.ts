@@ -244,8 +244,9 @@ staffGrowth.post('/referrals/:friendId/reward', manage, wrap(async (req, res) =>
     const o = await queryOne(`SELECT demo_referral_reward FROM organizations WHERE id = $1`, [orgId], db);
     await logCrmActivity(db, { orgId, learnerId: f.referred_by_learner_id, type: 'fee_discussion', description: `Referral reward given for inviting ${f.full_name}${Number(o?.demo_referral_reward) ? ` (${rupees(Number(o!.demo_referral_reward))})` : ''}`, staffId: req.user!.id });
     await audit({ orgId, actor: req.user, action: 'demo.referral_reward_given', entityType: 'learner', entityId: f.referred_by_learner_id, next: { friend: friendId }, req }, db);
-  });
-  ok(res, { given: true });
+    // Phase 63: when the school uses the family wallet, the reward is credited there and used on the next fee
+    return (await import('../p63/growth.js')).creditReferral(db, orgId, f.referred_by_learner_id, friendId, f.full_name, Number(o?.demo_referral_reward ?? 0), req.user!);
+  }).then((wallet) => ok(res, { given: true, ...(wallet ? { wallet: { used: wallet.used_paise / 100, fees: wallet.fees } } : {}) }));
 }));
 
 /** Phase 25 settings (credit window, referral amounts, certificate design). Phase 24 settings stay on PUT /settings. */

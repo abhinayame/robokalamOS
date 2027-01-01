@@ -25,7 +25,7 @@ import { addEmployee, newEmpBody } from './admin.js';
 export const EMPLOYEE_COLUMNS = ['email', 'full_name', 'mobile', 'role', 'employee_code', 'department', 'designation', 'join_date', 'reporting_manager_email',
   'basic', 'hra', 'allowances', 'pf_applicable', 'shift_start', 'shift_end', 'grace_minutes', 'week_offs'] as const;
 type Col = typeof EMPLOYEE_COLUMNS[number];
-const ALIASES: Record<string, Col> = {
+export const ALIASES: Record<string, Col> = {
   'email': 'email', 'email address': 'email', 'e mail': 'email', 'login email': 'email',
   'full name': 'full_name', 'name': 'full_name', 'employee name': 'full_name',
   'mobile': 'mobile', 'phone': 'mobile', 'mobile number': 'mobile', 'phone number': 'mobile',

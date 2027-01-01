@@ -63,3 +63,12 @@
 .toast.ok { color: #fff; }
 .btn.on-dark:hover:not(:disabled) { background: var(--gold); color: var(--ink); filter: brightness(1.05); }
 .landing-hero .btn:not(.on-dark):hover:not(:disabled), .player-head .btn:not(.primary):not(.player-back):hover:not(:disabled) { background: rgba(255,255,255,.22); color: #fff; border-color: transparent; }
+
+/* Phase 63: simple grids and notices for the new tool screens */
+.grid-2, .grid-3, .grid-4 { display: grid; gap: 12px; }
+.grid-2 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.grid-3 { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.grid-4 { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.notice { padding: 10px 12px; border-radius: 10px; background: #eef4ff; border: 1px solid #c9dafc; color: #1e3a8a; }
+.notice.warn { background: #fff7e6; border-color: #f5d08a; color: #7a4b00; }
+.p63-chip { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; margin: 2px; font-size: 12px; }

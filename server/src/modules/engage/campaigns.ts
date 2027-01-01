@@ -129,7 +129,7 @@ function compile(orgId: string, rules: Rules) {
   return { where: `c.org_id = $1 AND c.merged_into IS NULL AND c.phone LIKE '+%' ${rule}`, params: p };
 }
 
-const audienceSchema = z.object({ segment_id: uuid.nullish(), rules: rulesSchema.nullish(), require_opt_in: z.boolean().default(true) });
+export const audienceSchema = z.object({ segment_id: uuid.nullish(), rules: rulesSchema.nullish(), require_opt_in: z.boolean().default(true) });
 type Audience = z.infer<typeof audienceSchema>;
 const rulesOf = async (orgId: string, a: Audience): Promise<Rules> => {
   if (a.segment_id) { const s = await queryOne(`SELECT rules FROM wa_segments WHERE id = $1 AND org_id = $2`, [a.segment_id, orgId]); if (!s) throw badRequest('That segment no longer exists.'); return rulesSchema.parse(j(s.rules, {})); }
@@ -356,7 +356,7 @@ async function readyToSend(c: any) {
 }
 
 /** Review: how many get it, who is skipped and why, the estimated cost, and whether the number's daily limit covers it. */
-async function review(c: any) {
+export async function review(c: any) {
   const { problems, conn, t } = await readyToSend(c);
   const aud = c.audience ? await resolveAudience(c.org_id, audienceSchema.parse(j(c.audience, {}))) : null;
   const phones = aud?.eligible.map((x) => x.phone) ?? [];
@@ -398,7 +398,7 @@ function fieldValue(key: string, x: any): string {
   const v = (x.custom ?? {})[key.slice(7)]; return v == null ? '' : String(v).trim();
 }
 /** One person's template values. Links become tracked links when a token is given. */
-function bodyParams(params: { type: string; value: string; fallback?: string | null }[], x: any, links: Map<string, string> | null, token: string | null) {
+export function bodyParams(params: { type: string; value: string; fallback?: string | null }[], x: any, links: Map<string, string> | null, token: string | null) {
   return params.map((p) => {
     if (p.type === 'text') return p.value;
     if (p.type === 'field') return (fieldValue(p.value, x) || p.fallback || '').slice(0, 200);
@@ -614,7 +614,7 @@ export async function runCampaignsOnce(opts: { only?: string } = {}) {
   return stats;
 }
 /** Start sending straight away after a launch (the timer would otherwise pick it up within 15 seconds). Tests drive passes themselves. */
-function kick(id: string) { if (env.NODE_ENV !== 'test') void runCampaignsOnce({ only: id }).catch((e) => logger.warn({ err: e }, 'campaign send pass failed')); }
+export function kick(id: string) { if (env.NODE_ENV !== 'test') void runCampaignsOnce({ only: id }).catch((e) => logger.warn({ err: e }, 'campaign send pass failed')); }
 let timer: NodeJS.Timeout | null = null; let busy = false;
 export function startCampaignSender(everyMs = 15_000) {
   if (timer) return; timer = setInterval(() => { if (busy) return; busy = true; runCampaignsOnce().then(() => beat('campaigns')).catch((e) => logger.warn({ err: e }, 'campaign sender pass failed')).finally(() => { busy = false; }); }, everyMs); timer.unref?.();
