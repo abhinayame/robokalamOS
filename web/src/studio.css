@@ -1,114 +1,81 @@
-/* Studio look (signed-in app only, everything scoped under .app so public pages and login are untouched).
- * Calm and premium: a deep-teal menu rail, a soft grey canvas, white cards with a faint mint glow, small uppercase labels over big
+/* Studio look for WhatsApp Engage only. Every rule is scoped under .content.engage, so the menu, the rest of the OS and public pages keep
+ * their own colours and icons. Calm and premium in a light green: a soft canvas, white cards with a faint mint glow, small uppercase labels over big
  * numbers, flat solid buttons and underlined tabs. Each module keeps its own accent (--acc: Engage green, HRMS red, section hue). */
 :root {
-  --rail: #0E3B36; --rail-2: #0A2C29; --rail-ink: #E8F3F0; --rail-muted: #8FB5AE;
-  --cta: #0F4C45; --cta-hover: #0B3B36; --mint: #E7F7EF; --mint-2: #D2F0E2; --studio-bg: #F3F5F4; --studio-line: #E6EAE8; --studio-ink: #10231F;
+  --cta: #1FA25A; --cta-hover: #178A4B; --mint: #E9FAF0; --mint-2: #CDF3DC; --studio-bg: #F4F8F5; --studio-line: #E6EAE8; --studio-ink: #10231F;
   --studio-muted: #5F6F6B; --violet: #8B6FD6; --violet-soft: #EEE8FB;
 }
 
-/* ------------------------------------------------ menu rail */
-.app .sidebar { background: linear-gradient(180deg, var(--rail) 0%, var(--rail-2) 100%); color: var(--rail-ink); border-right: none; box-shadow: 2px 0 18px rgba(8, 35, 31, .12); scrollbar-color: rgba(255,255,255,.18) transparent; }
-.app .brand { color: #fff; } .app .brand b { color: #fff; } .app .brand span { color: var(--rail-muted); }
-.app .brand-mark:not(.logo) { background: linear-gradient(135deg, #2FD08A, #0FA968); box-shadow: 0 6px 16px -6px rgba(47, 208, 138, .6); }
-.app .nav-collapse { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.14); color: var(--rail-ink); }
-.app .nav-collapse:hover { background: rgba(255,255,255,.14); }
-.app .nav-group.hued .nav-label, .app .nav-label { color: var(--rail-muted); }
-.app .nav-group.hued .nav-label::before { background: var(--g); box-shadow: 0 0 0 3px color-mix(in srgb, var(--g) 25%, transparent); }
-.app .nav-link, .app .nav-group.hued .nav-link { color: rgba(232, 243, 240, .86); font-weight: 600; }
-.app .nav-link:hover, .app .nav-group.hued .nav-link:hover { background: rgba(255,255,255,.08); color: #fff; transform: none; }
-.app .nav-ico, .app .nav-group.hued .nav-ico { background: transparent; color: rgba(232, 243, 240, .9); width: 30px; height: 30px; }
-.app .nav-link:hover .nav-ico { transform: none; }
-.app .nav-link.active, .app .nav-group.hued .nav-link.active { background: #fff; color: var(--rail); font-weight: 700; box-shadow: 0 6px 16px -8px rgba(0,0,0,.45); }
-.app .nav-link.active .nav-ico, .app .nav-group.hued .nav-link.active .nav-ico { background: var(--mint); color: var(--rail); box-shadow: none; border-radius: 50%; }
-.app .nav-link.active::after, .app .nav-group.hued .nav-link.active::after { background: var(--g, #2FD08A); }
-.app .sidebar .nav-group:last-child { border-top: 1px solid rgba(255,255,255,.1); padding-top: 10px; }
-/* collapsed menu: an icon rail with a short label under each icon */
-@media (min-width: 861px) {
-  .app.nav-mini { grid-template-columns: 84px 1fr; }
-  .app.nav-mini .nav-group { border-top-color: rgba(255,255,255,.1); }
-  .app.nav-mini .nav-group .nav-label, .app.nav-mini .nav-group.hued .nav-label { display: none; }
-  .app.nav-mini .nav-link { flex-direction: column; gap: 3px; padding: 7px 2px; border-radius: 12px; }
-  .app.nav-mini .nav-link .nav-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 9.5px; line-height: 1.15; text-align: center; font-weight: 600; max-width: 76px; }
-  .app.nav-mini .nav-link.active { background: transparent; color: #fff; box-shadow: none; }
-  .app.nav-mini .nav-link.active .nav-ico { background: #fff; color: var(--rail); box-shadow: 0 4px 12px -4px rgba(0,0,0,.5); }
-  .app.nav-mini .nav-link.active::after { display: none; }
-}
-
-/* ------------------------------------------------ canvas and top bar */
-.app .main { background: var(--studio-bg); }
-.app .topbar { background: rgba(255,255,255,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--studio-line); }
-.app .content.look { --hr-bg: var(--studio-bg); --hr-line: var(--studio-line); --hr-ink: var(--studio-ink); background: var(--studio-bg); }
-.app .content.look.engage { --acc: #0F8A5F; --cta: #0F4C45; --cta-hover: #0B3B36; }
-.app .content.look.hrms { --cta: #D93025; --cta-hover: #B3261E; }
+.app .content.engage { --hr-bg: var(--studio-bg); --hr-line: var(--studio-line); --hr-ink: var(--studio-ink); background: var(--studio-bg); }
+.app .content.engage { --acc: #22B566; --cta: #1FA25A; --cta-hover: #178A4B; }
 
 /* module bar (Engage, HRMS): white, underlined tabs, quiet second row */
-.app .hr-modbar { border-bottom-color: var(--studio-line); box-shadow: 0 1px 0 rgba(16,35,31,.02); }
-.app .hr-mod { color: var(--studio-muted); font-weight: 600; padding: 15px 14px 13px; border-bottom-width: 3px; }
-.app .hr-mod:hover { background: transparent; color: var(--studio-ink); }
-.app .hr-mod.on { color: var(--studio-ink); font-weight: 700; border-bottom-color: var(--acc); }
-.app .hr-subs { background: #fff; border-top-color: var(--studio-line); }
-.app .hr-sub { color: var(--studio-muted); }
-.app .hr-sub.on { background: var(--mint); color: var(--cta); }
-.app .engage .hr-sub.on { background: var(--mint); color: var(--cta); }
-.app .eg-logo { background: linear-gradient(135deg, #2FD08A, #0FA968); }
+.app .content.engage .hr-modbar { border-bottom-color: var(--studio-line); box-shadow: 0 1px 0 rgba(16,35,31,.02); }
+.app .content.engage .hr-mod { color: var(--studio-muted); font-weight: 600; padding: 15px 14px 13px; border-bottom-width: 3px; }
+.app .content.engage .hr-mod:hover { background: transparent; color: var(--studio-ink); }
+.app .content.engage .hr-mod.on { color: var(--studio-ink); font-weight: 700; border-bottom-color: var(--acc); }
+.app .content.engage .hr-subs { background: #fff; border-top-color: var(--studio-line); }
+.app .content.engage .hr-sub { color: var(--studio-muted); }
+.app .content.engage .hr-sub.on { background: var(--mint); color: var(--cta); }
+.app .content.engage .hr-sub.on { background: var(--mint); color: var(--cta); }
+.app .content.engage .eg-logo { background: linear-gradient(135deg, #2FD08A, #0FA968); }
 
 /* ------------------------------------------------ page heading: plain, large, no boxes or stripes */
-.app .page-head h1 { background: none; -webkit-text-fill-color: currentColor; color: var(--studio-ink); font-weight: 700; letter-spacing: -.02em; }
-.app .look .page-head.sec-head { background: transparent; border: none; box-shadow: none; padding: 4px 0 2px; margin-bottom: 18px; }
-.app .look .page-head.sec-head::before { display: none; }
-.app .look .page-head.sec-head h1 { font-size: 26px; }
+.app .content.engage .page-head h1 { background: none; -webkit-text-fill-color: currentColor; color: var(--studio-ink); font-weight: 700; letter-spacing: -.02em; }
+.app .content.engage .page-head.sec-head { background: transparent; border: none; box-shadow: none; padding: 4px 0 2px; margin-bottom: 18px; }
+.app .content.engage .page-head.sec-head::before { display: none; }
+.app .content.engage .page-head.sec-head h1 { font-size: 26px; }
 
 /* ------------------------------------------------ cards */
-.app .card { background: #fff; border: 1px solid var(--studio-line); border-radius: 18px; box-shadow: 0 1px 2px rgba(16,35,31,.04), 0 10px 30px -18px rgba(16,35,31,.18); }
-.app .look .card { border-color: var(--studio-line); border-radius: 18px; }
-.app .card h3 { color: var(--studio-ink); font-weight: 700; }
-.app .card-head { background: #fff; }
-.app .card.glow, .app .glow-card { background: radial-gradient(520px 260px at 100% 0%, var(--mint), transparent 62%), #fff; }
-.app .card.glow-violet { background: radial-gradient(520px 260px at 100% 0%, var(--violet-soft), transparent 62%), #fff; }
+.app .content.engage .card { background: #fff; border: 1px solid var(--studio-line); border-radius: 18px; box-shadow: 0 1px 2px rgba(16,35,31,.04), 0 10px 30px -18px rgba(16,35,31,.18); }
+.app .content.engage .card { border-color: var(--studio-line); border-radius: 18px; }
+.app .content.engage .card h3 { color: var(--studio-ink); font-weight: 700; }
+.app .content.engage .card-head { background: #fff; }
+.app .content.engage .card.glow, .app .content.engage .glow-card { background: radial-gradient(520px 260px at 100% 0%, var(--mint), transparent 62%), #fff; }
+.app .content.engage .card.glow-violet { background: radial-gradient(520px 260px at 100% 0%, var(--violet-soft), transparent 62%), #fff; }
 
 /* stat tiles: small uppercase label, then a big number; the icon sits quietly top right */
-.app .stat { display: flex; flex-direction: column; gap: 2px; padding: 18px 18px 16px; background: radial-gradient(240px 140px at 100% 0%, var(--mint), transparent 70%), #fff; }
-.app .stat::after { display: none; }
-.app .stat .stat-top { position: absolute; top: 14px; right: 14px; margin: 0; }
-.app .stat .stat-top .icon-tile { opacity: .85; }
-.app .stat .l { order: -1; text-transform: uppercase; letter-spacing: .08em; font-size: 11px; font-weight: 700; color: var(--studio-muted); padding-right: 40px; }
-.app .stat .v { background: none; -webkit-text-fill-color: currentColor; color: var(--studio-ink); font-size: 30px; font-weight: 700; letter-spacing: -.02em; margin-top: 6px; line-height: 1.1; }
-.app .stat .s { color: var(--studio-muted); font-size: 12.5px; }
-.app .look .summary-grid > div, .app .look .summary-grid > button.drill { border-radius: 16px; background: radial-gradient(200px 120px at 100% 0%, color-mix(in srgb, var(--tile, var(--acc)) 9%, #fff), transparent 70%), #fff; }
-.app .look .summary-grid > div::before, .app .look .summary-grid > button.drill::before { display: none; }
-.app .look .summary-grid span { text-transform: uppercase; letter-spacing: .06em; font-size: 11px; }
+.app .content.engage .stat { display: flex; flex-direction: column; gap: 2px; padding: 18px 18px 16px; background: radial-gradient(240px 140px at 100% 0%, var(--mint), transparent 70%), #fff; }
+.app .content.engage .stat::after { display: none; }
+.app .content.engage .stat .stat-top { position: absolute; top: 14px; right: 14px; margin: 0; }
+.app .content.engage .stat .stat-top .icon-tile { opacity: .85; }
+.app .content.engage .stat .l { order: -1; text-transform: uppercase; letter-spacing: .08em; font-size: 11px; font-weight: 700; color: var(--studio-muted); padding-right: 40px; }
+.app .content.engage .stat .v { background: none; -webkit-text-fill-color: currentColor; color: var(--studio-ink); font-size: 30px; font-weight: 700; letter-spacing: -.02em; margin-top: 6px; line-height: 1.1; }
+.app .content.engage .stat .s { color: var(--studio-muted); font-size: 12.5px; }
+.app .content.engage .summary-grid > div, .app .content.engage .summary-grid > button.drill { border-radius: 16px; background: radial-gradient(200px 120px at 100% 0%, color-mix(in srgb, var(--tile, var(--acc)) 9%, #fff), transparent 70%), #fff; }
+.app .content.engage .summary-grid > div::before, .app .content.engage .summary-grid > button.drill::before { display: none; }
+.app .content.engage .summary-grid span { text-transform: uppercase; letter-spacing: .06em; font-size: 11px; }
 
 /* ------------------------------------------------ buttons: flat, solid, confident */
-.app .btn { border-radius: 8px; border-color: #D5DDDA; font-weight: 600; box-shadow: none; }
-.app .btn:hover:not(:disabled) { background: #F4F8F6; transform: none; box-shadow: none; border-color: #C3CFCB; }
-.app .btn.primary { background: var(--cta); border-color: var(--cta); color: #fff; box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--cta) 80%, transparent); filter: none; }
-.app .btn.primary:hover:not(:disabled) { background: var(--cta-hover); border-color: var(--cta-hover); box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--cta) 80%, transparent); filter: none; }
-.app .btn.primary:disabled { opacity: .5; }
-.app .btn.outline { border: 1.5px solid var(--cta); color: var(--cta); background: #fff; font-weight: 700; }
-.app .btn.cap { text-transform: uppercase; letter-spacing: .06em; font-weight: 700; padding: 11px 20px; }
-.app .btn.ghost { border-color: transparent; background: transparent; }
-.app .topbar .btn.sm { border-radius: 999px; }
+.app .content.engage .btn { border-radius: 8px; border-color: #D5DDDA; font-weight: 600; box-shadow: none; }
+.app .content.engage .btn:hover:not(:disabled) { background: #F4F8F6; transform: none; box-shadow: none; border-color: #C3CFCB; }
+.app .content.engage .btn.primary { background: var(--cta); border-color: var(--cta); color: #fff; box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--cta) 80%, transparent); filter: none; }
+.app .content.engage .btn.primary:hover:not(:disabled) { background: var(--cta-hover); border-color: var(--cta-hover); box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--cta) 80%, transparent); filter: none; }
+.app .content.engage .btn.primary:disabled { opacity: .5; }
+.app .content.engage .btn.outline { border: 1.5px solid var(--cta); color: var(--cta); background: #fff; font-weight: 700; }
+.app .content.engage .btn.cap { text-transform: uppercase; letter-spacing: .06em; font-weight: 700; padding: 11px 20px; }
+.app .content.engage .btn.ghost { border-color: transparent; background: transparent; }
+.app .content.engage .topbar .btn.sm { border-radius: 999px; }
 
 /* tabs: underline, not pills */
-.app .tabs { background: transparent; padding: 0; border-radius: 0; border-bottom: 1px solid var(--studio-line); gap: 4px; width: auto; }
-.app .tab { border-radius: 0; padding: 10px 14px; color: var(--studio-muted); font-weight: 600; border-bottom: 3px solid transparent; }
-.app .tab.active, .app .tab[aria-selected="true"], .app .tab.active:hover, .app .tab[aria-selected="true"]:hover { background: transparent; box-shadow: none; color: var(--studio-ink); border-bottom: 3px solid var(--acc, var(--cta)); }
+.app .content.engage .tabs { background: transparent; padding: 0; border-radius: 0; border-bottom: 1px solid var(--studio-line); gap: 4px; width: auto; }
+.app .content.engage .tab { border-radius: 0; padding: 10px 14px; color: var(--studio-muted); font-weight: 600; border-bottom: 3px solid transparent; }
+.app .content.engage .tab.active, .app .content.engage .tab[aria-selected="true"], .app .content.engage .tab.active:hover, .app .content.engage .tab[aria-selected="true"]:hover { background: transparent; box-shadow: none; color: var(--studio-ink); border-bottom: 3px solid var(--acc, var(--cta)); }
 
 /* tables: white, airy, quiet uppercase headings */
-.app .t th, .app .look .t th { background: #fff; color: var(--studio-muted); font-size: 11px; letter-spacing: .07em; text-transform: uppercase; font-weight: 700; border-bottom: 1px solid var(--studio-line); padding: 12px 14px; }
-.app .t td, .app .look .t td { padding: 13px 14px; border-bottom: 1px solid #EFF2F1; }
-.app .t tbody tr:hover, .app .look .t tbody tr:hover { background: #F7FAF9; }
+.app .content.engage .t th, .app .content.engage .t th { background: #fff; color: var(--studio-muted); font-size: 11px; letter-spacing: .07em; text-transform: uppercase; font-weight: 700; border-bottom: 1px solid var(--studio-line); padding: 12px 14px; }
+.app .content.engage .t td, .app .content.engage .t td { padding: 13px 14px; border-bottom: 1px solid #EFF2F1; }
+.app .content.engage .t tbody tr:hover, .app .content.engage .t tbody tr:hover { background: #F7FAF9; }
 
 /* badges and inputs */
-.app .badge { border-radius: 999px; font-weight: 700; font-size: 11.5px; letter-spacing: .01em; }
-.app .badge.ok { background: #DDF5E8; color: #0B6B45; }
-.app .input:focus, .app .select:focus, .app .textarea:focus { border-color: var(--cta); box-shadow: 0 0 0 4px color-mix(in srgb, var(--cta) 12%, transparent); }
-.app .input, .app .select, .app .textarea { border-radius: 10px; }
+.app .content.engage .badge { border-radius: 999px; font-weight: 700; font-size: 11.5px; letter-spacing: .01em; }
+.app .content.engage .badge.ok { background: #DDF5E8; color: #0B6B45; }
+.app .content.engage .input:focus, .app .content.engage .select:focus, .app .content.engage .textarea:focus { border-color: var(--cta); box-shadow: 0 0 0 4px color-mix(in srgb, var(--cta) 12%, transparent); }
+.app .content.engage .input, .app .content.engage .select, .app .content.engage .textarea { border-radius: 10px; }
 
 /* small uppercase field label used by the Studio cards */
-.app .kicker { text-transform: uppercase; letter-spacing: .08em; font-size: 11.5px; font-weight: 700; color: var(--studio-muted); }
-.app .bignum { font-size: 40px; font-weight: 700; letter-spacing: -.03em; color: var(--studio-ink); line-height: 1.05; font-variant-numeric: tabular-nums; }
+.app .content.engage .kicker { text-transform: uppercase; letter-spacing: .08em; font-size: 11.5px; font-weight: 700; color: var(--studio-muted); }
+.app .content.engage .bignum { font-size: 40px; font-weight: 700; letter-spacing: -.03em; color: var(--studio-ink); line-height: 1.05; font-variant-numeric: tabular-nums; }
 
 /* ------------------------------------------------ Studio building blocks (Engage dashboard, campaign report) */
 .st-grid { display: grid; gap: 18px; grid-template-columns: minmax(0, 2.1fr) minmax(280px, 1fr); align-items: start; }
@@ -135,7 +102,7 @@ a.st-tile:hover, a.st-chip:hover { border-color: #BFD9D0; }
 .st-chips { display: grid; gap: 12px; }
 .st-chip { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 16px; text-decoration: none; color: var(--studio-ink); background: linear-gradient(90deg, #fff 55%, var(--mint)); border: 1px solid var(--studio-line); font-weight: 700; font-size: 16px; }
 .st-chip small { display: block; font-size: 11.5px; font-weight: 600; color: var(--studio-muted); }
-.st-chip .ic-round { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--rail); color: #fff; }
+.st-chip .ic-round { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--cta); color: #fff; }
 .st-chip .ic-round.wa { background: #25D366; }
 .st-chip .ic-round.violet { background: var(--violet); }
 .st-profile { padding: 22px; text-align: center; background: radial-gradient(420px 260px at 0% 100%, var(--mint), transparent 60%), #fff; }
@@ -187,28 +154,26 @@ a.st-tile:hover, a.st-chip:hover { border-color: #BFD9D0; }
 
 /* ------------------------------------------------ the older playful admin screens (Team inbox, bots, broadcasts, drips …) inside the app:
  * same structure, Studio colours and type. Public demo pages (.rkf) keep their own style. */
-.app .rkf-admin {
+.app .content.engage .rkf-admin {
   --rk-ink: var(--studio-ink); --rk-ink-soft: #3C4F4A; --rk-muted: var(--studio-muted); --rk-line: var(--studio-line);
-  --rk-violet: #0F4C45; --rk-violet-2: #14735F; --rk-iris-soft: var(--mint); --rk-grad: linear-gradient(90deg, #0F4C45, #0F4C45);
-  --rk-grad-wide: linear-gradient(90deg, #0F4C45, #14735F); --rk-display: var(--font); --rk-sans: var(--font);
+  --rk-violet: #1FA25A; --rk-violet-2: #22B566; --rk-iris-soft: var(--mint); --rk-grad: linear-gradient(90deg, #1FA25A, #1FA25A);
+  --rk-grad-wide: linear-gradient(90deg, #1FA25A, #22B566); --rk-display: var(--font); --rk-sans: var(--font);
   --rk-shadow: 0 1px 2px rgba(16,35,31,.04), 0 10px 30px -18px rgba(16,35,31,.18); --rk-shadow-lift: 0 4px 10px rgba(16,35,31,.06), 0 24px 50px -24px rgba(16,35,31,.3);
 }
-.app .rkf-admin .rk-display, .app .rkf-admin h1, .app .rkf-admin h2 { font-family: var(--font); letter-spacing: -.02em; color: var(--studio-ink); font-weight: 700; }
-.app .rkf-admin .rk-btn { border-radius: 8px; height: 44px; font-weight: 700; box-shadow: none; transform: none; }
-.app .rkf-admin .rk-btn:hover { transform: none; filter: none; }
-.app .rkf-admin .rk-btn.sm { height: 36px; font-size: 13.5px; padding: 0 14px; }
-.app .rkf-admin .rk-btn.primary { background: var(--cta); color: #fff; box-shadow: 0 6px 14px -8px rgba(15,76,69,.8); }
-.app .rkf-admin .rk-btn.primary:hover { background: var(--cta-hover); }
-.app .rkf-admin .rk-btn.ghost { background: #fff; border: 1px solid #D5DDDA; color: var(--studio-ink); }
-.app .rkf-admin .rk-btn.ghost:hover { background: #F4F8F6; border-color: #C3CFCB; }
-.app .rkf-admin .rk-card, .app .rkf-admin .rk-tile { border-radius: 18px; }
-.app .rkf-admin .rk-tile .l { text-transform: uppercase; letter-spacing: .07em; font-size: 11px; color: var(--studio-muted); }
-.app .rkf-admin .rk-chip.ok { background: #DDF5E8; color: #0B6B45; }
+.app .content.engage .rkf-admin .rk-display, .app .content.engage .rkf-admin h1, .app .content.engage .rkf-admin h2 { font-family: var(--font); letter-spacing: -.02em; color: var(--studio-ink); font-weight: 700; }
+.app .content.engage .rkf-admin .rk-btn { border-radius: 8px; height: 44px; font-weight: 700; box-shadow: none; transform: none; }
+.app .content.engage .rkf-admin .rk-btn:hover { transform: none; filter: none; }
+.app .content.engage .rkf-admin .rk-btn.sm { height: 36px; font-size: 13.5px; padding: 0 14px; }
+.app .content.engage .rkf-admin .rk-btn.primary { background: var(--cta); color: #fff; box-shadow: 0 6px 14px -8px rgba(31,162,90,.7); }
+.app .content.engage .rkf-admin .rk-btn.primary:hover { background: var(--cta-hover); }
+.app .content.engage .rkf-admin .rk-btn.ghost { background: #fff; border: 1px solid #D5DDDA; color: var(--studio-ink); }
+.app .content.engage .rkf-admin .rk-btn.ghost:hover { background: #F4F8F6; border-color: #C3CFCB; }
+.app .content.engage .rkf-admin .rk-card, .app .content.engage .rkf-admin .rk-tile { border-radius: 18px; }
+.app .content.engage .rkf-admin .rk-tile .l { text-transform: uppercase; letter-spacing: .07em; font-size: 11px; color: var(--studio-muted); }
+.app .content.engage .rkf-admin .rk-chip.ok { background: #DDF5E8; color: #0B6B45; }
 
 /* Templates: "Your templates / Example gallery" switch as underlined tabs */
-.app .tp-switch { background: transparent; border: none; border-bottom: 1px solid var(--studio-line); border-radius: 0; padding: 0; gap: 4px; }
-.app .tp-switch button { border-radius: 0; border-bottom: 3px solid transparent; color: var(--studio-muted); padding: 10px 14px; }
-.app .tp-switch button.on { background: transparent; box-shadow: none; color: var(--studio-ink); border-bottom-color: var(--acc, var(--cta)); }
+.app .content.engage .tp-switch { background: transparent; border: none; border-bottom: 1px solid var(--studio-line); border-radius: 0; padding: 0; gap: 4px; }
+.app .content.engage .tp-switch button { border-radius: 0; border-bottom: 3px solid transparent; color: var(--studio-muted); padding: 10px 14px; }
+.app .content.engage .tp-switch button.on { background: transparent; box-shadow: none; color: var(--studio-ink); border-bottom-color: var(--acc, var(--cta)); }
 
-/* the home dashboard's welcome banner and chosen chips follow the rail's deep teal */
-.app { --hero: linear-gradient(135deg, #0F4C45 0%, #13705C 100%); }
