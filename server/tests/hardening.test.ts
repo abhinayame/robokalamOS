@@ -49,6 +49,7 @@ describe('every route says who may call it', () => {
     'modules/hr/letters.ts: POST /hr-letter/:token': 'public by design: signing needs the link and the e-mailed code; rate limited',
     'modules/hr/letters.ts: POST /hr-letter/:token/decline': 'public by design: the link holder declines their own offer',
     'modules/hr/letters.ts: GET /hr-letter/:token/pdf': 'public by design: the link holder downloads their own letter',
+    'modules/library/index.ts: GET /library-file/:token': 'public by design: the single-use, 5-minute link made only after the employee enters the code e-mailed to their own address; hashed and logged',
     // Phase 63
     'modules/p63/growth.ts: GET /counsel/:slug': 'public counselling booking page (off unless the school switches it on); shows only free times and the school name; rate limited',
     'modules/p63/growth.ts: POST /counsel/:slug/book': 'public booking: honeypot, rate limit, slot checks; returns nothing about existing families',
