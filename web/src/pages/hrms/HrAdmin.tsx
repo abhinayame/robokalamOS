@@ -53,10 +53,12 @@ export function HrEmployees() {
   const { can } = useAuth(); const manage = can('hr:manage');
   const [f, setF] = useState({ q: '', department: '', status: 'active' });
   const q = useFetch(() => api.get(`/api/hr/employees${qs(f)}`).then((r) => r.data), [f.q, f.department, f.status]);
-  const s = useSettings(); const [add, setAdd] = useState(false); const [imp, setImp] = useState(false); const nav = useNavigate();
+  const s = useSettings(); const [add, setAdd] = useState(false); const [imp, setImp] = useState(false); const [fromStaff, setFromStaff] = useState(false); const nav = useNavigate();
+  const waiting = useFetch(() => (manage ? api.get('/api/hr/staff-without-profile').then((r) => r.data as any[]) : Promise.resolve([])), [manage]);
   return <>
     <HrBand title="Employees" sub="Each employee is a staff login with an HR profile. Add one person, or many at once from a file (download the sample there). Nobody is duplicated."
       actions={<>{manage && <button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} onClick={() => setAdd(true)}>+ Add employee</button>}
+        {manage && (waiting.data?.length ?? 0) > 0 && <button className="btn" onClick={() => setFromStaff(true)}>👥 Add existing staff ({waiting.data!.length})</button>}
         {manage && <button className="btn" onClick={() => setImp(true)}>⬆ Import from a file</button>}
         <button className="btn" onClick={() => void api.getFile('/api/hr/analytics/export/employees', 'employees.csv')}>Export CSV</button></>} />
     <div className="row gap-s wrap" style={{ marginBottom: 12 }}>
@@ -70,7 +72,31 @@ export function HrEmployees() {
     </tbody></table></div>}</Async>
     {add && s.data && <EmployeeForm settings={s.data} onClose={() => setAdd(false)} onDone={q.reload} />}
     {imp && <EmployeeImport onClose={() => setImp(false)} onDone={q.reload} />}
+    {fromStaff && <FromStaff staff={waiting.data ?? []} onClose={() => setFromStaff(false)} onDone={() => { q.reload(); waiting.reload(); }} />}
   </>;
+}
+/** Staff logins made before HRMS (Settings → Staff & Roles) become employees in one go. Nothing about their login changes. */
+function FromStaff({ staff, onClose, onDone }: { staff: any[]; onClose: () => void; onDone: () => void }) {
+  const [pick, setPick] = useState<Set<string>>(() => new Set(staff.map((x) => x.id)));
+  const [join, setJoin] = useState<'login_created' | 'date' | 'none'>('login_created'); const [date, setDate] = useState(todayYmd()); const [onb, setOnb] = useState(false);
+  const { busy, run } = useAction(); const [out, setOut] = useState<any>(null);
+  const toggle = (id: string) => { const n = new Set(pick); if (n.has(id)) n.delete(id); else n.add(id); setPick(n); };
+  const go = () => run(() => api.post('/api/hr/employees/from-staff', { user_ids: [...pick], join_date: join === 'login_created' ? 'login_created' : join === 'date' ? date : null, start_onboarding: onb }))
+    .then((r: any) => { if (r) { setOut(r.data); onDone(); } });
+  if (out) return <Modal title="Done" onClose={onClose} footer={<button className="btn primary" onClick={onClose}>Close</button>}>
+    <p><b>{out.added.length}</b> added to HRMS{out.added.length ? ':' : '.'}</p>{out.added.length > 0 && <ul className="small">{out.added.map((a: any) => <li key={a.user_id}>{a.full_name}: {a.employee_code}</li>)}</ul>}
+    {out.skipped.length > 0 && <><p><b>{out.skipped.length}</b> not added:</p><ul className="small">{out.skipped.map((x: any) => <li key={x.user_id}>{x.full_name ?? x.user_id}: {x.reason}</li>)}</ul></>}
+    <p className="muted small">Add each person's department, designation, salary and shift from their employee page.</p></Modal>;
+  return <Modal wide title="Add existing staff as employees" onClose={onClose} footer={<button className="btn primary" style={{ background: HR_RED, borderColor: HR_RED }} disabled={busy || !pick.size} onClick={go}>{busy ? 'Adding…' : `Add ${pick.size} as employees`}</button>}>
+    <p className="muted small">These staff logins have no HR profile yet. Each one gets an employee ID, leave balances and a welcome note. Their login, roles and password stay as they are. Salary, department and shift can be filled in afterwards.</p>
+    <div className="row gap-s" style={{ marginBottom: 6 }}><button className="btn sm" onClick={() => setPick(new Set(staff.map((x) => x.id)))}>Select all</button><button className="btn sm" onClick={() => setPick(new Set())}>Clear</button></div>
+    <div className="table-wrap" style={{ maxHeight: 320, overflowY: 'auto' }}><table className="t"><tbody>{staff.map((x) => <tr key={x.id} onClick={() => toggle(x.id)} style={{ cursor: 'pointer' }}>
+      <td className="chk"><input type="checkbox" checked={pick.has(x.id)} onChange={() => toggle(x.id)} onClick={(e) => e.stopPropagation()} aria-label={`Add ${x.full_name}`} /></td>
+      <td><b>{x.full_name}</b><div className="muted small">{x.email}</div></td><td className="small">{x.mobile ?? ''}</td><td className="small muted">{x.roles}</td></tr>)}</tbody></table></div>
+    <Field label="Joining date"><select className="input" value={join} onChange={(e) => setJoin(e.target.value as any)} style={{ maxWidth: 320 }}><option value="login_created">The day their staff login was created</option><option value="date">One date for everyone</option><option value="none">Leave empty (fill in later)</option></select></Field>
+    {join === 'date' && <Field label="Date"><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ maxWidth: 200 }} /></Field>}
+    <label className="row gap-s small"><input type="checkbox" checked={onb} onChange={(e) => setOnb(e.target.checked)} /> Also start the joining checklist (usually not needed for people already working here)</label>
+  </Modal>;
 }
 function EmployeeForm({ settings, emp, onClose, onDone }: { settings: any; emp?: any; onClose: () => void; onDone: () => void }) {
   const staff = useFetch(() => (emp ? Promise.resolve([]) : api.get('/api/hr/staff-without-profile').then((r) => r.data)), []);
