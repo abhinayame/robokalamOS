@@ -181,7 +181,8 @@ describe('payroll', () => {
     const v = (await hr.get(`/api/hr/payroll?month=${month}`)).body.data; const row = v.rows.find((r: any) => r.user_id === w.teachers.t1.id);
     expect(row.gross).toBe(47000); expect(row.status).toBe('draft');
     // days not worked and not on leave are loss of pay; PF is 12% of the basic actually earned, capped at ₹15,000
-    expect(row.lop_days).toBeCloseTo(row.working_days - row.present_days - row.paid_leave_days, 5);
+    // loss of pay is never more than the days not worked and not on leave (days still ahead in the month are not loss of pay)
+    expect(row.lop_days).toBeLessThanOrEqual(row.working_days - row.present_days - row.paid_leave_days);
     expect(row.lop_days).toBe(0);   // added to HRMS SJ today: earlier days are not counted as absent, today she checked in
     expect(row.lop).toBeCloseTo(Math.round((4700000 / row.working_days) * row.lop_days) / 100, 2);
     expect(row.pf).toBeCloseTo(Math.round(Math.min(Math.round(3200000 * (row.working_days - row.lop_days) / row.working_days), 1500000) * 0.12) / 100, 2);

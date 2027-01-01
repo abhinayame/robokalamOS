@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { env } from '../src/config/env.js';
-import { query, queryOne } from '../src/db/pool.js';
+import { exec, query, queryOne } from '../src/db/pool.js';
 import { buildWorld, client, login, type World } from './helpers.js';
 import { estimateCost } from '../src/modules/engage/campaigns.js';
 import { countryOf, effectiveDate, loadMarkets, parsePricingPage, parseRateCard, runRateSyncOnce } from '../src/modules/engage/pricing.js';
@@ -23,11 +23,14 @@ const COUNTRIES = `
   <p>Rest of Africa – 12 markets</p><ul>${['Algeria (DZ) - 213', 'Angola (AO) - 244', 'Benin (BJ) - 229', 'Botswana (BW) - 267', 'Kenya (KE) - 254', 'Ghana (GH) - 233', 'Uganda (UG) - 256', 'Zambia (ZM) - 260', 'Tunisia (TN) - 216', 'Togo (TG) - 228', 'Mali (ML) - 223', 'Niger (NE) - 227'].map((x) => `<li>${x}</li>`).join('')}</ul>
   <p>Rest of Latin America – 3 markets</p><ul><li>Dominican Republic (DO) - 1 (809, 829, 849)</li><li>Jamaica (JM) - 1 (658, 876)</li><li>Ecuador (EC) - 593</li></ul>
   <p>Other – All other markets</p><h2>Prior updates to pricing and rates</h2><p>Saudi Arabia (SA) - 966</p>`;
+// Whether the page announces the 2027 card. After the first sync test it is off, so the later tests do not depend on today's date
+// (once 1 Jan 2027 has passed, the announced card is simply the one in force).
+let announce = true;
 const pageHtml = (o: { current?: boolean; foreign?: boolean } = {}) => `<html><body><h1>Pricing on the WhatsApp Business Platform</h1>
   <table><tr><td>INR</td><td>${o.current === false ? '' : `<a href="https://l.facebook.com/l.php?u=${encodeURIComponent(`${o.foreign ? base.replace('127.0.0.1', 'localhost') : base}/files/inr_current.csv?_nc_cat=1&oh=abc`)}&amp;h=AT0">INR list rates</a>`}</td>
   <td><a href="${base}/files/inr_tiers.csv">INR volume tiers</a></td></tr>
   <tr><td>USD</td><td><a href="${base}/files/usd.csv">USD list rates</a></td></tr></table>
-  <p>Rate cards effective January 1, 2027</p><a href="${base}/files/inr_2027.xlsx">INR rates effective Jan. 1, 2027</a>${COUNTRIES}</body></html>`;
+  ${announce ? `<p>Rate cards effective January 1, 2027</p><a href="${base}/files/inr_2027.xlsx">INR rates effective Jan. 1, 2027</a>` : ''}${COUNTRIES}</body></html>`;
 
 let w: World; let other: World;
 beforeAll(async () => {
@@ -91,6 +94,9 @@ describe('Update from Meta', () => {
     // Another organization sees none of it.
     expect((await other.admin.get('/api/engage/pricing')).body.data.source).toBeNull();
     expect(Number((await queryOne(`SELECT COUNT(*) AS n FROM wa_rate_cards WHERE org_id = $1`, [other.orgId]))!.n)).toBe(0);
+    // From here on, only the current card: the announced one would be in force once its date has passed
+    announce = false; page = pageHtml();
+    await exec(`DELETE FROM wa_rate_cards WHERE org_id = $1 AND effective_from = '2027-01-01'`, [w.orgId]);
   });
 
   it('works out a campaign\'s cost by each person\'s country, from Meta\'s table', async () => {
