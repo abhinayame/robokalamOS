@@ -269,6 +269,9 @@ describe('messages on an organization\'s own number', () => {
     expect(d.delivery.read).toBeGreaterThanOrEqual(1); expect(d.delivery.failed).toBeGreaterThanOrEqual(1); expect(d.delivery.sent).toBeGreaterThanOrEqual(d.delivery.delivered);
     expect(d.numbers.length).toBeGreaterThanOrEqual(1); expect(d.automations.bots).toBeGreaterThanOrEqual(1);
     expect(d.agents[0]).toMatchObject({ replies: expect.any(Number) });
+    // the Studio dashboard's live figures: chats written in the last 24 hours, active workflows, the number's verified name field
+    expect(d.chats_24h).toBeGreaterThanOrEqual(1); expect(d.chats_24h).toBeLessThanOrEqual(d.contacts.total); expect(typeof d.automations.workflows).toBe('number'); expect(d.numbers[0]).toHaveProperty('verified_name'); expect(d).toHaveProperty('latest_campaign');
+    expect((await other.admin.get(`/api/engage/overview?from=${day}&to=${day}`)).body.data.chats_24h).toBe(0);
     expect((await other.admin.get(`/api/engage/overview?from=${day}&to=${day}`)).body.data.conversations.total).toBe(0);
     expect((await w.admin.get(`/api/engage/overview?from=${next}&to=${prev}`)).status).toBe(400);
   });
