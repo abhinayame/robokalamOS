@@ -8,8 +8,9 @@ import { Async, Avatar, Badge, Empty, PageHead, Tabs, useFetch } from '../compon
 import { AssignmentList } from './MyAssignments';
 import { AttendanceSummary, UpcomingClasses } from './Attendance';
 import { ScoreList } from './Grades';
+import { FamilyExtras } from './P63Public';
 
-type Tab = 'overview' | 'classes' | 'assignments' | 'scores' | 'attendance' | 'achievements' | 'feedback' | 'announcements' | 'progress';
+type Tab = 'extras' | 'overview' | 'classes' | 'assignments' | 'scores' | 'attendance' | 'achievements' | 'feedback' | 'announcements' | 'progress';
 
 /** Family portal: one place for children, batches, classes, work, scores, attendance, XP, badges, feedback and announcements. */
 export default function Portal() {
@@ -27,8 +28,9 @@ export default function Portal() {
             {list.length > 1 && <div className="row wrap" role="tablist" aria-label="Choose child">{list.map((k) => (
               <button key={k.id} role="tab" aria-selected={k.id === kid.id} className={`btn ${k.id === kid.id ? 'primary' : ''}`} onClick={() => setSel(k.id)}><Avatar name={k.full_name} /> {k.full_name}</button>))}</div>}
             <div className="card card-pad row"><Avatar name={kid.full_name} lg /><div className="grow"><h2 style={{ margin: 0 }}>{kid.full_name}</h2><div className="muted small">{kid.learner_code} · {kid.batches.length} batch{kid.batches.length === 1 ? '' : 'es'}</div></div></div>
-            <Tabs value={tab} onChange={setTab} tabs={[{ id: 'overview', label: 'Overview' }, { id: 'classes', label: 'Classes' }, { id: 'assignments', label: 'Assignments' }, { id: 'scores', label: 'Scores' }, { id: 'attendance', label: 'Attendance' }, { id: 'achievements', label: 'XP & badges' }, { id: 'feedback', label: 'Feedback' }, { id: 'announcements', label: 'Announcements' }, { id: 'progress', label: 'Progress' }]} />
+            <Tabs value={tab} onChange={setTab} tabs={[{ id: 'overview', label: 'Overview' }, { id: 'extras', label: 'Homework, recordings & pay' }, { id: 'classes', label: 'Classes' }, { id: 'assignments', label: 'Assignments' }, { id: 'scores', label: 'Scores' }, { id: 'attendance', label: 'Attendance' }, { id: 'achievements', label: 'XP & badges' }, { id: 'feedback', label: 'Feedback' }, { id: 'announcements', label: 'Announcements' }, { id: 'progress', label: 'Progress' }]} />
             {tab === 'overview' && <Overview kid={kid} />}
+            {tab === 'extras' && <FamilyExtras learnerId={kid.id} />}
             {tab === 'classes' && <><UpcomingClasses learnerId={kid.id} /><Batches kid={kid} /></>}
             {tab === 'assignments' && <AssignmentList learnerId={kid.id} />}
             {tab === 'scores' && <ScoreList learnerId={kid.id} />}

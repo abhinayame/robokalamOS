@@ -6,7 +6,7 @@ import type { AuthUser } from '../../middleware/auth.js';
 export const MAX_ROWS = 5000;
 
 /** Header spellings accepted for each column (compared lowercase, spaces/underscores ignored). */
-const ALIASES: Record<string, string[]> = {
+export const ALIASES: Record<string, string[]> = {
   full_name: ['fullname', 'name', 'learnername', 'studentname', 'student'],
   mobile: ['mobile', 'phone', 'mobilenumber', 'learnermobile', 'contact'],
   email: ['email', 'emailid', 'learneremail'],

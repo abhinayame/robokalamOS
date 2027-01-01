@@ -13,8 +13,9 @@ import { ShopTab } from './EngageShop';
 import { DevelopersTab, FormsTab, LinksTab, ReportsTab } from './EngageTools';
 import { ApiCampaignsTab, AutoRepliesTab, EmailCampaignsTab, ProfileModal, TagsTab, UsageTab } from './EngageRevamp';
 import { engageWhere } from './EngageShell';
+import { AbTestsTab, CallbacksTab, CatalogTab, CommentsTab, SendTimeTab, SmsTab } from './P63Engage';
 
-type Tab = 'overview' | 'contacts' | 'campaigns' | 'workflows' | 'agents' | 'shop' | 'links' | 'forms' | 'reports' | 'developers' | 'numbers' | 'templates' | 'teams' | 'consent' | 'usage' | 'tags' | 'api-campaigns' | 'email' | 'auto-replies';
+type Tab = 'overview' | 'contacts' | 'campaigns' | 'workflows' | 'agents' | 'shop' | 'links' | 'forms' | 'reports' | 'developers' | 'numbers' | 'templates' | 'teams' | 'consent' | 'usage' | 'tags' | 'api-campaigns' | 'email' | 'auto-replies' | 'sms' | 'comments' | 'catalogue' | 'send-time' | 'ab-tests' | 'callbacks';
 const TABS: { id: Tab; label: string; path: string }[] = [
   { id: 'overview', label: '📊 Overview', path: '/engage' },
   { id: 'contacts', label: '👥 Contacts', path: '/engage/contacts' },
@@ -36,6 +37,13 @@ const TABS: { id: Tab; label: string; path: string }[] = [
   { id: 'api-campaigns', label: 'API campaigns', path: '/engage/api-campaigns' },
   { id: 'email', label: 'E-mail campaigns', path: '/engage/email' },
   { id: 'auto-replies', label: 'Keywords & auto-replies', path: '/engage/auto-replies' },
+  // Phase 63
+  { id: 'sms', label: 'SMS fallback', path: '/engage/sms' },
+  { id: 'comments', label: 'Comment replies', path: '/engage/comments' },
+  { id: 'catalogue', label: 'WhatsApp catalogue', path: '/engage/catalogue' },
+  { id: 'send-time', label: 'Best send time', path: '/engage/send-time' },
+  { id: 'ab-tests', label: 'A/B tests', path: '/engage/ab-tests' },
+  { id: 'callbacks', label: '"Call me" requests', path: '/engage/callbacks' },
 ];
 const SUBS: Partial<Record<Tab, string>> = {
   overview: 'How conversations, messages and campaigns are going.', usage: 'What Meta reports as billable, and what it is likely to cost.', tags: 'Every tag on your contacts, with counts.',
@@ -50,7 +58,7 @@ export default function Engage() {
   return <>
     <PageHead title={tab === 'overview' ? 'WhatsApp Engage' : where.page?.label ?? TABS.find((t) => t.id === tab)!.label} sub={SUBS[tab]} actions={<div className="row wrap" style={{ gap: 6 }}>
       <Link className="btn" to="/bots/inbox">Team inbox</Link><Link className="btn primary" to="/engage/campaigns/new">New campaign</Link></div>} />
-    <div style={{ marginTop: 12 }}>{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'campaigns' && <CampaignsTab />}{tab === 'workflows' && <WorkflowsTab />}{tab === 'agents' && <AgentsTab />}{tab === 'shop' && <ShopTab />}{tab === 'links' && <LinksTab />}{tab === 'forms' && <FormsTab />}{tab === 'reports' && <ReportsTab />}{tab === 'developers' && <DevelopersTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <TemplatesTab />}{tab === 'consent' && <Consent />}{tab === 'usage' && <UsageTab />}{tab === 'tags' && <TagsTab />}{tab === 'api-campaigns' && <ApiCampaignsTab />}{tab === 'email' && <EmailCampaignsTab />}{tab === 'auto-replies' && <AutoRepliesTab />}</div>
+    <div style={{ marginTop: 12 }}>{tab === 'sms' && <SmsTab />}{tab === 'comments' && <CommentsTab />}{tab === 'catalogue' && <CatalogTab />}{tab === 'send-time' && <SendTimeTab />}{tab === 'ab-tests' && <AbTestsTab />}{tab === 'callbacks' && <CallbacksTab />}{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'campaigns' && <CampaignsTab />}{tab === 'workflows' && <WorkflowsTab />}{tab === 'agents' && <AgentsTab />}{tab === 'shop' && <ShopTab />}{tab === 'links' && <LinksTab />}{tab === 'forms' && <FormsTab />}{tab === 'reports' && <ReportsTab />}{tab === 'developers' && <DevelopersTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <TemplatesTab />}{tab === 'consent' && <Consent />}{tab === 'usage' && <UsageTab />}{tab === 'tags' && <TagsTab />}{tab === 'api-campaigns' && <ApiCampaignsTab />}{tab === 'email' && <EmailCampaignsTab />}{tab === 'auto-replies' && <AutoRepliesTab />}</div>
   </>;
 }
 

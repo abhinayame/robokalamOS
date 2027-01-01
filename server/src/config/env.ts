@@ -62,6 +62,18 @@ const schema = z.object({
   RAZORPAY_KEY_ID: z.preprocess(blank, z.string().optional()),
   RAZORPAY_KEY_SECRET: z.preprocess(blank, z.string().optional()),
   RAZORPAY_BASE_URL: z.preprocess(blank, z.string().url().default('https://api.razorpay.com')),
+  // Phase 63
+  MSG91_API_BASE: z.preprocess(blank, z.string().url().default('https://control.msg91.com')),   // SMS fallback (key per organization, saved encrypted)
+  GOOGLE_SA_EMAIL: z.preprocess(blank, z.string().email().optional()),          // service account that creates Google Meet links for counselling
+  GOOGLE_SA_KEY: z.preprocess(blank, z.string().min(100).optional()),           // its private key (PEM; \n allowed)
+  GOOGLE_IMPERSONATE: z.preprocess(blank, z.string().email().optional()),       // the Workspace user whose calendar holds the events (domain-wide delegation)
+  GOOGLE_CALENDAR_ID: z.preprocess(blank, z.string().max(200).default('primary')),
+  GOOGLE_OAUTH_URL: z.preprocess(blank, z.string().url().default('https://oauth2.googleapis.com/token')),
+  GOOGLE_API_BASE: z.preprocess(blank, z.string().url().default('https://www.googleapis.com')),
+  FACE_AWS_REGION: z.preprocess(blank, z.string().regex(/^[a-z]{2}-[a-z]+-\d$/).optional()),   // face check-in: AWS Rekognition CompareFaces
+  FACE_AWS_KEY_ID: z.preprocess(blank, z.string().min(16).optional()),
+  FACE_AWS_SECRET: z.preprocess(blank, z.string().min(20).optional()),
+  FACE_AWS_ENDPOINT: z.preprocess(blank, z.string().url().optional()),          // tests point this at a stand-in
   // Phase 43: Cashfree Payment Links (organizations connect their own Cashfree account; sandbox accounts use CASHFREE_SANDBOX_URL)
   CASHFREE_BASE_URL: z.preprocess(blank, z.string().url().default('https://api.cashfree.com/pg')),
   SHOPIFY_API_VERSION: z.preprocess(blank, z.string().regex(/^\d{4}-\d{2}$/).default('2026-07')),

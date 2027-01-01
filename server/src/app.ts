@@ -116,6 +116,7 @@ import payrollRoutes from './modules/payroll/routes.js';
 import emailRoutes, { publicEmail } from './modules/email/routes.js';
 import calendarRoutes, { publicCalendar } from './modules/calendar/routes.js';
 import certificateRoutes, { publicVerify } from './modules/certificates/routes.js';
+import { p63Public, p63Router } from './modules/p63/index.js';
 import { adminRouter as brandingAdmin, publicRouter as brandingPublic } from './modules/branding/routes.js';
 import zoomWebhook from './modules/live/webhook.js';
 import razorpayWebhook from './modules/fees/webhook.js';
@@ -154,7 +155,11 @@ export function createApp() {
     message: { ok: false, error: { code: 'RATE_LIMITED', message: 'Too many requests. Please slow down and try again shortly.' } },
   }));
   // Webhook signatures are computed over the exact bytes received, so keep them for /api/webhooks only.
-  app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { if ((req as any).url?.startsWith('/api/webhooks')) (req as any).rawBody = buf; } }));
+  // Phase 63: photo uploads (face attendance, branch audit photos) and the import wizard send bigger JSON bodies; everything else stays at 1 MB
+  const bigJson = /^\/api\/(public\/hr-device\/face-punch|p63\/(face\/profiles|audits\/[^/]+\/photo\/|import\/remap))/;
+  const jsonBig = express.json({ limit: '7mb' });
+  const jsonSmall = express.json({ limit: '1mb', verify: (req, _res, buf) => { if ((req as any).url?.startsWith('/api/webhooks')) (req as any).rawBody = buf; } });
+  app.use((req, res, next) => (bigJson.test(req.url) ? jsonBig : jsonSmall)(req, res, next));
   app.use(cookieParser());
   app.use(csrfProtection);
 
@@ -193,10 +198,12 @@ export function createApp() {
   app.use('/api/public', publicVerify);                // certificate check: only the name, course and date on the certificate
   app.use('/api/public', publicCalendar);              // personal calendar feed: the secret link is the credential
   app.use('/api/public', publicEmail);                 // one-click unsubscribe from notification e-mails
+  app.use('/api/public', p63Public);                  // Phase 63: counselling booking, child portfolio page, face attendance tablet, status page
   app.use('/api/public', brandingPublic);              // branding for the sign-in page and the app manifest: public fields only
   app.use('/api/auth', authRoutes);
   app.use('/api', authenticate);                       // everything below requires a valid session
   app.use('/api/organizations', orgRoutes);
+  app.use('/api/p63', p63Router);                      // Phase 63: the 30 features (engage, CRM, learning, money, ops, platform)
   app.use('/api/billing', billingRouter);              // Phase 44: plan, usage, invoices
   app.use('/api/platform', platformRouter);            // Phase 44: plans and subscriptions (super admin)
   app.use('/api/platform', opsRouter);                 // Phase 44: platform health and alerts (super admin)

@@ -186,6 +186,8 @@ export async function handleDemoInbound(m: ChatMessage): Promise<{ handled: bool
     }
     // Phase 45: "reschedule" / "can't come": other demo times, or leave + make-up classes, on WhatsApp
     if (await (await import('../family/reschedule.js')).rescheduleHandle(o, e164, m.text, m.replyId ?? null, (x) => reply(e164, x))) return { handled: true, replied: true, orgId: o.id };
+    // Phase 63: "call me" offers the next free call-back times; a tapped time books it
+    if (await (await import('../p63/engage.js')).callbackHandle(o.id, e164, m.text, m.replyId ?? null, (x) => reply(e164, x)).catch((e) => { logger.warn({ err: e }, 'callback request failed'); return false; })) return { handled: true, replied: true, orgId: o.id };
     const s = await getSession(e164);
     const midBooking = !!m.replyId?.startsWith('bk:') || (!!s && s.org_id === o.id && ['child', 'grade'].includes(s.step));
     if (o.demo_wa_bot && midBooking && await bot(m, e164, o)) return { handled: true, replied: true, orgId: o.id };

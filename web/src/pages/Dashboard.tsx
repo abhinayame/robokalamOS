@@ -2,6 +2,7 @@ import { createContext, useContext, useState } from 'react';
 import { FamilyPrivacy } from './Privacy';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import { st } from '../staffLang';
 import { useAuth } from '../auth';
 import { fmtDate, fmtDateTime, fmtMoney, fmtNum, fmtSchedule } from '../format';
 import { BarRow } from '../components/Charts';
@@ -41,6 +42,7 @@ export default function Dashboard() {
         {d?.view === 'admin' && <AdminKpis d={d} />}
         {d?.view === 'teacher' && <TeacherKpis d={d} />}
       </HeroBanner>
+      {!learnerish && <HomeCards />}
       <Async q={q}>{(d: any) => (
         <div className="stack dash">
           {(d.available_views.length > 1 || d.view === 'admin' || d.view === 'teacher') && <div className="dash-toolbar">
@@ -296,4 +298,12 @@ function BirthdaysToday() {
     {today.map((b: any) => <div key={b.learner_id} className="m-card" style={{ alignItems: 'center' }}><Avatar name={b.full_name} /><div className="grow"><b>{b.full_name}</b><div className="muted small">{b.turns ? `Turns ${b.turns} · ` : ''}{b.batches ?? ''}</div></div>
       {b.wished ? <Badge tone={b.wished === 'none' ? 'warn' : 'ok'}>{b.wished === 'none' ? 'Badge given · family not reached' : 'Wish sent'}</Badge> : q.data.wishes_on ? <Badge>Wish goes out at 8 am</Badge> : <Badge>Say happy birthday in class!</Badge>}</div>)}
   </div>;
+}
+
+/** Phase 63: the person's own choice of home cards (My preferences), each number from the server. */
+function HomeCards() {
+  const q = useFetch(() => api.get('/api/p63/me/home-cards').then((r) => r.data).catch(() => null), []);
+  const d: any = q.data; if (!d?.cards?.length) return null;
+  return <div className="grid-4" style={{ margin: '12px 0', alignItems: 'stretch' }}>{d.cards.map((c: any) => <Link key={c.key} to={c.link} style={{ color: 'inherit', textDecoration: 'none' }}><Stat label={st(c.label)} value={typeof c.value === 'number' ? fmtNum(c.value) : c.value} sub={c.sub} /></Link>)}
+    <Link to="/tools/preferences" className="small muted" style={{ alignSelf: 'center', justifySelf: 'start' }}>{d.customised ? 'Change my cards' : 'Choose my cards'}</Link></div>;
 }

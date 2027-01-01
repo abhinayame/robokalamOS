@@ -13,6 +13,7 @@ import { startCommsWorker, stopCommsWorker } from './modules/comms/worker.js';
 import { startMaintenance, stopMaintenance } from './modules/system/maintenance.js';
 import { startTrackingWorker } from './modules/hr/tracking.js';
 import { startExpiryWorker } from './modules/hr/workforce.js';
+import { startP63Worker } from './modules/p63/index.js';
 import { startLifecycleWorker } from './modules/hr/lifecycle.js';
 import { startReminders, stopReminders } from './modules/reminders/engine.js';
 import { startDemoFunnelWorker, stopDemoFunnelWorker } from './modules/demo/funnel.js';
@@ -71,6 +72,7 @@ async function main() {
   startTrackingWorker();                 // Phase 58: no-signal alerts for tracked staff, old points deleted
   startLifecycleWorker();                // Phase 60: probation, notice, settlement deadline, salary changes, pulse rounds
   startExpiryWorker();                   // Phase 59: document and contract expiry reminders
+  startP63Worker();                      // Phase 63: SMS fallback and A/B test winners
 
   const shutdown = (sig: string) => {
     logger.info(`${sig} received, shutting down`);

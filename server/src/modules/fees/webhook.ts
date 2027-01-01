@@ -46,6 +46,8 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
           await exec(`UPDATE payment_links SET status = 'paid', paid_at = NOW(3) WHERE id = $1`, [l.id], db);
           outcome = 'applied';
         }
+      } else if (event === 'qr_code.credited') {
+        outcome = await (await import('../p63/money.js')).applyQrPayment(db, body?.payload?.qr_code?.entity, pay);   // Phase 63: UPI QR for a learner's dues
       } else if (event.startsWith('subscription.')) {
         outcome = (await (await import('./autopay.js')).applyAutopayEvent(db, event, body)) ?? 'unmatched';     // Phase 45: fee autopay
       } else if ((event === 'payment_link.expired' || event === 'payment_link.cancelled') && link?.id) {
