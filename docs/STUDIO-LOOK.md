@@ -1,15 +1,12 @@
-# Studio look (signed-in app)
+# Studio look (WhatsApp Engage only)
 
-A calmer, more premium look for every signed-in screen, led by WhatsApp Engage. Public pages and the login screen are unchanged.
+A calm, premium look in a light green for the WhatsApp Engage section only: every page under `/engage`, `/bots` and `/workshops`.
+The menu, the home dashboard, HRMS and every other section keep their earlier colours and icons, including the coloured menu sections.
 
-## What changed
-- **Menu rail:** deep teal with white line icons. The open page shows as a white pill. Collapsed, it is an icon rail with a short label under each icon.
-- **Canvas and cards:** soft grey background, white cards with rounded corners and a faint mint glow in the corner.
-- **Type:** small uppercase labels over big numbers. Page titles are plain and large, with no coloured stripes or boxes.
-- **Buttons:** flat, solid dark-teal primary buttons and teal-outlined secondary buttons. Main calls to action use capitals.
-- **Tabs and tables:** underlined tabs instead of pills. Table headings are quiet and uppercase, with airy rows.
-- **Module accents stay:** HRMS keeps its red, Engage uses green and teal, and the home dashboard banner now uses the rail's teal.
-- **Older screens** (Team inbox, bots, broadcasts, drips and others) use the same colours and type, and the inbox header uses line icons instead of emoji.
+## What changed inside Engage
+- Soft canvas, white cards with a faint light-green glow, small uppercase labels over big numbers.
+- Flat light-green buttons (`#1FA25A`) and underlined tabs; the module bar's open tab is underlined in green.
+- Team inbox, bots and broadcasts use the same colours, and the inbox header uses line icons.
 
 ## WhatsApp Engage dashboard (`/engage`)
 Every figure comes from the database; nothing is estimated unless it is labelled.
@@ -28,6 +25,6 @@ The server's `/api/engage/overview` response gained `chats_24h`, `automations.wo
 - **Sent per hour** is a smooth area chart.
 
 ## Files
-- `web/src/studio.css`: the look. It is scoped under `.app` and loaded last.
+- `web/src/studio.css`: the look. Every rule is scoped under `.content.engage`, so nothing outside Engage changes.
 - `web/src/components/studio.tsx`: Donut, AreaChart (drawn at its real width), QualityBars, Kicker.
 - Tests: `server/tests/engage-studio.test.ts`, plus extra checks in `phase38.test.ts`.
