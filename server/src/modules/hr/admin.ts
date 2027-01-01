@@ -70,6 +70,28 @@ hrRouter.get('/staff-without-profile', manage, wrap(async (req, res) => {
     WHERE u.org_id = $1 AND u.deleted_at IS NULL AND r.code NOT IN ('learner','parent') AND NOT EXISTS (SELECT 1 FROM hr_employees e WHERE e.org_id = u.org_id AND e.user_id = u.id)
     GROUP BY u.id, u.full_name, u.email, u.mobile ORDER BY u.full_name`, [orgIdOf(req)]));
 }));
+/**
+ * Existing staff logins become employees in one go (staff added before HRMS existed). Each goes through addEmployee, so the
+ * employee ID, leave balances, probation, welcome note and audit entry are the same as adding one person. Nobody is added twice.
+ */
+hrRouter.post('/employees/from-staff', manage, limit('hr employee import', 20), wrap(async (req, res) => {
+  const b = parse(z.object({
+    user_ids: z.array(uuid).min(1, 'Pick at least one person.').max(500),
+    join_date: z.union([z.literal('login_created'), date]).nullish(),     // the day their login was made, a date for everyone, or left empty
+    start_onboarding: z.boolean().default(false),                          // they already work here: no joining checklist unless asked
+  }), req.body);
+  const orgId = orgIdOf(req); const added: { user_id: string; full_name: string; employee_code: string }[] = []; const skipped: { user_id: string; full_name: string | null; reason: string }[] = [];
+  for (const userId of [...new Set(b.user_ids)]) {
+    const u = await queryOne(`SELECT id, full_name, created_at FROM users WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`, [userId, orgId]);
+    if (!u) { skipped.push({ user_id: userId, full_name: null, reason: 'Not a staff login of this organization' }); continue; }
+    const join = b.join_date === 'login_created' ? new Intl.DateTimeFormat('en-CA', { timeZone: await tzOf(orgId), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(u.created_at)) : (b.join_date ?? null);
+    try {
+      const r = await addEmployee(req, parse(newEmpBody, { user_id: u.id, join_date: join, start_onboarding: b.start_onboarding }));
+      added.push({ user_id: u.id, full_name: u.full_name, employee_code: r.employee_code });
+    } catch (e: any) { skipped.push({ user_id: u.id, full_name: u.full_name, reason: e?.message ?? 'Could not add' }); }
+  }
+  ok(res, { added, skipped }, undefined, added.length ? 201 : 200);
+}));
 const money = z.coerce.number().min(0).max(100_000_000);
 export const empBody = z.object({
   employee_code: z.string().trim().max(30).nullish(), department: z.string().trim().max(80).nullish(), designation: z.string().trim().max(80).nullish(), join_date: date.nullish(),
