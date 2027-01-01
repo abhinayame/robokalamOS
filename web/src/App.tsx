@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './auth';
 import Layout from './components/Layout';
 import P63Tools from './pages/P63Tools';
+import CompanyLibrary from './pages/CompanyLibrary';
 import { CounselBook, FaceKiosk, KidPage, StatusPage } from './pages/P63Public';
 import { Skeleton } from './components/ui';
 import Account from './pages/Account';
@@ -169,6 +170,7 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="learners" element={<Guard perm="learner:read"><Learners /></Guard>} />
         <Route path="tools/:tool" element={<P63Tools />} />
+        <Route path="library" element={<CompanyLibrary />} />
         <Route path="learners/import" element={<Guard perm="learner:create"><ImportLearners /></Guard>} />
         <Route path="learners/:id" element={<Learner360 />} />
         <Route path="parents" element={<Guard perm="parent:read"><Parents /></Guard>} />

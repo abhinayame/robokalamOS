@@ -1,0 +1,21 @@
+/* Company library: file cards, category chips and the code box. */
+.library .lib-note { margin: 12px 0 14px; padding: 10px 14px; border-radius: 12px; background: #F4F7FB; border: 1px solid #E3E9F2; color: #334155; font-size: 13.5px; line-height: 1.5; }
+.library .lib-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.library .lib-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.library .lib-chip { border: 1px solid #E2E8F0; background: #fff; color: #334155; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.library .lib-chip span { color: #94A3B8; font-weight: 700; margin-left: 2px; }
+.library .lib-chip.on { background: #1E293B; border-color: #1E293B; color: #fff; }
+.library .lib-chip.on span { color: #CBD5E1; }
+.library .lib-search { max-width: 260px; }
+.library .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+.library .lib-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+.library .lib-top { display: flex; gap: 12px; align-items: flex-start; }
+.library .lib-kind { flex: none; width: 52px; height: 52px; border-radius: 12px; display: grid; place-items: center; font-size: 11.5px; font-weight: 800; letter-spacing: .04em; }
+.library .lib-title { margin: 0 0 4px; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.library .lib-sub { display: flex; gap: 6px; align-items: center; color: #64748B; font-size: 12.5px; font-weight: 600; }
+.library .lib-desc { margin: 0; color: #475569; font-size: 13.5px; line-height: 1.45; }
+.library .lib-facts { color: #64748B; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.library .lib-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
+.library .lib-actions .btn { padding: 6px 12px; font-size: 13px; }
+.lib-code { font-size: 24px; letter-spacing: .4em; text-align: center; font-variant-numeric: tabular-nums; max-width: 220px; }
+@media (max-width: 640px) { .library .lib-search { max-width: none; width: 100%; } .library .lib-grid { grid-template-columns: 1fr; } }

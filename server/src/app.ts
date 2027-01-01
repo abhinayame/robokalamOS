@@ -117,6 +117,7 @@ import emailRoutes, { publicEmail } from './modules/email/routes.js';
 import calendarRoutes, { publicCalendar } from './modules/calendar/routes.js';
 import certificateRoutes, { publicVerify } from './modules/certificates/routes.js';
 import { p63Public, p63Router } from './modules/p63/index.js';
+import { libraryPublic, libraryRouter } from './modules/library/index.js';
 import { adminRouter as brandingAdmin, publicRouter as brandingPublic } from './modules/branding/routes.js';
 import zoomWebhook from './modules/live/webhook.js';
 import razorpayWebhook from './modules/fees/webhook.js';
@@ -198,11 +199,13 @@ export function createApp() {
   app.use('/api/public', publicVerify);                // certificate check: only the name, course and date on the certificate
   app.use('/api/public', publicCalendar);              // personal calendar feed: the secret link is the credential
   app.use('/api/public', publicEmail);                 // one-click unsubscribe from notification e-mails
+  app.use('/api/public', libraryPublic);              // company library: the single-use download link made after the e-mailed code
   app.use('/api/public', p63Public);                  // Phase 63: counselling booking, child portfolio page, face attendance tablet, status page
   app.use('/api/public', brandingPublic);              // branding for the sign-in page and the app manifest: public fields only
   app.use('/api/auth', authRoutes);
   app.use('/api', authenticate);                       // everything below requires a valid session
   app.use('/api/organizations', orgRoutes);
+  app.use('/api/library', libraryRouter);              // company library (collateral for staff, code-protected downloads)
   app.use('/api/p63', p63Router);                      // Phase 63: the 30 features (engage, CRM, learning, money, ops, platform)
   app.use('/api/billing', billingRouter);              // Phase 44: plan, usage, invoices
   app.use('/api/platform', platformRouter);            // Phase 44: plans and subscriptions (super admin)
