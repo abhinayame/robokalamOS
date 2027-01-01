@@ -12,7 +12,7 @@ import { PASSWORD, app, buildWorld, client, login, uniq, type World } from './he
 let w: World; let other: World;
 let hr: ReturnType<typeof client>; let hrId = '';
 let t1: ReturnType<typeof client>; let t2: ReturnType<typeof client>;
-let today = ''; let month = '';
+let today = ''; let month = ''; let otDay = '';
 let srv: http.Server; const sends: any[] = [];
 const ymdAdd = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const dow = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
@@ -140,7 +140,7 @@ describe('6. comp-off and overtime', () => {
     expect(Number((await queryOne(`SELECT COALESCE(SUM(days),0) AS l FROM hr_comp_offs WHERE org_id = $1 AND user_id = $2 AND status = 'available'`, [w.orgId, w.teachers.t2.id])).l)).toBe(1);
   });
   it('overtime is limited to minutes worked beyond the shift and is paid in payroll', async () => {
-    const d = ymdAdd(today, -5);
+    const d = ymdAdd(today, -5); otDay = d;
     await exec(`UPDATE hr_employees SET week_offs = '' WHERE org_id = $1 AND user_id = $2`, [w.orgId, w.teachers.t1.id]);
     await exec(`INSERT INTO hr_attendance (id, org_id, user_id, work_date, kind, check_in_at, check_out_at, minutes, source) VALUES ($1,$2,$3,$4,'office', $5, $6, 660, 'hr')`,
       [newId(), w.orgId, w.teachers.t1.id, d, `${d} 03:00:00`, `${d} 14:00:00`]);
@@ -177,7 +177,15 @@ describe('5. expense claims and 13. advances', () => {
     const g = await hr.post('/api/hr/payroll/generate', { month }); expect(g.status).toBe(200);
     const rows = (await hr.get(`/api/hr/payroll?month=${month}`)).body.data.rows;
     const r1 = rows.find((r: any) => r.user_id === w.teachers.t1.id); const r2 = rows.find((r: any) => r.user_id === w.teachers.t2.id);
-    expect(r1.reimbursement).toBe(450); expect(r1.advance).toBe(1000); expect(r1.ot_minutes).toBe(120); expect(r1.ot).toBeGreaterThan(0);
+    expect(r1.reimbursement).toBe(450); expect(r1.advance).toBe(1000);
+    // overtime is paid in the salary of the month it was worked (early in a month, 5 days ago is still last month)
+    if (otDay.slice(0, 7) === month) { expect(r1.ot_minutes).toBe(120); expect(r1.ot).toBeGreaterThan(0); }
+    else {
+      expect(r1.ot_minutes).toBe(0);
+      expect((await hr.post('/api/hr/payroll/generate', { month: otDay.slice(0, 7) })).status).toBe(200);
+      const prev = (await hr.get(`/api/hr/payroll?month=${otDay.slice(0, 7)}`)).body.data.rows.find((r: any) => r.user_id === w.teachers.t1.id);
+      expect(prev.ot_minutes).toBe(120); expect(prev.ot).toBeGreaterThan(0);
+    }
     expect(r1.pt).toBe(month.endsWith('-02') ? 300 : 200); expect(r1.esi).toBe(0);   // above the ESI wage limit
     expect(r2.esi).toBeGreaterThan(0); expect(r2.esi_employer).toBeGreaterThan(r2.esi);
     expect(r1.net).toBeCloseTo(r1.gross - r1.lop - r1.pf - r1.tds - r1.pt - r1.esi - r1.advance - r1.other_deduction + r1.ot + r1.reimbursement, 1);

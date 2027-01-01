@@ -397,6 +397,9 @@ describe('15. milestones', () => {
   it('posts a work anniversary to Recognition once, with the reward added to the next open salary', async () => {
     const md = today.slice(5); const join = `${Number(today.slice(0, 4)) - 2}-${md === '02-29' ? '02-28' : md}`;
     await exec(`UPDATE hr_employees SET join_date = $2 WHERE user_id = $1`, [t2Id, join]);
+    // the test people join on 1 January, so on that day an earlier run in this file has already posted their anniversary: start clean
+    await exec(`DELETE FROM hr_recognitions WHERE receiver_id = $1 AND auto_kind IS NOT NULL`, [t2Id]);
+    await exec(`DELETE FROM hr_milestones WHERE user_id = $1`, [t2Id]);
     expect((await hr.put('/api/hr/grow/milestones', { on: true, rewards: { '2': 1000, bad: 1 } })).status).toBe(400);
     expect((await hr.put('/api/hr/grow/milestones', { on: true, rewards: { '2': 1000, confirmed: 500 } })).status).toBe(200);
     const r = await hr.post('/api/hr/grow/milestones/run'); expect(r.body.data.posted).toBeGreaterThanOrEqual(1);
