@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { Async, Badge, Empty, Field, Modal, PageHead, Pager, Stat, Tabs, useAction, useFetch, useToast } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtMoney, fmtNum } from '../format';
 import { UrlPreview } from '../components/MediaPreview';
+import { AreaChart, Donut, Kicker } from '../components/studio';
 
 /** Phase 40: campaigns v2 (Engage → Campaigns): the list, segments, the rate card, the 6-step wizard and each campaign's report. */
 type Cond = { field: string; op: string; value?: string | number | null };
@@ -14,6 +15,8 @@ const STATUS: Record<string, [string, string]> = {
   completed: ['Finished', 'ok'], cancelled: ['Cancelled', ''], failed: ['Failed', 'bad'],
 };
 const StatusChip = ({ s }: { s: string }) => <Badge tone={STATUS[s]?.[1] ?? ''}>{STATUS[s]?.[0] ?? s}</Badge>;
+/** '2027-01-01 10:00' → '10:00' when every hour is on one day, else '01/01 10:00' */
+const hourLabels = (hs: string[]) => { const one = new Set(hs.map((h) => h.slice(0, 10))).size === 1; return hs.map((h) => (one ? h.slice(11, 16) : `${h.slice(8, 10)}/${h.slice(5, 7)} ${h.slice(11, 16)}`)); };
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 const money = (v: number | null | undefined, cur: string | null | undefined) => (v == null || !cur ? '—' : cur === 'INR' ? fmtMoney(v) : `${cur} ${v.toFixed(2)}`);
 
@@ -363,7 +366,7 @@ const SKIP_LABEL: Record<string, string> = { opted_out: 'opted out', frequency_c
 export function CampaignReport() {
   const { id } = useParams(); const nav = useNavigate(); const { can } = useAuth(); const manage = can('comms:campaign');
   const q = useFetch(() => api.get(`/api/engage/campaigns/${id}`).then((r) => r.data), [id]);
-  const [filter, setFilter] = useState(''); const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState(''); const [page, setPage] = useState(1); const [metric, setMetric] = useState('read');
   const rec = useFetch(() => api.get(`/api/engage/campaigns/${id}/recipients${qs({ status: filter, page })}`), [id, filter, page]);
   const { busy, run } = useAction();
   useEffect(() => { if (!q.data || !['running', 'scheduled'].includes(q.data.status)) return; const t = setInterval(() => { q.reload(); rec.reload(); }, 10_000); return () => clearInterval(t); }, [q.data?.status]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -384,20 +387,47 @@ export function CampaignReport() {
       {c.waiting_reason && <div className="banner warn" style={{ marginBottom: 12 }}>{c.waiting_reason}</div>}
       {c.status === 'scheduled' && <div className="banner warn" style={{ marginBottom: 12 }}>Starts {fmtDateTime(c.send_at)} ({c.timezone}). The audience is worked out at that moment.</div>}
       {c.status === 'repeating' && <div className="banner warn" style={{ marginBottom: 12 }}>Repeats {c.recurrence}. Next run {fmtDateTime(c.next_run_at)} ({c.timezone}){c.repeat_until ? `, until ${fmtDateTime(c.repeat_until)}` : ''}.</div>}
-      <h3 style={{ margin: '4px 0 8px' }}>Delivery <span className="muted small">(WhatsApp's own status reports)</span></h3>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
-        <Stat label="People" value={fmtNum(c.total_recipients)} sub={c.skipped ? `${fmtNum(c.skipped)} skipped at the start` : undefined} icon="users" />
-        <Stat label="Accepted by WhatsApp" value={fmtNum(acc)} sub={k.pending + k.sending ? `${fmtNum(k.pending + k.sending)} still to send` : undefined} icon="megaphone" />
-        <Stat label="Delivered" value={fmtNum(k.delivered_total)} sub={pct(k.delivered_total, acc)} icon="check" />
-        <Stat label="Read" value={fmtNum(k.read)} sub={pct(k.read, acc)} icon="eye" />
-        <Stat label="Not delivered" value={fmtNum(k.failed)} sub={pct(k.failed, acc + k.failed)} icon="alert" />
-      </div>
-      <h3 style={{ margin: '16px 0 8px' }}>Engagement <span className="muted small">(estimates)</span></h3>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
-        <Stat label="Clicked a link" value={fmtNum(c.engagement.clicked)} sub={pct(c.engagement.clicked, k.delivered_total)} icon="link" />
-        <Stat label="Replied within 3 days" value={fmtNum(c.engagement.replied)} sub={pct(c.engagement.replied, acc)} icon="chat" />
-        <Stat label="Estimated cost" value={money(c.cost.delivered_estimate ?? c.cost.estimated_at_launch, c.cost.delivered_currency ?? c.cost.currency)} sub={c.cost.delivered_estimate != null ? 'for delivered messages' : 'at launch'} icon="wallet" />
-      </div>
+      {c.status !== 'draft' && (() => {
+        const total = c.total_recipients || 0; const sentBase = acc + k.failed;
+        // WhatsApp's own statuses first; clicked and replied are estimates and are marked so
+        const steps: { id: string; label: string; icon: string; n: number; of: number; filter?: string; est?: boolean }[] = [
+          { id: 'all', label: 'Overview', icon: '▦', n: total, of: total, filter: '' },
+          { id: 'sent', label: 'Sent', icon: '✓', n: acc, of: total },
+          { id: 'delivered', label: 'Delivered', icon: '✓✓', n: k.delivered_total, of: acc },
+          { id: 'read', label: 'Read', icon: '✓✓', n: k.read, of: acc, filter: 'read' },
+          { id: 'clicked', label: 'Clicked', icon: '👆', n: c.engagement.clicked, of: k.delivered_total, filter: 'clicked', est: true },
+          { id: 'replied', label: 'Replied', icon: '↩', n: c.engagement.replied, of: acc, est: true },
+          { id: 'failed', label: 'Failed', icon: '!', n: k.failed, of: sentBase, filter: 'failed' },
+        ];
+        const cur = steps.find((x) => x.id === metric) ?? steps[3]!;
+        const share = (x: typeof cur) => (x.of ? x.n / x.of : null);
+        const pick = (x: typeof cur) => { setMetric(x.id); if (x.filter !== undefined) { setFilter(x.filter); setPage(1); } };
+        const secs = c.launched_at && c.finished_at ? Math.max(0, Math.round((new Date(c.finished_at).getTime() - new Date(c.launched_at).getTime()) / 1000)) : null;
+        const dur = secs == null ? null : `${Math.floor(secs / 3600)}:${String(Math.floor((secs % 3600) / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+        return <>
+          <div className="funnel-strip" role="tablist" aria-label="Campaign results">
+            {steps.map((x) => <button key={x.id} type="button" role="tab" aria-selected={cur.id === x.id} className={cur.id === x.id ? 'on' : ''} onClick={() => pick(x)} title={x.filter !== undefined ? 'Show these people below' : undefined}>
+              <b>{x.id === 'all' ? '100%' : share(x) == null ? '—' : `${Math.round(share(x)! * 100)}%`}<small>({fmtNum(x.n)})</small></b>
+              <span className="lb"><span aria-hidden>{x.icon}</span>{x.label}{x.est && <span className="est">EST.</span>}</span></button>)}
+          </div>
+          <div className={`st-report-top${c.template?.body_preview ? '' : ' solo'}`}>
+            {c.template?.body_preview && <div style={{ padding: '6px 4px' }}><div className="wa-bubble" aria-label="Message sent">{c.template.body_preview}<span className="time">{c.launched_at ? new Date(c.launched_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''}</span></div>
+              <div className="muted small" style={{ marginTop: 8 }}>Template <b>{c.template.name}</b> · {String(c.template.category ?? '').toLowerCase()}{c.number ? ` · from ${c.number.label}` : ''}</div></div>}
+            <div className="card st-track st-detail">
+              <div className="st-facts" style={{ marginTop: 0 }}>
+                <div><Kicker>Campaign name</Kicker><div>{c.name}</div></div>
+                <div><Kicker>Sent on</Kicker><div>{c.launched_at ? fmtDateTime(c.launched_at) : '—'}</div></div>
+                <div><Kicker>Estimated cost</Kicker><div>{money(c.cost.delivered_estimate ?? c.cost.estimated_at_launch, c.cost.delivered_currency ?? c.cost.currency)} <span className="muted small">{c.cost.delivered_estimate != null ? 'delivered' : 'at launch'}</span></div></div>
+                <div><Kicker>Campaign duration</Kicker><div>{dur ?? (['running', 'scheduled'].includes(c.status) ? 'Still sending' : '—')}</div></div>
+              </div>
+              <div style={{ display: 'grid', justifyItems: 'center', gap: 6 }}><span className="callout">{cur.label}{cur.est ? ' (est.)' : ''}</span><Donut value={cur.id === 'all' ? (total ? 1 : null) : share(cur)} label={cur.id === 'all' ? 'of people' : `of ${cur.id === 'clicked' ? 'delivered' : cur.id === 'sent' ? 'people' : 'sent'}`} size={150} thickness={18} color={cur.id === 'failed' ? '#E5484D' : undefined} /></div>
+            </div>
+          </div>
+          {c.delivery.timeline.length > 1 && <div className="card card-pad" style={{ marginBottom: 18 }}><h3 style={{ marginTop: 0 }}>Sent per hour</h3>
+            <AreaChart ariaLabel="Messages sent per hour" height={220} labels={hourLabels(c.delivery.timeline.map((t: any) => String(t.hour)))} series={[{ key: 'sent', label: 'Sent', color: '#8B6FD6', values: c.delivery.timeline.map((t: any) => Number(t.sent)) }]} /></div>}
+        </>;
+      })()}
+      {c.status === 'draft' && <p className="muted">Results appear here once the campaign starts.</p>}
       <p className="muted small">{c.engagement.note} {c.cost.note}</p>
       <MetaPricingNote compact />
       {manage && c.follow_up && Object.keys(c.follow_up.counts).length > 0 && <div className="card card-pad" style={{ marginTop: 12 }}>
@@ -410,7 +440,6 @@ export function CampaignReport() {
         {c.delivery.errors.length > 0 && <div className="card card-pad"><b>Why messages were not delivered</b>{c.delivery.errors.map((e: any) => <div key={e.error} className="small row" style={{ justifyContent: 'space-between', gap: 8 }}><span>{e.error}</span><b>{fmtNum(e.count)}</b></div>)}</div>}
         {c.engagement.links.length > 0 && <div className="card card-pad"><b>Links</b>{c.engagement.links.map((l: any) => <div key={l.code} className="small row" style={{ justifyContent: 'space-between', gap: 8 }}><span style={{ wordBreak: 'break-all' }}>{l.url}</span><b>{fmtNum(l.clicks)} clicks</b></div>)}</div>}
         {c.runs.length > 0 && <div className="card card-pad"><b>Runs</b>{c.runs.map((r: any) => <div key={r.id} className="small row" style={{ justifyContent: 'space-between', gap: 8 }}><Link to={`/engage/campaigns/${r.id}`}>{r.name}</Link><span><StatusChip s={r.status} /> {fmtNum(r.total_recipients)}</span></div>)}</div>}
-        {c.delivery.timeline.length > 1 && <div className="card card-pad"><b>Sent per hour</b><div className="row" style={{ alignItems: 'end', gap: 2, height: 80, marginTop: 8 }} role="img" aria-label="Messages sent per hour">{(() => { const mx = Math.max(...c.delivery.timeline.map((t: any) => t.sent)); return c.delivery.timeline.map((t: any) => <div key={t.hour} title={`${t.hour}: ${t.sent}`} style={{ flex: 1, background: 'var(--brand, #6d28d9)', height: `${Math.max(4, (t.sent / mx) * 100)}%`, borderRadius: 2 }} />); })()}</div></div>}
       </div>
       {c.status !== 'draft' && c.status !== 'repeating' && <div className="card">
         <div className="card-pad row wrap" style={{ gap: 8, paddingBottom: 0 }}><h3 style={{ margin: 0, flex: 1 }}>People</h3>

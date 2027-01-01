@@ -1,3 +1,4 @@
+import { Icon } from '../components/Icon';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, friendly } from '../api';
@@ -84,14 +85,14 @@ export default function BotInbox() {
   return (
     <div className="rkf-admin">
       <div className="rk-toolbar" style={{ marginBottom: 12 }}>
-        <h1 className="rk-display" style={{ margin: 0, fontSize: 28 }}>💬 Team inbox {live && <span className="rk-chip ok" title="New messages appear as they arrive" style={{ fontSize: 12, verticalAlign: 'middle' }}>● Live</span>}</h1>
+        <h1 className="rk-display" style={{ margin: 0, fontSize: 28 }}>Team inbox {live && <span className="rk-chip ok" title="New messages appear as they arrive" style={{ fontSize: 12, verticalAlign: 'middle' }}>● Live</span>}</h1>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {manage && <button className="rk-btn primary sm" onClick={() => setShowNew(true)}>✏️ New chat</button>}
-          {manage && <button className="rk-btn ghost sm" onClick={() => setShowQr(true)}>⚡ Quick replies</button>}
-          {manage && <button className="rk-btn ghost sm" onClick={() => setShowResults(true)}>📊 Results</button>}
-          {can('engage:manage') && <button className="rk-btn ghost sm" title="Who can start new chats, and how many a day" onClick={() => setShowRules(true)}>⚙ New chat rules</button>}
-          <Link className="rk-btn ghost sm" to="/engage/links" title="QR codes for posters and standees that open a chat">🔗 QR codes</Link>
-          <Link className="rk-btn ghost sm" to="/bots/broadcasts">📣 Broadcasts</Link><Link className="rk-btn ghost sm" to="/bots">🤖 Bots</Link></div>
+          {manage && <button className="rk-btn primary sm" onClick={() => setShowNew(true)}><Icon name="edit" size={15} /> New chat</button>}
+          {manage && <button className="rk-btn ghost sm" onClick={() => setShowQr(true)}><Icon name="bolt" size={15} /> Quick replies</button>}
+          {manage && <button className="rk-btn ghost sm" onClick={() => setShowResults(true)}><Icon name="bars" size={15} /> Results</button>}
+          {can('engage:manage') && <button className="rk-btn ghost sm" title="Who can start new chats, and how many a day" onClick={() => setShowRules(true)}><Icon name="gear" size={15} /> New chat rules</button>}
+          <Link className="rk-btn ghost sm" to="/engage/links" title="QR codes for posters and standees that open a chat"><Icon name="qr" size={15} /> QR codes</Link>
+          <Link className="rk-btn ghost sm" to="/bots/broadcasts"><Icon name="megaphone" size={15} /> Broadcasts</Link><Link className="rk-btn ghost sm" to="/bots"><Icon name="robot" size={15} /> Bots</Link></div>
       </div>
       <div className={`rk-inbox ${c ? 'with-side' : ''}`}>
         <div className="rk-card rk-inbox-list">

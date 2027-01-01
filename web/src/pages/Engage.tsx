@@ -13,6 +13,9 @@ import { ShopTab } from './EngageShop';
 import { DevelopersTab, FormsTab, LinksTab, ReportsTab } from './EngageTools';
 import { ApiCampaignsTab, AutoRepliesTab, EmailCampaignsTab, ProfileModal, TagsTab, UsageTab } from './EngageRevamp';
 import { engageWhere } from './EngageShell';
+import { AreaChart, Donut, Kicker, Legend, QualityBars } from '../components/studio';
+import { Icon } from '../components/Icon';
+import { useBrand } from '../brand';
 import { AbTestsTab, CallbacksTab, CatalogTab, CommentsTab, SendTimeTab, SmsTab } from './P63Engage';
 
 type Tab = 'overview' | 'contacts' | 'campaigns' | 'workflows' | 'agents' | 'shop' | 'links' | 'forms' | 'reports' | 'developers' | 'numbers' | 'templates' | 'teams' | 'consent' | 'usage' | 'tags' | 'api-campaigns' | 'email' | 'auto-replies' | 'sms' | 'comments' | 'catalogue' | 'send-time' | 'ab-tests' | 'callbacks';
@@ -56,9 +59,9 @@ export default function Engage() {
   const tab = (TABS.find((t) => t.path === loc.pathname.replace(/\/$/, ''))?.id ?? 'overview') as Tab;
   const where = engageWhere(loc.pathname.replace(/\/$/, '') || '/engage');
   return <>
-    <PageHead title={tab === 'overview' ? 'WhatsApp Engage' : where.page?.label ?? TABS.find((t) => t.id === tab)!.label} sub={SUBS[tab]} actions={<div className="row wrap" style={{ gap: 6 }}>
-      <Link className="btn" to="/bots/inbox">Team inbox</Link><Link className="btn primary" to="/engage/campaigns/new">New campaign</Link></div>} />
-    <div style={{ marginTop: 12 }}>{tab === 'sms' && <SmsTab />}{tab === 'comments' && <CommentsTab />}{tab === 'catalogue' && <CatalogTab />}{tab === 'send-time' && <SendTimeTab />}{tab === 'ab-tests' && <AbTestsTab />}{tab === 'callbacks' && <CallbacksTab />}{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'campaigns' && <CampaignsTab />}{tab === 'workflows' && <WorkflowsTab />}{tab === 'agents' && <AgentsTab />}{tab === 'shop' && <ShopTab />}{tab === 'links' && <LinksTab />}{tab === 'forms' && <FormsTab />}{tab === 'reports' && <ReportsTab />}{tab === 'developers' && <DevelopersTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <TemplatesTab />}{tab === 'consent' && <Consent />}{tab === 'usage' && <UsageTab />}{tab === 'tags' && <TagsTab />}{tab === 'api-campaigns' && <ApiCampaignsTab />}{tab === 'email' && <EmailCampaignsTab />}{tab === 'auto-replies' && <AutoRepliesTab />}</div>
+    {tab !== 'overview' && <PageHead title={where.page?.label ?? TABS.find((t) => t.id === tab)!.label} sub={SUBS[tab]} actions={<div className="row wrap" style={{ gap: 6 }}>
+      <Link className="btn" to="/bots/inbox">Team inbox</Link><Link className="btn primary" to="/engage/campaigns/new">New campaign</Link></div>} />}
+    <div style={{ marginTop: tab === 'overview' ? 0 : 12 }}>{tab === 'sms' && <SmsTab />}{tab === 'comments' && <CommentsTab />}{tab === 'catalogue' && <CatalogTab />}{tab === 'send-time' && <SendTimeTab />}{tab === 'ab-tests' && <AbTestsTab />}{tab === 'callbacks' && <CallbacksTab />}{tab === 'overview' && <Overview />}{tab === 'contacts' && <ContactsTab />}{tab === 'campaigns' && <CampaignsTab />}{tab === 'workflows' && <WorkflowsTab />}{tab === 'agents' && <AgentsTab />}{tab === 'shop' && <ShopTab />}{tab === 'links' && <LinksTab />}{tab === 'forms' && <FormsTab />}{tab === 'reports' && <ReportsTab />}{tab === 'developers' && <DevelopersTab />}{tab === 'teams' && <Teams />}{tab === 'numbers' && <Numbers />}{tab === 'templates' && <TemplatesTab />}{tab === 'consent' && <Consent />}{tab === 'usage' && <UsageTab />}{tab === 'tags' && <TagsTab />}{tab === 'api-campaigns' && <ApiCampaignsTab />}{tab === 'email' && <EmailCampaignsTab />}{tab === 'auto-replies' && <AutoRepliesTab />}</div>
   </>;
 }
 
@@ -79,76 +82,156 @@ function Overview() {
   const [k, setK] = useState('7'); const [cf, setCf] = useState(() => iso(new Date(Date.now() - 13 * 86400_000))); const [ct, setCt] = useState(() => iso(new Date()));
   const [from, to] = rangeOf(k, cf, ct);
   const q = useFetch(() => api.get(`/api/engage/overview${qs({ from, to })}`).then((r) => r.data), [from, to]);
+  const { me } = useAuth(); const { brand } = useBrand();
+  const rangeLabel = RANGES.find(([v]) => v === k)?.[1].toLowerCase() ?? '';
   return <>
-    <div className="row wrap" style={{ marginBottom: 12, gap: 8, alignItems: 'end' }}>
+    <div className="row wrap" style={{ marginBottom: 16, gap: 10, alignItems: 'end', justifyContent: 'space-between' }}>
       <div className="seg" role="tablist" aria-label="Date range">{RANGES.map(([v, l]) => <button key={v} className={`btn sm ${k === v ? 'primary' : ''}`} aria-pressed={k === v} onClick={() => setK(v)}>{l}</button>)}</div>
-      {k === 'custom' && <><Field label="From"><input className="input" type="date" value={cf} max={ct} onChange={(e) => e.target.value && setCf(e.target.value)} /></Field><Field label="To"><input className="input" type="date" value={ct} min={cf} onChange={(e) => e.target.value && setCt(e.target.value)} /></Field></>}
+      {k === 'custom' && <div className="row" style={{ gap: 8 }}><Field label="From"><input className="input" type="date" value={cf} max={ct} onChange={(e) => e.target.value && setCf(e.target.value)} /></Field><Field label="To"><input className="input" type="date" value={ct} min={cf} onChange={(e) => e.target.value && setCt(e.target.value)} /></Field></div>}
     </div>
-    <Async q={q}>{(d: any) => <>
-      {!d.numbers.length && <div className="card card-pad" style={{ marginBottom: 12 }}><b>Connect your own WhatsApp number</b><p className="muted" style={{ margin: '4px 0 8px' }}>Until then, messages go out from the number set up on the server (if any). With your own number, chats, bots and templates run on it.</p><Link className="btn primary sm" to="/engage/numbers">📱 Connect a number</Link></div>}
-      <div className="stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 12 }}>
-        <Stat label="WhatsApp contacts" value={fmtNum(d.contacts.total)} sub={`${fmtNum(d.contacts.new_in_period)} new in this period`} />
-        <Stat label="Subscribed" value={fmtNum(d.contacts.subscribed)} sub={`${fmtNum(d.contacts.opted_out)} opted out`} />
-        <Stat label="Conversations" value={fmtNum(d.conversations.total)} sub={`${fmtNum(d.conversations.messages_received)} messages received`} />
-        <Stat label="Waiting for a reply" value={fmtNum(d.inbox.waiting)} sub={`${fmtNum(d.inbox.unassigned)} not assigned`} />
-        <Stat label="New leads" value={fmtNum(d.leads)} />
-        <Stat label="Payments received" value={fmtMoney(d.payments.amount)} sub={`${fmtNum(d.payments.count)} payments`} />
-      </div>
-      <div className="grid2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 12, marginBottom: 12 }}>
-        <div className="card card-pad">
-          <h3 style={{ marginTop: 0 }}>Messages sent from chats</h3>
-          <Funnel rows={[['Sent', d.delivery.sent], ['Delivered', d.delivery.delivered], ['Read', d.delivery.read]]} failed={d.delivery.failed} />
-          <p className="muted small" style={{ marginBottom: 0 }}>Bot and team messages, by WhatsApp's own status reports. "Read" only counts people who have read receipts on, so the real number can be higher.{d.delivery.unknown > 0 && ` ${fmtNum(d.delivery.unknown)} older messages have no status.`}</p>
+    <Async q={q}>{(d: any) => {
+      const num = d.numbers[0]; const orgName = me?.organization?.name ?? brand.app_name;
+      const readShare = d.delivery.delivered ? d.delivery.read / d.delivery.delivered : null;
+      const camp = d.latest_campaign; const flows = d.automations.bots + d.automations.workflows;
+      const days = fillDays(d.series, from, to);
+      const waDigits = num?.display_phone ? String(num.display_phone).replace(/\D/g, '') : '';
+      return <div className="st-grid">
+        <div className="st-col">
+          <section className="card glow st-hero" aria-labelledby="eg-hero">
+            <h1 id="eg-hero" className="st-title"><span className="spark" aria-hidden>✦</span>WhatsApp Engage</h1>
+            <p className="lede">Conversations, campaigns and sales on WhatsApp, {rangeLabel === 'custom range' ? `${from} to ${to}` : rangeLabel}.</p>
+            <div className="st-kpis">
+              <Link to="/engage/contacts"><Kicker>Contacts</Kicker><span className="v">{fmtNum(d.contacts.total)}</span></Link>
+              <Link to="/bots/inbox"><Kicker>Conversations</Kicker><span className="v">{fmtNum(d.conversations.total)}</span></Link>
+              <div><Kicker>Messages received</Kicker><span className="v">{fmtNum(d.conversations.messages_received)}</span></div>
+              <div><Kicker>Messages read</Kicker><span className="v">{fmtNum(d.delivery.read)}</span></div>
+            </div>
+            <div className="st-actions">
+              <Link className="btn primary cap" to="/engage/campaigns/new">+ New campaign</Link>
+              <Link className="btn outline cap" to="/bots/inbox">Open team inbox</Link>
+            </div>
+          </section>
+
+          <div className="st-tiles">
+            <div className="card st-tile"><div className="t">Read rate</div><div><div className="bignum">{readShare == null ? '—' : `${Math.round(readShare * 100)}%`}</div>
+              <div className="s">{fmtNum(d.delivery.read)} of {fmtNum(d.delivery.delivered)} delivered chat messages</div></div><span className="deco" aria-hidden>%</span></div>
+            <div className="card st-tile"><div className="t">Payments</div><div><div className="bignum">{fmtMoney(d.payments.amount)}</div>
+              <div className="s">{fmtNum(d.payments.count)} payment{d.payments.count === 1 ? '' : 's'} received in this period</div></div><span className="deco gold" aria-hidden>₹</span></div>
+            <div className="st-chips">
+              <Link className="st-chip" to="/crm"><span className="ic-round violet" aria-hidden><Icon name="users" size={18} /></span><span>{fmtNum(d.leads)} new leads</span></Link>
+              <Link className="st-chip" to="/bots/inbox"><span className="ic-round wa" aria-hidden><Icon name="chat" size={18} /></span><span><small>Last 24 hrs</small>{fmtNum(d.chats_24h)} WhatsApp chats</span></Link>
+              <Link className="st-chip" to="/engage/workflows"><span className="ic-round" aria-hidden><Icon name="bolt" size={18} /></span><span>{fmtNum(flows)} flows active</span></Link>
+            </div>
+          </div>
+
+          <section className="card st-track" aria-labelledby="eg-track">
+            <div>
+              <h2 id="eg-track">Track campaign analytics</h2>
+              <p className="lede muted" style={{ margin: '6px 0 0' }}>Delivered and read come from WhatsApp's own reports. Retarget people who did not read.</p>
+              {camp ? <div className="st-facts">
+                <div><Kicker>Campaign name</Kicker><div><Link to={`/engage/campaigns/${camp.id}`}>{camp.name}</Link></div></div>
+                <div><Kicker>Sent on</Kicker><div>{fmtDateTime(camp.launched_at)}</div></div>
+                <div><Kicker>People</Kicker><div>{fmtNum(camp.people)}</div></div>
+                <div><Kicker>Delivered · failed</Kicker><div>{fmtNum(camp.delivered)} · {fmtNum(camp.failed)}</div></div>
+              </div> : <div style={{ marginTop: 18 }}><p className="muted">No WhatsApp campaign was started in this period.</p><Link className="btn primary" to="/engage/campaigns/new">Send a campaign</Link></div>}
+            </div>
+            <div style={{ display: 'grid', justifyItems: 'center', gap: 8 }}>
+              <span className="callout">Read</span>
+              <Donut value={camp && camp.sent ? camp.read / camp.sent : null} label="of sent" size={190} />
+            </div>
+          </section>
+
+          <section className="card card-pad" aria-labelledby="eg-days">
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}><h3 id="eg-days" style={{ margin: 0 }}>Messages per day</h3><span className="muted small">{fmtNum(d.conversations.messages_received)} received · {fmtNum(d.conversations.messages_sent)} sent</span></div>
+            {!d.series.length ? <Empty compact icon="📈" title="No messages in this period" /> : <>
+              <AreaChart ariaLabel="Messages received and sent per day" labels={days.map((x) => dayLabel(x.day))}
+                series={[{ key: 'sent', label: 'Sent', color: '#8B6FD6', values: days.map((x) => x.sent) }, { key: 'recv', label: 'Received', color: '#14A37F', values: days.map((x) => x.received), fill: false }]} />
+              <Legend series={[{ label: 'Sent', color: '#8B6FD6' }, { label: 'Received', color: '#14A37F' }]} /></>}
+          </section>
+
+          <div className="grid2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 18 }}>
+            <div className="card card-pad">
+              <h3 style={{ marginTop: 0 }}>Chat messages delivered</h3>
+              <Funnel rows={[['Sent', d.delivery.sent], ['Delivered', d.delivery.delivered], ['Read', d.delivery.read]]} failed={d.delivery.failed} />
+              <p className="muted small" style={{ marginBottom: 0 }}>Bot and team messages, by WhatsApp's own status reports. "Read" only counts people who have read receipts on, so the real number can be higher.{d.delivery.unknown > 0 && ` ${fmtNum(d.delivery.unknown)} older messages have no status.`}</p>
+            </div>
+            <div className="card"><div className="card-pad" style={{ paddingBottom: 0 }}><h3 style={{ margin: 0 }}>Team replies</h3></div>
+              {!d.agents.length ? <Empty compact icon="💬" title="No team replies in this period" /> : <div className="table-wrap"><table className="t"><thead><tr><th>Team member</th><th className="right">Replies</th><th className="right">Chats</th></tr></thead><tbody>
+                {d.agents.map((a: any) => <tr key={a.id}><td>{a.name}</td><td className="right">{fmtNum(a.replies)}</td><td className="right">{fmtNum(a.chats)}</td></tr>)}</tbody></table></div>}</div>
+          </div>
+          {d.campaigns.length > 0 && <div className="card"><div className="card-pad" style={{ paddingBottom: 0 }}><h3 style={{ margin: 0 }}>Broadcasts in this period</h3></div>
+            <div className="table-wrap"><table className="t"><thead><tr><th>Campaign</th><th className="right">Audience</th><th className="right">Delivered</th><th className="right">Read</th><th className="right">Failed</th></tr></thead><tbody>
+              {d.campaigns.map((c: any) => <tr key={c.id}><td><Link to={`/communication/campaigns/${c.id}`}>{c.name}</Link></td><td className="right">{fmtNum(c.audience)}</td><td className="right">{fmtNum(c.delivered)} <span className="muted small">{pct(c.delivered, c.audience)}</span></td><td className="right">{fmtNum(c.read)}</td><td className="right">{c.failed ? <Badge tone="bad">{c.failed}</Badge> : '—'}</td></tr>)}
+            </tbody></table></div></div>}
         </div>
-        <div className="card card-pad">
-          <h3 style={{ marginTop: 0 }}>Messages per day</h3>
-          <Bars series={d.series} />
+
+        <div className="st-col">
+          <section className="card st-profile" aria-label="Your WhatsApp number">
+            <div className="mono">{brand.logo_url ? <img src={brand.logo_url} alt="" /> : initials(num?.verified_name ?? orgName)}</div>
+            {num ? <>
+              <div className="name">{num.verified_name ?? num.label ?? orgName}</div>
+              <div><Link to="/engage/numbers" className="small">View profile ›</Link></div>
+              <div className="phone">{num.display_phone ?? '—'}</div>
+              {waDigits && <a className="waurl" href={`https://wa.me/${waDigits}`} target="_blank" rel="noreferrer">wa.me/{waDigits}</a>}
+              <div className="st-status">
+                <span>Quality rating <QualityBars rating={num.quality_rating} /></span>
+                <span>Number status <span className={`pill-live${num.status === 'connected' ? '' : ' off'}`}>{num.status === 'connected' ? 'LIVE' : 'NOT WORKING'}</span></span>
+              </div>
+              {num.messaging_tier && <div className="muted small" style={{ marginTop: 8 }}>Messaging limit: {String(num.messaging_tier).replace(/^TIER_/, '').replace(/_/g, ' ').toLowerCase()} people a day</div>}
+            </> : <>
+              <div className="name">{orgName}</div>
+              <p className="muted small">Connect your own WhatsApp number. Until then, messages go out from the number set up on the server (if any).</p>
+              <Link className="btn primary" to="/engage/numbers">Connect a number</Link>
+            </>}
+          </section>
+          <section className="card st-promo" aria-labelledby="eg-promo">
+            <h2 id="eg-promo">Reach every subscribed contact</h2>
+            <div className="st-facts" style={{ marginTop: 0 }}>
+              <div><Kicker>Subscribed</Kicker><div>{fmtNum(d.contacts.subscribed)}</div></div>
+              <div><Kicker>Opted out</Kicker><div>{fmtNum(d.contacts.opted_out)}</div></div>
+              <div><Kicker>New contacts</Kicker><div>{fmtNum(d.contacts.new_in_period)}</div></div>
+              <div><Kicker>Waiting for a reply</Kicker><div>{fmtNum(d.inbox.waiting)}</div></div>
+            </div>
+            <Link className="btn primary cap" style={{ marginTop: 22 }} to="/engage/campaigns/new">Broadcast</Link>
+            <p className="muted small" style={{ marginBottom: 0 }}>Campaigns send Meta-approved templates to opted-in people only, at the pace your number's limit allows.</p>
+          </section>
+          <section className="card card-pad" aria-labelledby="eg-auto">
+            <h3 id="eg-auto" style={{ marginTop: 0 }}>Automations running</h3>
+            <div className="st-facts" style={{ marginTop: 8 }}>
+              <div><Kicker>Chatbots</Kicker><div>{fmtNum(d.automations.bots)}</div></div>
+              <div><Kicker>Workflows</Kicker><div>{fmtNum(d.automations.workflows)}</div></div>
+              <div><Kicker>Drips</Kicker><div>{fmtNum(d.automations.sequences)}</div></div>
+              <div><Kicker>Not assigned</Kicker><div>{fmtNum(d.inbox.unassigned)}</div></div>
+            </div>
+          </section>
+          {d.numbers.length > 1 && <section className="card card-pad"><h3 style={{ marginTop: 0 }}>All numbers</h3>
+            {d.numbers.map((n: any) => <div key={n.id} className="row" style={{ justifyContent: 'space-between', gap: 8, padding: '6px 0' }}>
+              <span><b>{n.label}</b> <span className="muted small">{n.display_phone}</span></span>
+              <span className="row" style={{ gap: 4 }}>{n.status !== 'connected' ? <Badge tone="bad">Not working</Badge> : <Badge tone="ok">Connected</Badge>}{n.quality_rating && <Badge tone={QUALITY[n.quality_rating] ?? ''}>{n.quality_rating}</Badge>}</span></div>)}
+          </section>}
         </div>
-      </div>
-      <div className="grid2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 12, marginBottom: 12 }}>
-        <div className="card"><div className="card-pad" style={{ paddingBottom: 0 }}><h3 style={{ margin: 0 }}>Campaigns in this period</h3></div>
-          {!d.campaigns.length ? <Empty compact icon="📣" title="No campaigns in this period" /> : <div className="table-wrap"><table className="t"><thead><tr><th>Campaign</th><th className="right">Audience</th><th className="right">Delivered</th><th className="right">Read</th><th className="right">Failed</th></tr></thead><tbody>
-            {d.campaigns.map((c: any) => <tr key={c.id}><td><Link to={`/communication/campaigns/${c.id}`}>{c.name}</Link></td><td className="right">{fmtNum(c.audience)}</td><td className="right">{fmtNum(c.delivered)} <span className="muted small">{pct(c.delivered, c.audience)}</span></td><td className="right">{fmtNum(c.read)}</td><td className="right">{c.failed ? <Badge tone="bad">{c.failed}</Badge> : '—'}</td></tr>)}
-          </tbody></table></div>}</div>
-        <div className="card"><div className="card-pad" style={{ paddingBottom: 0 }}><h3 style={{ margin: 0 }}>Team replies</h3></div>
-          {!d.agents.length ? <Empty compact icon="💬" title="No team replies in this period" /> : <div className="table-wrap"><table className="t"><thead><tr><th>Team member</th><th className="right">Replies</th><th className="right">Chats</th></tr></thead><tbody>
-            {d.agents.map((a: any) => <tr key={a.id}><td>{a.name}</td><td className="right">{fmtNum(a.replies)}</td><td className="right">{fmtNum(a.chats)}</td></tr>)}</tbody></table></div>}</div>
-      </div>
-      <div className="row wrap" style={{ gap: 12 }}>
-        <div className="card card-pad" style={{ flex: '1 1 300px' }}><h3 style={{ marginTop: 0 }}>Automations running</h3><p style={{ margin: 0 }}><b>{d.automations.bots}</b> bots switched on · <b>{d.automations.sequences}</b> drip sequences</p></div>
-        <div className="card card-pad" style={{ flex: '1 1 300px' }}><h3 style={{ marginTop: 0 }}>Numbers</h3>
-          {!d.numbers.length ? <span className="muted">None connected.</span> : d.numbers.map((n: any) => <div key={n.id} className="row" style={{ justifyContent: 'space-between', gap: 8, padding: '4px 0' }}>
-            <span><b>{n.label}</b> <span className="muted small">{n.display_phone}</span></span>
-            <span className="row" style={{ gap: 4 }}>{n.status !== 'connected' ? <Badge tone="bad">Not working</Badge> : <Badge tone="ok">Connected</Badge>}{n.quality_rating && <Badge tone={QUALITY[n.quality_rating] ?? ''}>{n.quality_rating}</Badge>}</span></div>)}
-        </div>
-      </div>
-    </>}</Async>
+      </div>;
+    }}</Async>
   </>;
+}
+const initials = (s: string) => s.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
+const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+/** every day of the range (up to about three months) so quiet days show as zero instead of being skipped */
+function fillDays(series: { day: string; received: number; sent: number }[], from: string, to: string) {
+  const start = new Date(`${from}T00:00:00Z`).getTime(), end = new Date(`${to}T00:00:00Z`).getTime();
+  if (!(end >= start) || (end - start) / 86400_000 > 93) return series;
+  const by = new Map(series.map((s) => [s.day, s])); const out: typeof series = [];
+  for (let t = start; t <= end; t += 86400_000) { const day = new Date(t).toISOString().slice(0, 10); out.push(by.get(day) ?? { day, received: 0, sent: 0 }); }
+  return out;
 }
 function Funnel({ rows, failed }: { rows: [string, number][]; failed: number }) {
   const max = Math.max(1, rows[0]?.[1] ?? 0);
   return <div style={{ display: 'grid', gap: 8 }}>
     {rows.map(([l, v]) => <div key={l}><div className="row" style={{ justifyContent: 'space-between' }}><span>{l}</span><span><b>{fmtNum(v)}</b> <span className="muted small">{l === 'Sent' ? '' : pct(v, rows[0]![1])}</span></span></div>
-      <div style={{ height: 8, background: 'var(--line, #eee)', borderRadius: 6 }}><div style={{ width: `${(v / max) * 100}%`, height: 8, borderRadius: 6, background: 'var(--accent, #6d4aff)' }} /></div></div>)}
+      <div style={{ height: 8, background: 'var(--line, #eee)', borderRadius: 6 }}><div style={{ width: `${(v / max) * 100}%`, height: 8, borderRadius: 6, background: 'var(--violet, #8B6FD6)' }} /></div></div>)}
     <div className="row" style={{ justifyContent: 'space-between' }}><span>Failed</span><span>{failed ? <Badge tone="bad">{fmtNum(failed)}</Badge> : <b>0</b>}</span></div>
   </div>;
 }
-function Bars({ series }: { series: { day: string; received: number; sent: number }[] }) {
-  if (!series.length) return <Empty compact icon="📈" title="No messages in this period" />;
-  const max = Math.max(1, ...series.map((s) => Math.max(s.received, s.sent))); const H = 120;
-  const label = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  return <div>
-    <div role="img" aria-label="Messages received and sent per day" style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: H, overflowX: 'auto', borderBottom: '1px solid var(--line)' }}>
-      {series.map((s) => <div key={s.day} title={`${label(s.day)}: ${s.received} received, ${s.sent} sent`} style={{ display: 'flex', alignItems: 'flex-end', gap: 2, flex: '1 0 14px', maxWidth: 40, height: '100%' }}>
-        <div style={{ flex: 1, height: `${(s.received / max) * 100}%`, minHeight: s.received ? 2 : 0, borderRadius: '3px 3px 0 0', background: 'var(--accent, #6d4aff)' }} />
-        <div style={{ flex: 1, height: `${(s.sent / max) * 100}%`, minHeight: s.sent ? 2 : 0, borderRadius: '3px 3px 0 0', background: '#25d366' }} /></div>)}
-    </div>
-    <div className="row small muted" style={{ justifyContent: 'space-between', marginTop: 4 }}><span>{label(series[0]!.day)}</span>{series.length > 1 && <span>{label(series[series.length - 1]!.day)}</span>}</div>
-    <div className="row small muted" style={{ gap: 12, marginTop: 4 }}><span><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: 'var(--accent, #6d4aff)' }} /> Received</span><span><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#25d366' }} /> Sent</span><span>Max {fmtNum(max)} a day</span></div>
-  </div>;
-}
-
-// ------------------------------------------------------------------ numbers
 function Numbers() {
   const { can } = useAuth(); const manage = can('engage:manage');
   const q = useFetch(() => api.get('/api/engage/connections').then((r) => r.data), []);

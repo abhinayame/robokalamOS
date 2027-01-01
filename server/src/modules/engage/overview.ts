@@ -32,7 +32,7 @@ overviewRouter.get('/overview', read, wrap(async (req, res) => {
   const from = dayStart(q.from, tz); const to = new Date(dayStart(q.to, tz).getTime() + 86400_000);
   if (to.getTime() - from.getTime() > 400 * 86400_000) throw badRequest('Choose at most about a year.');
   const P = [orgId, from, to];
-  const [contacts, conv, out, inbox, camp, flows, leads, pay, agents, series, conns] = await Promise.all([
+  const [contacts, conv, out, inbox, camp, flows, leads, pay, agents, series, conns, recent, latest] = await Promise.all([
     queryOne(`SELECT COUNT(*) AS total, SUM(first_seen_at >= $2 AND first_seen_at < $3) AS new_in_period,
         SUM(NOT EXISTS (SELECT 1 FROM whatsapp_optouts o WHERE o.org_id = c.org_id AND o.phone = c.phone)) AS subscribed
       FROM wa_contacts c WHERE c.org_id = $1 AND c.phone LIKE '+%'`, P),
@@ -41,12 +41,17 @@ overviewRouter.get('/overview', read, wrap(async (req, res) => {
     queryOne(`SELECT SUM(unread > 0) AS waiting, SUM(unread > 0 AND assigned_to IS NULL) AS unassigned, SUM(paused_until > NOW(3)) AS with_team FROM wa_contacts WHERE org_id = $1`, [orgId]),
     query(`SELECT c.id, c.name, c.created_at, COUNT(r.id) AS audience, SUM(r.status IN ('sent','delivered','read')) AS sent, SUM(r.status IN ('delivered','read')) AS delivered, SUM(r.status = 'read') AS read_n, SUM(r.status = 'failed') AS failed
       FROM whatsapp_campaigns c LEFT JOIN whatsapp_recipients r ON r.campaign_id = c.id WHERE c.org_id = $1 AND c.created_at >= $2 AND c.created_at < $3 GROUP BY c.id, c.name, c.created_at ORDER BY c.created_at DESC LIMIT 8`, P),
-    queryOne(`SELECT (SELECT COUNT(*) FROM wa_flows WHERE org_id = $1 AND active = TRUE) AS bots, (SELECT COUNT(*) FROM wa_sequences WHERE org_id = $1 AND active = TRUE) AS sequences`, [orgId]),
+    queryOne(`SELECT (SELECT COUNT(*) FROM wa_flows WHERE org_id = $1 AND active = TRUE) AS bots, (SELECT COUNT(*) FROM wa_sequences WHERE org_id = $1 AND active = TRUE) AS sequences, (SELECT COUNT(*) FROM wa_workflows WHERE org_id = $1 AND status = 'active') AS workflows`, [orgId]),
     queryOne(`SELECT COUNT(*) AS n FROM crm_leads WHERE org_id = $1 AND created_at >= $2 AND created_at < $3`, P),
     queryOne(`SELECT COUNT(*) AS n, COALESCE(SUM(amount - refunded_amount), 0) AS amount FROM payments WHERE org_id = $1 AND paid_at >= $2 AND paid_at < $3 AND status <> 'voided'`, P),
     query(`SELECT u.id, u.full_name, COUNT(*) AS replies, COUNT(DISTINCT w.phone) AS chats FROM wa_conversation w JOIN users u ON u.id = w.by_user_id WHERE w.org_id = $1 AND w.direction = 'out' AND w.created_at >= $2 AND w.created_at < $3 GROUP BY u.id, u.full_name ORDER BY replies DESC LIMIT 10`, P),
     query(`SELECT DATE(CONVERT_TZ(created_at, '+00:00', $4)) AS day, SUM(direction = 'in') AS received, SUM(direction = 'out') AS sent FROM wa_conversation WHERE org_id = $1 AND created_at >= $2 AND created_at < $3 GROUP BY day ORDER BY day`, [...P, offsetOf(tz)]),
-    query(`SELECT id, label, display_phone, status, quality_rating, messaging_tier, name_status, token_expires_at, last_webhook_at, last_check_at, last_error, is_default FROM wa_connections WHERE org_id = $1 AND status <> 'disconnected' ORDER BY is_default DESC, created_at`, [orgId]),
+    query(`SELECT id, label, display_phone, verified_name, status, quality_rating, messaging_tier, name_status, token_expires_at, last_webhook_at, last_check_at, last_error, is_default FROM wa_connections WHERE org_id = $1 AND status <> 'disconnected' ORDER BY is_default DESC, created_at`, [orgId]),
+    // people who wrote in during the last 24 hours (the chats whose free reply window is open), whatever range is chosen
+    queryOne(`SELECT COUNT(DISTINCT phone) AS n FROM wa_conversation WHERE org_id = $1 AND direction = 'in' AND created_at >= NOW(3) - INTERVAL 24 HOUR AND phone LIKE '+%'`, [orgId]),
+    // the latest WhatsApp campaign started in the range, with WhatsApp's own statuses for its people
+    queryOne(`SELECT c.id, c.name, c.status, c.launched_at, c.finished_at, COUNT(r.id) AS people, SUM(r.status IN ('sent','delivered','read')) AS sent, SUM(r.status IN ('delivered','read')) AS delivered, SUM(r.status = 'read') AS read_n, SUM(r.status = 'failed') AS failed
+      FROM wa_campaigns c LEFT JOIN wa_campaign_recipients r ON r.campaign_id = c.id WHERE c.org_id = $1 AND c.launched_at >= $2 AND c.launched_at < $3 GROUP BY c.id, c.name, c.status, c.launched_at, c.finished_at ORDER BY c.launched_at DESC LIMIT 1`, P),
   ]);
   const st = Object.fromEntries(out.map((r: any) => [r.status, Number(r.n)])) as Record<string, number>;
   const n = (v: unknown) => Number(v ?? 0);
@@ -58,7 +63,9 @@ overviewRouter.get('/overview', read, wrap(async (req, res) => {
     delivery: { sent: (st.sent ?? 0) + (st.delivered ?? 0) + (st.read ?? 0), delivered: (st.delivered ?? 0) + (st.read ?? 0), read: st.read ?? 0, failed: st.failed ?? 0, unknown: st.unknown ?? 0 },
     inbox: { waiting: n(inbox?.waiting), unassigned: n(inbox?.unassigned), with_team: n(inbox?.with_team) },
     campaigns: camp.map((c: any) => ({ id: c.id, name: c.name, created_at: c.created_at, audience: n(c.audience), sent: n(c.sent), delivered: n(c.delivered), read: n(c.read_n), failed: n(c.failed) })),
-    automations: { bots: n(flows?.bots), sequences: n(flows?.sequences) },
+    automations: { bots: n(flows?.bots), sequences: n(flows?.sequences), workflows: n(flows?.workflows) },
+    chats_24h: n(recent?.n),
+    latest_campaign: latest ? { id: latest.id, name: latest.name, status: latest.status, launched_at: latest.launched_at, finished_at: latest.finished_at, people: n(latest.people), sent: n(latest.sent), delivered: n(latest.delivered), read: n(latest.read_n), failed: n(latest.failed) } : null,
     leads: n(leads?.n),
     payments: { count: n(pay?.n), amount: Number(pay?.amount ?? 0) },
     agents: agents.map((a: any) => ({ id: a.id, name: a.full_name, replies: n(a.replies), chats: n(a.chats) })),
