@@ -270,7 +270,7 @@ router.patch('/follow-ups/:id', manage, wrap(async (req, res) => {
     if (f.status !== 'open') throw badRequest('Only open follow-ups can be changed.');
     if (b.assigned_to && b.assigned_to !== f.assigned_to) { await assertAssignable(db, orgId, b.assigned_to); if (b.assigned_to !== req.user!.id) await notifyUsers(db, { orgId, userIds: [b.assigned_to], kind: 'followup.assigned', title: `Follow-up assigned: ${f.full_name}`, link: `/learners/${f.learner_id}` }); }
     const sets: string[] = []; const vals: unknown[] = [];
-    if (b.due_at) { vals.push(new Date(b.due_at)); sets.push(`due_at = $${vals.length + 1}`); }
+    if (b.due_at) { vals.push(new Date(b.due_at)); sets.push(`due_at = $${vals.length + 1}`, 'reminded_at = NULL'); }   // a moved call gets a fresh reminder
     if (b.note !== undefined) { vals.push(b.note ?? null); sets.push(`note = $${vals.length + 1}`); }
     if (b.assigned_to) { vals.push(b.assigned_to); sets.push(`assigned_to = $${vals.length + 1}`); }
     if (sets.length) await exec(`UPDATE follow_ups SET ${sets.join(', ')} WHERE id = $1`, [f.id, ...vals], db);

@@ -242,7 +242,7 @@ staffAfter.post('/bookings/:id/certificate', manage, wrap(async (req, res) => {
 }));
 
 // ------------------------------------------------------------------ the counsellor call queue
-const SCRIPTS: Record<string, string> = {
+export const SCRIPTS: Record<string, string> = {
   next_step: 'They asked us to call. Thank them for coming, ask what their child enjoyed most, then suggest the recommended batch and timings. Offer to reserve a seat.',
   attended: 'Ask how their child liked the workshop and what they built. Share the course path for their grade and the batch timings. Mention the fee adjustment window if it applies.',
   new_enquiry: 'Introduce yourself, ask the child\'s grade and interests, and invite them to the next workshop. Send the booking link on WhatsApp.',
