@@ -35,6 +35,7 @@ describe('every route says who may call it', () => {
     // Phase 64: public routes, each guarded by a secret in the URL
     'modules/p64/calls.ts: POST /exotel/:token/status': 'Exotel status callback: the per-organization webhook token in the URL must match (else 404)',
     'modules/p64/calls.ts: GET /exotel/:token/incoming': 'Exotel passthru for incoming calls: the per-organization webhook token in the URL must match (else 404)',
+    'modules/p64/calls.ts: POST /smartflo/:token/hangup': 'Smartflo hangup webhook: the per-organization webhook token in the URL must match (else 404)',
     'modules/p64/emi.ts: GET /home/:token/emi': 'family page: the signed family link token; only that family\'s children',
     'modules/p64/ptm.ts: GET /home/:token/ptm': 'family page: the signed family link token; only slots of that family\'s children\'s trainers',
     'modules/p64/ptm.ts: POST /home/:token/ptm': 'family page: the signed family link token; books only for that family\'s own child',

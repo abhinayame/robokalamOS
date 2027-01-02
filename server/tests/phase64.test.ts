@@ -79,7 +79,7 @@ describe('1-2. Cloud calling (Exotel) and AI call summaries', () => {
   });
   it('tells any CRM user whether click-to-call is ready, without the settings', async () => {
     const st = await c1.get('/api/calls/status'); expect(st.status).toBe(200);
-    expect(st.body.data).toEqual({ configured: true, my_mobile_set: true, summaries_on: true });
+    expect(st.body.data).toEqual({ configured: true, provider: 'exotel', my_mobile_set: true, summaries_on: true });
     expect((await c1.get('/api/calls/settings')).status).toBe(403);
   });
   it('an Exotel error is reported, not hidden', async () => {

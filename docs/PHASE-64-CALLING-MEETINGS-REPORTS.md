@@ -4,7 +4,7 @@ Nine features built on the modules that already exist. Nothing is rebuilt. There
 
 | # | Feature | Where in the app | Permission |
 |---|---|---|---|
-| 1 | Cloud calling (Exotel): click to call, recording, automatic call log | CRM → **Calls & Lead Ads**; a **☁️ Cloud call** button and a call history in the Sales hub copilot | `crm:read` to see calls, `crm:manage` to call, `org:manage` for setup |
+| 1 | Cloud calling (Exotel or Tata Tele Smartflo): click to call, recording, automatic call log | CRM → **Calls & Lead Ads**; a **☁️ Cloud call** button and a call history in the Sales hub copilot | `crm:read` to see calls, `crm:manage` to call, `org:manage` for setup |
 | 2 | AI call summaries: summary, objection, next step, automatic follow-up | the call list and the Sales hub copilot | same as 1 |
 | 3 | Meta Lead Ads into Leads, with a WhatsApp welcome | CRM → Calls & Lead Ads → **Meta Lead Ads** | `crm:read`; `org:manage` for settings |
 | 4 | EMI on course fees (Razorpay) | Finance → **EMI options**; a line under fees on the parent page | `fee:read`, `fee:manage` |
@@ -30,6 +30,24 @@ Nine features built on the modules that already exist. Nothing is rebuilt. There
 5. **Consent:** add a line such as "This call may be recorded for quality and training" to the ExoPhone greeting **before** switching on recording or summaries.
 
 What gets stored: the call itself, one CRM activity per call, and a follow-up when the AI suggests one or a call is missed. The transcript is **not** stored. Recordings play through the server, so your Exotel credentials never reach the browser.
+
+### 1–2 (alternative) Tata Tele Business Smartflo
+You use one provider at a time. Choose it in **Calls & Lead Ads → Calling setup**. Switching changes how new calls are made; past calls stay in the log. A saved token is never carried over from one provider to the other.
+
+1. In the Smartflo portal, go to **API Connect** and create an API token. Enter it on the Calling setup screen with the DID (virtual number) families should see. The token is stored encrypted.
+2. Create each counsellor as a **Smartflo agent with the same mobile number** as on their OS profile. Smartflo rings that number first, then the family.
+3. In the Smartflo portal, go to **Webhooks** and add one for **Call hangup (missed or answered)**: method POST, content type JSON. Paste in the URL and the payload template shown on the setup screen.
+
+   The URL carries a secret token; a wrong token gets a 404. Variables Smartflo leaves unfilled are ignored.
+4. Turn call recording on in Smartflo itself. If the hangup webhook arrives before the recording is ready, the OS looks the recording up in Smartflo's call records. It tries up to 5 times, over the first hours after the call.
+5. **Consent:** before using recording or AI summaries, add a line such as "This call may be recorded" to your Smartflo greeting.
+
+Technical notes:
+- The API base is `https://api-smartflo.tatateleservices.com/v1`. `SMARTFLO_API_BASE` overrides it, which is only needed for tests.
+- The token is sent as `Bearer <token>`. If Smartflo refuses that, it is sent once as the bare token.
+- Numbers are sent as 10 digits. The OS's call id is sent as `custom_identifier`, and Smartflo's `call_id` is stored.
+- Incoming calls are matched to the family by the caller's number. No new contacts are created.
+- Built from Smartflo's public integration guides and tested against a local stand-in only. Make one real test call before relying on it.
 
 ### 3 Meta Lead Ads
 - Set `META_PAGE_TOKEN` on the server: a Page token with `leads_retrieval`. `META_APP_SECRET` is already used to sign webhooks.
