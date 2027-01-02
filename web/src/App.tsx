@@ -69,6 +69,7 @@ import DemoBooking from './pages/DemoBooking';
 import DemoManage from './pages/DemoManage';
 import RobotShare from './pages/RobotShare';
 import DemoCalls from './pages/DemoCalls';
+import Sales from './pages/Sales';
 import DemoRun from './pages/DemoRun';
 import DemoHours from './pages/DemoHours';
 import DemoMy from './pages/DemoMy';
@@ -336,6 +337,7 @@ export default function App() {
         <Route path="reports" element={<Guard perm="report:read"><Reports /></Guard>} />
         <Route path="communication" element={<Guard perm="comms:announce"><Communication /></Guard>} />
         <Route path="communication/campaigns/:id" element={<Guard perm="comms:read"><CampaignDetail /></Guard>} />
+        <Route path="sales" element={<Guard perm="crm:read"><Sales /></Guard>} />
         <Route path="crm" element={<Guard perm="crm:read"><Leads /></Guard>} />
         <Route path="crm/follow-ups" element={<Guard perm="crm:read"><FollowUps /></Guard>} />
         <Route path="settings/tags" element={<Guard perm="tag:read"><Tags /></Guard>} />

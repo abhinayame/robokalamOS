@@ -123,6 +123,7 @@ import zoomWebhook from './modules/live/webhook.js';
 import razorpayWebhook from './modules/fees/webhook.js';
 import engageRoutes from './modules/engage/index.js';
 import { connWebhookRouter } from './modules/engage/webhook.js';
+import { salesRouter } from './modules/sales/index.js';
 
 export function createApp() {
   const app = express();
@@ -229,6 +230,7 @@ export function createApp() {
   app.use('/api/portal', portalRoutes);
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/crm', crmRoutes);
+  app.use('/api/sales', salesRouter);                  // Sales hub: the whole sales engine in one place, call reminders, copilot
   app.use('/api/whatsapp', whatsappRoutes);
   app.use('/api/privacy/family', privacyFamilyRouter); // Phase 54: a parent downloads their child's data or asks for erasure
   app.use('/api/privacy', privacyRouter);
