@@ -7,7 +7,7 @@ import { fmtDateTime, fmtNum } from '../format';
 /** Phase 42: AI agents (Engage → AI agents): agents per number, the knowledge base, a test console, usage, and provider keys. */
 const LANGS: [string, string][] = [['en', 'English'], ['hi', 'हिन्दी Hindi'], ['te', 'తెలుగు Telugu'], ['ur', 'اردو Urdu']];
 const PROV: Record<string, string> = { claude: 'Claude (Anthropic)', openai: 'OpenAI', gemini: 'Gemini (Google)' };
-const MODEL_HINT: Record<string, string> = { claude: 'e.g. claude-opus-5-5', openai: 'the model name from your OpenAI account', gemini: 'the model name from Google AI Studio' };
+const MODEL_HINT: Record<string, string> = { claude: 'e.g. claude-sonnet-5-6', openai: 'the model name from your OpenAI account', gemini: 'the model name from Google AI Studio' };
 const KIND: Record<string, string> = { faq: '❓ FAQ', text: '📝 Text', url: '🌐 Web page', pdf: '📄 PDF', docx: '📃 Word' };
 const REASON: Record<string, string> = { low_confidence: 'Not sure enough', not_in_knowledge: 'Not in the knowledge', ungrounded: 'A number was not in the knowledge', no_citation: 'Did not cite the knowledge', refused: 'The model declined', limit: 'Monthly limit reached', chat_limit: 'Too many answers in this chat today', provider_error: 'AI provider error', no_key: 'No API key' };
 const Outcome = ({ o, r }: { o: string; r?: string | null }) => <Badge tone={o === 'answered' ? 'ok' : o === 'handover' ? 'warn' : 'bad'}>{o === 'answered' ? 'Answered' : o === 'handover' ? `Handed over${r ? ` · ${REASON[r] ?? r}` : ''}` : `Error${r ? ` · ${REASON[r] ?? r}` : ''}`}</Badge>;
@@ -49,7 +49,7 @@ const pick = (a: any) => ({ name: a.name, connection_id: a.connection_id ?? null
 
 function AgentForm({ a, onClose, onSaved }: { a: any; onClose: () => void; onSaved: () => void }) {
   const conns = useFetch(() => api.get('/api/engage/connections').then((r) => (r.data.connections as any[]).filter((c) => c.status !== 'disconnected')), []);
-  const [f, setF] = useState(() => ({ ...pick({ provider: 'claude', model: 'claude-opus-5-5', languages: ['en'], confidence_threshold: 0.7, active: false, ...a }) }));
+  const [f, setF] = useState(() => ({ ...pick({ provider: 'claude', model: 'claude-sonnet-5-6', languages: ['en'], confidence_threshold: 0.7, active: false, ...a }) }));
   const { run, busy } = useAction(); const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }));
   const save = () => void run(async () => { if (a.id) await api.put(`/api/engage/ai-agents/${a.id}`, f); else await api.post('/api/engage/ai-agents', f); onSaved(); }, 'Agent saved.');
   return <Modal wide title={a.id ? `Edit ${a.name}` : 'New AI agent'} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || f.name.trim().length < 2 || !f.model || !f.languages.length} onClick={save}>Save</button></>}>
