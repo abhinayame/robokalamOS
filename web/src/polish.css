@@ -93,3 +93,29 @@
 .p64-kv { display: flex; flex-wrap: wrap; gap: 18px; margin: 0; }
 .p64-kv dt { font-size: 12px; color: var(--muted, #64748b); }
 .p64-kv dd { margin: 0; font-size: 20px; font-weight: 700; }
+
+/* Ad Autopilot */
+.ap-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ap-chip { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #f1f5f9; color: #334155; border: 0; }
+button.ap-chip { cursor: pointer; }
+.ap-chip.s-live, .ap-chip.s-approved { background: #dcfce7; color: #166534; }
+.ap-chip.s-ready, .ap-chip.s-draft { background: #e0e7ff; color: #3730a3; }
+.ap-chip.s-paused { background: #fef3c7; color: #92400e; }
+.ap-chip.s-failed, .ap-chip.s-rejected { background: #fee2e2; color: #991b1b; }
+.ap-kv { margin: 12px 0 4px; gap: 14px 22px; }
+.ap-kv dd { font-size: 18px; }
+.ap-kv dd small { font-size: 12px; font-weight: 500; color: var(--muted, #64748b); }
+.ap-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.ap-start { display: inline-flex; gap: 6px; align-items: center; }
+.ap-ads { margin-top: 12px; display: grid; gap: 10px; }
+.ap-write { display: flex; flex-wrap: wrap; gap: 8px; }
+.ap-write .rk-input { flex: 1 1 280px; }
+.ap-ad { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; border: 1px solid var(--line, #e2e8f0); border-radius: 12px; padding: 10px 12px; background: #fff; }
+.ap-ad.st-rejected { opacity: .55; }
+.ap-preview { background: #f8fafc; border-radius: 10px; padding: 10px 12px; }
+.ap-preview p { margin: 6px 0; white-space: pre-line; font-size: 14px; line-height: 1.45; }
+.ap-preview small { color: var(--muted, #64748b); }
+.ap-batches { display: grid; gap: 6px; }
+.ap-place { display: grid; grid-template-columns: 1.4fr 1fr 1fr .7fr auto auto; gap: 6px; align-items: center; margin-bottom: 6px; }
+.ap-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+@media (max-width: 760px) { .ap-ad { grid-template-columns: 1fr; } .ap-place { grid-template-columns: 1fr 1fr; } }

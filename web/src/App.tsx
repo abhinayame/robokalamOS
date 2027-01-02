@@ -70,6 +70,7 @@ import DemoManage from './pages/DemoManage';
 import RobotShare from './pages/RobotShare';
 import DemoCalls from './pages/DemoCalls';
 import Sales from './pages/Sales';
+import { AdAutopilotPage } from './pages/AdAutopilot';
 import { CallsPage, EmiPage, LessonPlansPage, OwnerAlertsPage, PtmPage, TermReportsPage } from './pages/Phase64';
 import DemoRun from './pages/DemoRun';
 import DemoHours from './pages/DemoHours';
@@ -340,6 +341,7 @@ export default function App() {
         <Route path="communication/campaigns/:id" element={<Guard perm="comms:read"><CampaignDetail /></Guard>} />
         <Route path="sales" element={<Guard perm="crm:read"><Sales /></Guard>} />
         <Route path="calls" element={<Guard perm="crm:read"><CallsPage /></Guard>} />
+        <Route path="ad-autopilot" element={<Guard perm="crm:read"><AdAutopilotPage /></Guard>} />
         <Route path="ptm" element={<Guard perm="classroom:manage"><PtmPage /></Guard>} />
         <Route path="lesson-plans" element={<Guard perm="classroom:manage"><LessonPlansPage /></Guard>} />
         <Route path="term-reports" element={<Guard perm="classroom:read"><TermReportsPage /></Guard>} />
