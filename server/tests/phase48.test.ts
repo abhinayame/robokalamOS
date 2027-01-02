@@ -233,7 +233,7 @@ describe('Phase 48: online admission form', () => {
   it('records who accepted which terms and when, adds the child and a lead without duplicates, and gives a PDF copy', async () => {
     const bad = await request(app).post(`/api/public/admission/${slug}`).send(form({ signed_name: 'Someone Else' })); expect(bad.status).toBe(400);
     expect((await request(app).post(`/api/public/admission/${slug}`).send(form({ accept_terms: false }))).status).toBe(400);
-    expect((await request(app).post(`/api/public/admission/${slug}`).send(form({ date_of_birth: '2025-01-01' }))).status).toBe(400);
+    expect((await request(app).post(`/api/public/admission/${slug}`).send(form({ date_of_birth: new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10) }))).status).toBe(400);
     const r = await request(app).post(`/api/public/admission/${slug}`).set('User-Agent', 'PhoneBrowser/1.0').send(form({ course_id: w.courseRobotics }));
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body.data.form_no).toMatch(/^ADM-\d{4}-\d{4}$/); expect(r.body.data.copy_sent).toBe('none');

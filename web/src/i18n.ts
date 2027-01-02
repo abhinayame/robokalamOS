@@ -175,6 +175,16 @@ const ROWS: [string, string, string][] = [
   ['Download your copy (PDF)', 'మీ కాపీ డౌన్‌లోడ్ చేయండి (PDF)', 'अपनी कॉपी डाउनलोड करें (PDF)'],
   ['Admissions are not open online right now.', 'ప్రస్తుతం ఆన్‌లైన్ అడ్మిషన్లు అందుబాటులో లేవు.', 'अभी ऑनलाइन एडमिशन खुले नहीं हैं।'],
   ['Please contact the centre.', 'దయచేసి సెంటర్‌ను సంప్రదించండి.', 'कृपया सेंटर से संपर्क करें।'],
+  // Phase 64: EMI line and parent–teacher meetings
+  ['💳 EMI from {amt}/month', '💳 నెలకు {amt} నుంచి EMI', '💳 {amt}/माह से EMI'],
+  ['months', 'నెలలు', 'महीने'],
+  ['no-cost', 'అదనపు ఖర్చు లేకుండా', 'बिना अतिरिक्त खर्च'],
+  ['🤝 Parent–teacher meeting', '🤝 తల్లిదండ్రులు–టీచర్ సమావేశం', '🤝 अभिभावक–शिक्षक मीटिंग'],
+  ['Cancel this meeting?', 'ఈ సమావేశాన్ని రద్దు చేయాలా?', 'क्या यह मीटिंग रद्द करें?'],
+  ['Meeting cancelled.', 'సమావేశం రద్దు చేయబడింది.', 'मीटिंग रद्द कर दी गई।'],
+  ['Pick a time to meet {child}\'s trainer.', '{child} ట్రైనర్‌ను కలవడానికి ఒక సమయం ఎంచుకోండి.', '{child} के ट्रेनर से मिलने का समय चुनें।'],
+  ['Anything you want to discuss? (optional)', 'ఏదైనా చర్చించాలనుకుంటున్నారా? (ఐచ్ఛికం)', 'कुछ बात करनी है? (वैकल्पिक)'],
+  ['Meeting booked. We will remind you the day before.', 'సమావేశం బుక్ అయింది. ముందు రోజు మీకు గుర్తు చేస్తాము.', 'मीटिंग बुक हो गई। हम एक दिन पहले याद दिलाएँगे।'],
 ];
 
 const TABLE: Record<'te' | 'hi', Map<string, string>> = { te: new Map(ROWS.map((r) => [r[0], r[1]])), hi: new Map(ROWS.map((r) => [r[0], r[2]])) };

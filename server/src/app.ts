@@ -124,6 +124,7 @@ import razorpayWebhook from './modules/fees/webhook.js';
 import engageRoutes from './modules/engage/index.js';
 import { connWebhookRouter } from './modules/engage/webhook.js';
 import { salesRouter } from './modules/sales/index.js';
+import { p64Public, p64Staff } from './modules/p64/index.js';
 
 export function createApp() {
   const app = express();
@@ -202,6 +203,7 @@ export function createApp() {
   app.use('/api/public', publicEmail);                 // one-click unsubscribe from notification e-mails
   app.use('/api/public', libraryPublic);              // company library: the single-use download link made after the e-mailed code
   app.use('/api/public', p63Public);                  // Phase 63: counselling booking, child portfolio page, face attendance tablet, status page
+  app.use('/api/public', p64Public);                  // Phase 64: Exotel callbacks, parent–teacher meeting booking, EMI on the parent page, term report PDF
   app.use('/api/public', brandingPublic);              // branding for the sign-in page and the app manifest: public fields only
   app.use('/api/auth', authRoutes);
   app.use('/api', authenticate);                       // everything below requires a valid session
@@ -231,6 +233,7 @@ export function createApp() {
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/crm', crmRoutes);
   app.use('/api/sales', salesRouter);                  // Sales hub: the whole sales engine in one place, call reminders, copilot
+  app.use('/api', p64Staff);                           // Phase 64: calls, EMI, parent–teacher meetings, lesson plans, term reports, owner alerts
   app.use('/api/whatsapp', whatsappRoutes);
   app.use('/api/privacy/family', privacyFamilyRouter); // Phase 54: a parent downloads their child's data or asks for erasure
   app.use('/api/privacy', privacyRouter);

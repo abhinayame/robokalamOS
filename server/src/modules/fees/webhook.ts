@@ -44,6 +44,7 @@ router.post('/razorpay', limit('webhook', 600), async (req, res) => {
           const still = await query(`SELECT i.id FROM fee_installments i JOIN learner_fees f ON f.id = i.learner_fee_id AND f.status = 'active' WHERE i.learner_id = ${sp.add(l.learner_id)} AND i.status IN ('pending','partial') AND i.id IN ${sp.in(l.installment_ids as string[])}`, sp.values, db);
           await applyPayment(db, l.org_id, { learnerId: l.learner_id, amountPaise: Number(pay.amount) || toPaise(link.amount_paid) || 0, method: methodOf(pay.method) as any, provider: 'razorpay', providerPaymentId: String(pay.id), linkId: l.id, paidAt: new Date(), reference: String(pay.id), note: 'Paid online through a payment link', installmentIds: still.length ? still.map((x) => x.id as string) : undefined, allowCredit: true, recordedBy: null });
           await exec(`UPDATE payment_links SET status = 'paid', paid_at = NOW(3) WHERE id = $1`, [l.id], db);
+          if (pay.method) await exec(`UPDATE payments SET gateway_method = $3 WHERE provider = 'razorpay' AND provider_payment_id = $1 AND org_id = $2`, [String(pay.id), l.org_id, String(pay.method).slice(0, 20)], db);   // Phase 64: EMI / pay-later uptake
           outcome = 'applied';
         }
       } else if (event === 'qr_code.credited') {

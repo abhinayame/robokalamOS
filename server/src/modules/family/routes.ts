@@ -41,7 +41,7 @@ export async function anAdmin(orgId: string, db?: Db) {
 }
 
 // ------------------------------------------------------------------ who the link belongs to
-async function family(token: string) {
+export async function family(token: string) {
   const id = homeLink.parse(token); if (!id) throw notFound('Page');
   const [parentId, exp] = id.split(':'); if (!parentId || !exp) throw notFound('Page');
   if (Number(exp) < today()) throw new AppError(410, 'LINK_EXPIRED', 'This link has expired. Message us "home" on WhatsApp for a new one.');
@@ -51,8 +51,8 @@ async function family(token: string) {
   const kids = await query(`SELECT l.id, l.full_name, l.showcase_consent FROM learners l JOIN learner_parents lp ON lp.learner_id = l.id AND lp.parent_id = $1 WHERE l.deleted_at IS NULL AND l.org_id = $2 ORDER BY l.full_name LIMIT 8`, [p.id, p.org_id]);
   return { ...p, tz: (p.timezone as string) || 'Asia/Kolkata', kids };
 }
-type Family = Awaited<ReturnType<typeof family>>;
-const kidOf = (f: Family, learnerId: string) => { const k = f.kids.find((x: any) => x.id === learnerId); if (!k) throw notFound('Child'); return k; };
+export type Family = Awaited<ReturnType<typeof family>>;
+export const kidOf = (f: Family, learnerId: string) => { const k = f.kids.find((x: any) => x.id === learnerId); if (!k) throw notFound('Child'); return k; };
 
 /** Classes this child missed (absent or excused) in the make-up window that have no make-up yet. */
 async function missedFor(orgId: string, learnerId: string, windowDays: number) {

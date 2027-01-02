@@ -54,7 +54,8 @@ export default function ParentHome() {
             {!k.fees.total ? <p>{t('✅ Nothing due right now.')}</p> : <>
               <p className="rkl-big">{rupee(k.fees.total)}<small> {t('due')}{k.fees.overdue ? ` · ${rupee(k.fees.overdue)} ${t('overdue')}` : ''}</small></p>
               <ul className="rkl-list">{k.fees.items.map((f: any, i: number) => <li key={i}><span>{f.label}</span><span className={f.overdue ? 'rkl-bad' : 'rkl-muted'}>{rupee(f.amount)} · {new Date(f.due_date).toLocaleDateString(LOCALE[lang], { day: 'numeric', month: 'short' })}</span></li>)}</ul>
-              {d.online_payments && <button className="rkl-btn sm" onClick={() => void act(async () => { const r = await api.post(`${base}/pay`, { learner_id: k.id }); window.location.assign(r.data.url); }, t('Opening the payment page…'))}>{t('Pay online')}</button>}</>}
+              {d.online_payments && <button className="rkl-btn sm" onClick={() => void act(async () => { const r = await api.post(`${base}/pay`, { learner_id: k.id }); window.location.assign(r.data.url); }, t('Opening the payment page…'))}>{t('Pay online')}</button>}
+              {d.online_payments && <Emi base={base} t={t} />}</>}
           </section>
           <section className="rkl-card"><h3>{t('✨ From the trainer')}</h3>
             {k.highlight ? <><p style={{ whiteSpace: 'pre-line' }}>{k.highlight.note}</p><a className="rkl-link" href={k.highlight.url}>{t('See the photo →')}</a></> : <p className="rkl-muted">{t('The weekly note will show here.')}</p>}
@@ -62,6 +63,7 @@ export default function ParentHome() {
             <ul className="rkl-list">{k.reports.map((r: any) => <li key={r.month}><span>{/^\d{4}-\d{2}$/.test(r.month) ? new Date(`${r.month}-01T00:00:00Z`).toLocaleDateString(LOCALE[lang], { month: 'long', year: 'numeric', timeZone: 'UTC' }) : r.label}</span><a href={`${r.url}${r.url.includes('?') ? '&' : '?'}lang=${lang}`} target="_blank" rel="noreferrer">{t('Open PDF')}</a></li>)}</ul>
           </section>
           <Challenges k={k} base={base} t={t} lang={lang} whatsapp={!!d.org.whatsapp} reload={q.reload} />
+          <Meetings k={k} base={base} when={when} act={act} t={t} />
           <Makeup k={k} base={base} when={when} act={act} t={t} />
           <Leave k={k} base={base} act={act} auto={d.leave_auto_approve} t={t} lang={lang} />
           <section className="rkl-card"><h3>{t('🌟 Showcase')}</h3>
@@ -73,6 +75,34 @@ export default function ParentHome() {
     </div>
     <footer className="rkl-foot">{t('This page is just for your family. Please do not share the link.')}</footer>
   </div>;
+}
+
+/** Phase 64: an indicative EMI figure on what is due, from the school's EMI offers (the lender shows the final terms at checkout). */
+function Emi({ base, t }: { base: string; t: T }) {
+  const q = useFetch(() => api.get(`${base}/emi`).then((r) => r.data as any).catch(() => null), [base]);
+  if (!q.data?.available) return null;
+  const best = q.data.options[q.data.options.length - 1];
+  return <p className="rkl-muted" style={{ marginTop: 8 }}>{t('💳 EMI from {amt}/month', { amt: rupee(best.monthly_paise / 100) })} ({best.months} {t('months')}{best.no_cost ? `, ${t('no-cost')}` : ''}) · <small>{q.data.note}</small></p>;
+}
+
+/** Phase 64: book a parent–teacher meeting with the child's trainer, see or cancel it, and read the trainer's note afterwards. */
+function Meetings({ k, base, when, act, t }: { k: any; base: string; when: (s: string) => string; act: (fn: () => Promise<unknown>, m: string) => Promise<void>; t: T }) {
+  const q = useFetch(() => api.get(`${base}/ptm`).then((r) => r.data as any), [base]);
+  const [note, setNote] = useState('');
+  if (!q.data) return null;
+  const mine = q.data.bookings.filter((b: any) => b.learner_id === k.id);
+  const slots = q.data.slots.filter((s: any) => s.learner_id === k.id);
+  if (!mine.length && !slots.length) return null;
+  const done = async (fn: () => Promise<unknown>, m: string) => { await act(fn, m); q.reload(); };
+  return <section className="rkl-card"><h3>{t('🤝 Parent–teacher meeting')}</h3>
+    {mine.length > 0 && <ul className="rkl-list">{mine.map((b: any) => <li key={b.id}><div><b>{when(b.starts_at)}</b> · {b.teacher}{b.status === 'booked' && <> · {b.meeting_url ? <a href={b.meeting_url} target="_blank" rel="noreferrer noopener">{t('Join online')}</a> : b.location}</>}
+      {b.progress_note && <div className="rkl-muted" style={{ whiteSpace: 'pre-line' }}>{b.progress_note}</div>}</div>
+      {b.status === 'booked' && <button className="rkl-link" onClick={() => { if (confirm(t('Cancel this meeting?'))) void done(() => api.del(`${base}/ptm/${b.id}`), t('Meeting cancelled.')); }}>{t('Cancel')}</button>}</li>)}</ul>}
+    {slots.length > 0 && !mine.some((b: any) => b.status === 'booked') && <>
+      <p className="rkl-muted">{t('Pick a time to meet {child}\'s trainer.', { child: k.first_name })}</p>
+      <input className="rkl-input" maxLength={500} placeholder={t('Anything you want to discuss? (optional)')} value={note} onChange={(e) => setNote(e.target.value)} style={{ marginBottom: 8, width: '100%' }} />
+      <div className="rkl-opts">{slots.slice(0, 12).map((s: any) => <button key={s.id} className="rkl-opt" onClick={() => void done(() => api.post(`${base}/ptm`, { slot_id: s.id, learner_id: k.id, note: note || null }), t('Meeting booked. We will remind you the day before.'))}>{when(s.starts_at)} · {s.teacher}{s.mode === 'online' ? ` · ${t('online')}` : ''}</button>)}</div></>}
+  </section>;
 }
 
 /** Phase 48: the build-at-home challenge; the child's photo or video goes straight to the trainer. */

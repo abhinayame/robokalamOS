@@ -32,6 +32,9 @@ export async function runMaintenance() {
     school_renewal_reminders: await (await import('../ops/partnerbilling.js')).renewalRemindersOnce().catch((e) => { logger.warn({ err: e }, 'renewal reminders failed'); return 0; }),
     school_followups: await (await import('../ops/schoolpipeline.js')).followupRemindersOnce().then((r) => r.sent).catch((e) => { logger.warn({ err: e }, 'school follow-ups failed'); return 0; }),   // Phase 55
     drive_backup: await runDriveBackup().then((x) => (x ? x.copied : 0)).catch(() => 0),
+    // Phase 64: the newest encrypted database backup to Drive as well, and the monthly backup e-mail
+    drive_db_backup: await (await import('./drive-backup.js')).copyDbBackupToDrive().then((x) => (x?.drive_file_id ? 1 : 0)).catch((e) => { logger.warn({ err: e }, 'database copy to Drive failed'); return 0; }),
+    backup_report: await (await import('../p64/backupreport.js')).backupReportOnce().then((x) => (x ? 1 : 0)).catch((e) => { logger.warn({ err: e }, 'backup report failed'); return 0; }),
   };
   logger.info(r, 'maintenance finished');
   return r;
