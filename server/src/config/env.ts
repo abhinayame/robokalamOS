@@ -88,7 +88,7 @@ const schema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.preprocess(blank, z.string().min(8, 'must be at least 8 characters').optional()),
   // AI counsellor (Phase 29): Claude drafts follow-ups and, if switched on per organization, answers parents' WhatsApp questions. Backend only.
   ANTHROPIC_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
-  AI_MODEL: z.preprocess(blank, z.string().regex(/^[a-z0-9.-]{3,60}$/).default('claude-opus-5-5')),
+  AI_MODEL: z.preprocess(blank, z.string().regex(/^[a-z0-9.-]{3,60}$/).default('claude-sonnet-5-6')),
   // Phase 37: voice notes in the WhatsApp inbox are written out as text. Sarvam (Indian languages: Telugu, Hindi …) or OpenAI. Backend only.
   TRANSCRIBE_PROVIDER: z.preprocess(blank, z.enum(['sarvam', 'openai', 'off']).default('off')),
   SARVAM_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
