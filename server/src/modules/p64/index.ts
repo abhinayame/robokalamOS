@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { logger } from '../../lib/logger.js';
 import { alertsRouter, ownerAlertsTick } from './alerts.js';
-import { callsRouter, publicCalls, runCallSummariesOnce } from './calls.js';
+import { callsRouter, fillSmartfloRecordingsOnce, publicCalls, runCallSummariesOnce } from './calls.js';
 import { emiRouter, publicEmi } from './emi.js';
 import { leadAdsRouter } from './leadads.js';
 import { lessonsRouter } from './lessons.js';
@@ -26,6 +26,7 @@ p64Public.use(publicTermReport);
 
 /** From the one-minute background loop. */
 export async function runP64Once() {
+  await fillSmartfloRecordingsOnce().catch((e) => { logger.warn({ err: e?.message }, 'smartflo recordings failed'); });
   const s = await runCallSummariesOnce().catch((e) => { logger.warn({ err: e?.message }, 'call summaries failed'); return null; });
   if (s?.done || s?.failed) logger.info(s, 'call summaries');
   const r = await runPtmRemindersOnce().catch((e) => { logger.warn({ err: e?.message }, 'ptm reminders failed'); return null; });

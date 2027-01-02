@@ -18,9 +18,10 @@ import { limit } from '../../middleware/limits.js';
 import { createFollowUp, logCrmActivity, syncNextFollowUp } from '../crm/service.js';
 import { open, seal } from '../engage/secrets.js';
 import { orgAdmins } from './shared.js';
+import { smartfloAuthFor, smartfloClickToCall, smartfloRecordingUrl, webhookTemplate } from './smartflo.js';
 
 /**
- * Phase 64 (1-2): cloud calling through Exotel, and AI summaries of recorded calls.
+ * Phase 64 (1-2): cloud calling through Exotel or Tata Tele Business Smartflo (one per organization), and AI summaries of recorded calls.
  *
  * - Click to call: Exotel rings the counsellor's own mobile first, then the family, who see the centre's ExoPhone (never the
  *   counsellor's number). Every call is written to the lead's timeline when it ends; a missed incoming call becomes a follow-up.
@@ -41,7 +42,8 @@ export const exotelBase = (subdomain: string) => process.env.EXOTEL_API_BASE || 
 async function settingsOf(orgId: string) {
   return queryOne(`SELECT * FROM call_settings WHERE org_id = $1`, [orgId]);
 }
-const configured = (s: any) => !!(s && s.account_sid && s.api_key && s.api_token_sealed && s.caller_id);
+const configured = (s: any) => !!s && (s.provider === 'smartflo' ? !!(s.api_token_sealed && s.caller_id) : !!(s.account_sid && s.api_key && s.api_token_sealed && s.caller_id));
+const providerName = (s: any) => (s?.provider === 'smartflo' ? 'Smartflo' : 'Exotel');
 const basic = (s: any) => `Basic ${Buffer.from(`${s.api_key}:${open(s.api_token_sealed) ?? ''}`).toString('base64')}`;
 const callbackBase = () => appUrl();
 
@@ -50,35 +52,48 @@ callsRouter.get('/settings', settingsPerm, wrap(async (req, res) => {
   const s = await settingsOf(orgIdOf(req));
   const base = callbackBase();
   ok(res, {
-    configured: configured(s), account_sid: s?.account_sid ?? '', api_key: s?.api_key ?? '', api_token_set: !!s?.api_token_sealed, subdomain: s?.subdomain ?? 'api.exotel.com',
+    provider: s?.provider ?? 'exotel', configured: configured(s), account_sid: s?.account_sid ?? '', api_key: s?.api_key ?? '', api_token_set: !!s?.api_token_sealed, subdomain: s?.subdomain ?? 'api.exotel.com',
     caller_id: s?.caller_id ?? '', record_calls: s ? !!s.record_calls : true, summaries_on: !!s?.summaries_on,
     summaries_ready: aiConfigured() && !!env.OPENAI_API_KEY,
     status_url: s ? `${base}/api/public/calls/exotel/${s.webhook_token}/status` : null,
     incoming_url: s ? `${base}/api/public/calls/exotel/${s.webhook_token}/incoming` : null,
+    smartflo_webhook_url: s ? `${base}/api/public/calls/smartflo/${s.webhook_token}/hangup` : null,
+    smartflo_payload: webhookTemplate,
   });
 }));
+const phoneRe = /^\+?\d{8,15}$/;
+const exotelBody = z.object({
+  provider: z.literal('exotel').default('exotel'),
+  account_sid: z.string().trim().min(3).max(80).regex(/^[\w-]+$/), api_key: z.string().trim().min(3).max(120).regex(/^[\w-]+$/),
+  api_token: z.string().trim().min(8).max(200).optional(), subdomain: z.string().trim().toLowerCase().regex(/^api(\.in)?\.exotel\.com$/, 'Use api.exotel.com (Singapore) or api.in.exotel.com (Mumbai).'),
+  caller_id: z.string().trim().regex(phoneRe, 'Enter the ExoPhone number.'), record_calls: z.boolean(), summaries_on: z.boolean(),
+});
+const smartfloBody = z.object({
+  provider: z.literal('smartflo'),
+  api_token: z.string().trim().min(8).max(2000).optional(),
+  caller_id: z.string().trim().regex(phoneRe, 'Enter the Smartflo DID (virtual number) families should see.'), record_calls: z.boolean(), summaries_on: z.boolean(),
+});
 callsRouter.put('/settings', settingsPerm, limit('call settings', 30), wrap(async (req, res) => {
-  const b = parse(z.object({
-    account_sid: z.string().trim().min(3).max(80).regex(/^[\w-]+$/), api_key: z.string().trim().min(3).max(120).regex(/^[\w-]+$/),
-    api_token: z.string().trim().min(8).max(200).optional(), subdomain: z.string().trim().toLowerCase().regex(/^api(\.in)?\.exotel\.com$/, 'Use api.exotel.com (Singapore) or api.in.exotel.com (Mumbai).'),
-    caller_id: z.string().trim().min(8).max(20).regex(/^\+?\d+$/), record_calls: z.boolean(), summaries_on: z.boolean(),
-  }), req.body);
+  const raw = req.body ?? {};
+  const b: any = raw.provider === 'smartflo' ? parse(smartfloBody, raw) : parse(exotelBody, raw);
   const orgId = orgIdOf(req); const s = await settingsOf(orgId);
-  if (!b.api_token && !s?.api_token_sealed) throw badRequest('Enter the Exotel API token.', [{ field: 'api_token', message: 'Required.' }]);
+  const keepToken = s?.api_token_sealed && s.provider === b.provider ? s.api_token_sealed : null;   // a token is never carried across providers
+  if (!b.api_token && !keepToken) throw badRequest(`Enter the ${b.provider === 'smartflo' ? 'Smartflo API token' : 'Exotel API token'}.`, [{ field: 'api_token', message: 'Required.' }]);
   if (b.summaries_on && !b.record_calls) throw badRequest('Call summaries need call recording on.');
-  const tokenSealed = b.api_token ? seal(b.api_token) : s.api_token_sealed;
-  await exec(`INSERT INTO call_settings (org_id, account_sid, api_key, api_token_sealed, subdomain, caller_id, record_calls, summaries_on, webhook_token, updated_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON DUPLICATE KEY UPDATE account_sid = VALUES(account_sid), api_key = VALUES(api_key), api_token_sealed = VALUES(api_token_sealed),
+  const tokenSealed = b.api_token ? seal(b.api_token) : keepToken;
+  const exo = b.provider === 'exotel';
+  await exec(`INSERT INTO call_settings (org_id, provider, account_sid, api_key, api_token_sealed, subdomain, caller_id, record_calls, summaries_on, webhook_token, updated_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON DUPLICATE KEY UPDATE provider = VALUES(provider), account_sid = VALUES(account_sid), api_key = VALUES(api_key), api_token_sealed = VALUES(api_token_sealed),
      subdomain = VALUES(subdomain), caller_id = VALUES(caller_id), record_calls = VALUES(record_calls), summaries_on = VALUES(summaries_on), updated_by = VALUES(updated_by)`,
-    [orgId, b.account_sid, b.api_key, tokenSealed, b.subdomain, b.caller_id, b.record_calls ? 1 : 0, b.summaries_on ? 1 : 0, randomToken(24), req.user!.id]);
-  await audit({ orgId, actor: req.user, action: 'calls.settings_updated', entityType: 'organization', entityId: orgId, next: { account_sid: b.account_sid, subdomain: b.subdomain, caller_id: b.caller_id, record_calls: b.record_calls, summaries_on: b.summaries_on, token_changed: !!b.api_token }, req });
+    [orgId, b.provider, exo ? b.account_sid : null, exo ? b.api_key : null, tokenSealed, exo ? b.subdomain : (s?.subdomain ?? 'api.exotel.com'), b.caller_id, b.record_calls ? 1 : 0, b.summaries_on ? 1 : 0, randomToken(24), req.user!.id]);
+  await audit({ orgId, actor: req.user, action: 'calls.settings_updated', entityType: 'organization', entityId: orgId, next: { provider: b.provider, account_sid: exo ? b.account_sid : undefined, subdomain: exo ? b.subdomain : undefined, caller_id: b.caller_id, record_calls: b.record_calls, summaries_on: b.summaries_on, token_changed: !!b.api_token }, req });
   ok(res, { saved: true });
 }));
 
 /** For every CRM user: is click-to-call ready (no settings shown). */
 callsRouter.get('/status', read, wrap(async (req, res) => {
   const s = await settingsOf(orgIdOf(req)); const me = await queryOne(`SELECT mobile FROM users WHERE id = $1`, [req.user!.id]);
-  ok(res, { configured: configured(s), my_mobile_set: !!normalizeMobile(me?.mobile), summaries_on: !!s?.summaries_on });
+  ok(res, { configured: configured(s), provider: s?.provider ?? 'exotel', my_mobile_set: !!normalizeMobile(me?.mobile), summaries_on: !!s?.summaries_on });
 }));
 
 // ------------------------------------------------------------------ click to call
@@ -91,14 +106,26 @@ async function visibleLearner(req: Request, id: string) {
 callsRouter.post('/learners/:id/call', manage, limit('click to call', 60), wrap(async (req, res) => {
   const orgId = orgIdOf(req); const l = await visibleLearner(req, parse(uuid, req.params.id));
   const b = parse(z.object({ who: z.enum(['parent', 'learner']).default('parent') }), req.body ?? {});
-  const s = await settingsOf(orgId); if (!configured(s)) throw conflict('Cloud calling is not set up yet. An admin can add the Exotel details in Settings → Calling.', 'NOT_CONFIGURED');
+  const s = await settingsOf(orgId); if (!configured(s)) throw conflict('Cloud calling is not set up yet. An admin can add the Exotel or Smartflo details in Calls & Lead Ads → Calling setup.', 'NOT_CONFIGURED');
   const me = await queryOne(`SELECT mobile FROM users WHERE id = $1`, [req.user!.id]);
-  const agent = normalizeMobile(me?.mobile); if (!agent) throw badRequest('Add your mobile number to your profile first: Exotel rings you, then connects the family.');
+  const agent = normalizeMobile(me?.mobile); if (!agent) throw badRequest(`Add your mobile number to your profile first: ${providerName(s)} rings you, then connects the family.`);
   const parent = b.who === 'parent' ? await queryOne(`SELECT pa.mobile FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id AND pa.deleted_at IS NULL WHERE lp.learner_id = $1 AND pa.mobile IS NOT NULL ORDER BY lp.is_primary DESC LIMIT 1`, [l.id]) : null;
   const customer = normalizeMobile(b.who === 'parent' ? parent?.mobile : l.mobile); if (!customer) throw badRequest(`No valid ${b.who === 'parent' ? 'parent' : 'learner'} mobile number on this profile.`);
   const id = newId();
-  await exec(`INSERT INTO calls (id, org_id, learner_id, user_id, direction, customer_phone, agent_phone, status) VALUES ($1,$2,$3,$4,'outbound',$5,$6,'queued')`, [id, orgId, l.id, req.user!.id, customer, agent]);
-  const form = new URLSearchParams({ From: agent, To: customer, CallerId: s.caller_id, Record: s.record_calls ? 'true' : 'false', CustomField: id,
+  await exec(`INSERT INTO calls (id, org_id, learner_id, user_id, direction, provider, customer_phone, agent_phone, status) VALUES ($1,$2,$3,$4,'outbound',$5,$6,$7,'queued')`, [id, orgId, l.id, req.user!.id, s.provider, customer, agent]);
+  const started = s.provider === 'smartflo' ? await smartfloClickToCall(s, { agent, customer, ref: id }) : await exotelConnect(s, { agent, customer, ref: id });
+  const sid = started.sid; const why = started.why;
+  if (!sid) {
+    await exec(`UPDATE calls SET status = 'failed', ended_at = NOW(3) WHERE id = $1`, [id]);
+    throw new AppError(502, 'CALL_FAILED', `The call could not be started: ${why}`);
+  }
+  await exec(`UPDATE calls SET provider_sid = $2, status = 'in-progress', started_at = NOW(3) WHERE id = $1`, [id, sid]);
+  await audit({ orgId, actor: req.user, action: 'calls.started', entityType: 'learner', entityId: l.id, next: { call_id: id, provider: s.provider }, req });
+  ok(res, { id, status: 'in-progress', message: 'Your phone will ring first. Pick up and the family is connected.' }, undefined, 201);
+}));
+
+async function exotelConnect(s: any, o: { agent: string; customer: string; ref: string }): Promise<{ sid: string | null; why: string | null }> {
+  const form = new URLSearchParams({ From: o.agent, To: o.customer, CallerId: s.caller_id, Record: s.record_calls ? 'true' : 'false', CustomField: o.ref,
     StatusCallback: `${callbackBase()}/api/public/calls/exotel/${s.webhook_token}/status`, 'StatusCallbackEvents[0]': 'terminal', StatusCallbackContentType: 'application/json' });
   let sid: string | null = null; let why: string | null = null;
   try {
@@ -107,14 +134,8 @@ callsRouter.post('/learners/:id/call', manage, limit('click to call', 60), wrap(
     if (r.ok && j?.Call?.Sid) sid = String(j.Call.Sid);
     else why = String(j?.RestException?.Message ?? `Exotel answered ${r.status}`).slice(0, 200);
   } catch (e: any) { why = e?.name === 'TimeoutError' ? 'Exotel did not answer in time.' : 'Could not reach Exotel.'; }
-  if (!sid) {
-    await exec(`UPDATE calls SET status = 'failed', ended_at = NOW(3) WHERE id = $1`, [id]);
-    throw new AppError(502, 'CALL_FAILED', `The call could not be started: ${why}`);
-  }
-  await exec(`UPDATE calls SET provider_sid = $2, status = 'in-progress', started_at = NOW(3) WHERE id = $1`, [id, sid]);
-  await audit({ orgId, actor: req.user, action: 'calls.started', entityType: 'learner', entityId: l.id, next: { call_id: id }, req });
-  ok(res, { id, status: 'in-progress', message: 'Your phone will ring first. Pick up and the family is connected.' }, undefined, 201);
-}));
+  return { sid, why };
+}
 
 // ------------------------------------------------------------------ lists
 const callRow = (c: any) => ({ id: c.id, learner_id: c.learner_id, learner: c.learner ?? null, user: c.user_name ?? null, direction: c.direction, status: c.status, customer_phone: c.customer_phone,
@@ -147,8 +168,10 @@ callsRouter.get('/:id/recording', read, limit('call recording', 120), wrap(async
 
 async function fetchRecording(s: any, url: string) {
   const u = await checkUrl(url);
-  const exotelHost = /(^|\.)exotel\.(com|in)$/.test(u.hostname) || !!process.env.EXOTEL_API_BASE;
-  const r = await fetch(u, { headers: exotelHost && s ? { Authorization: basic(s) } : {}, redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+  let headers: Record<string, string> = {};
+  if (s?.provider === 'smartflo') headers = smartfloAuthFor(s, u);
+  else if (s && (/(^|\.)exotel\.(com|in)$/.test(u.hostname) || !!process.env.EXOTEL_API_BASE)) headers = { Authorization: basic(s) };
+  const r = await fetch(u, { headers, redirect: 'follow', signal: AbortSignal.timeout(30_000) });
   if (!r.ok) throw new AppError(502, 'RECORDING_UNAVAILABLE', `The recording could not be fetched (${r.status}).`);
   const bytes = Buffer.from(await r.arrayBuffer());
   if (bytes.length > 25_000_000) throw new AppError(413, 'RECORDING_TOO_LARGE', 'The recording is too large.');
@@ -190,17 +213,76 @@ publicCalls.get('/exotel/:token/incoming', limit('webhook', 600), wrap(async (re
   const dial = (field(q, 'DialCallStatus', 'CallStatus') ?? '').toLowerCase();
   const answered = dial === 'completed' || dial === 'answered';
   const dur = Number(field(q, 'DialCallDuration', 'ConversationDuration') ?? NaN);
-  const learner = await queryOne(`SELECT l.id, l.full_name, cl.counsellor_user_id FROM learners l LEFT JOIN crm_leads cl ON cl.learner_id = l.id
-      WHERE l.org_id = $1 AND l.deleted_at IS NULL AND (l.mobile = $2 OR l.id IN (SELECT lp.learner_id FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id AND pa.deleted_at IS NULL WHERE pa.mobile = $2))
-      ORDER BY (cl.learner_id IS NULL), l.created_at DESC LIMIT 1`, [s.org_id, from]);
+  const learner = await learnerByPhone(s.org_id, from);
   const existing = await queryOne(`SELECT * FROM calls WHERE provider = 'exotel' AND provider_sid = $1`, [sid]);
   const id = existing?.id ?? newId();
-  if (!existing) await exec(`INSERT INTO calls (id, org_id, learner_id, user_id, direction, provider_sid, customer_phone, status, started_at) VALUES ($1,$2,$3,$4,'inbound',$5,$6,'in-progress',NOW(3))`,
+  if (!existing) await exec(`INSERT INTO calls (id, org_id, learner_id, user_id, direction, provider, provider_sid, customer_phone, status, started_at) VALUES ($1,$2,$3,$4,'inbound','exotel',$5,$6,'in-progress',NOW(3))`,
     [id, s.org_id, learner?.id ?? null, learner?.counsellor_user_id ?? null, sid, from]);
   const c = await queryOne(`SELECT * FROM calls WHERE id = $1`, [id]);
   await applyEnd(c, s, { status: answered ? 'completed' : 'missed', duration: Number.isFinite(dur) ? Math.round(dur) : null, recording: field(q, 'RecordingUrl'), sid }, learner);
   res.status(200).type('text/plain').send('ok');
 }));
+
+/**
+ * Smartflo "Call hangup (missed or answered)" webhook, set up in the Smartflo portal with the JSON payload template shown on the
+ * Calling setup screen. One URL for both directions: a call the OS started is matched by Smartflo's call_id (or our reference);
+ * any other call is an incoming one, matched to the family by the caller's number. Variables Smartflo leaves unfilled
+ * (still "$name") are ignored. Idempotent.
+ */
+const sf = (b: any, ...names: string[]) => { const v = field(b, ...names); return v && !v.startsWith('$') ? v : null; };
+publicCalls.post('/smartflo/:token/hangup', limit('webhook', 600), express.urlencoded({ extended: false, limit: '100kb' }), wrap(async (req, res) => {
+  const s = await orgByToken(String(req.params.token)); if (!s) throw notFound('Page');
+  const b = { ...(req.query as any), ...(req.body ?? {}) };
+  const callId = sf(b, 'call_id', 'uuid'); const ref = sf(b, 'custom_identifier', 'ref_id');
+  const answered = (sf(b, 'call_status') ?? '').toLowerCase() === 'answered';
+  const secs = Number(sf(b, 'billsec', 'outbound_sec', 'duration') ?? NaN);
+  const duration = Number.isFinite(secs) ? Math.max(0, Math.round(secs)) : null;
+  const recording = sf(b, 'recording_url');
+  const mine = await queryOne(`SELECT * FROM calls WHERE org_id = $1 AND provider = 'smartflo' AND direction = 'outbound' AND ((provider_sid = $2 AND $2 IS NOT NULL) OR provider_sid = $3 OR id = $4) LIMIT 1`,
+    [s.org_id, callId, ref ? `ref:${ref}` : '', ref ?? '']);
+  if (mine) {
+    await applyEnd(mine, s, { status: answered ? 'completed' : 'no-answer', duration, recording, sid: callId });
+    return void ok(res, { outcome: 'updated' });
+  }
+  if ((sf(b, 'direction') ?? 'inbound').toLowerCase() !== 'inbound' || !callId) return void ok(res, { outcome: 'unknown_call' });
+  const from = normalizeMobile(sf(b, 'caller_id_number')); if (!from) return void ok(res, { outcome: 'no_number' });
+  const learner = await learnerByPhone(s.org_id, from);
+  const existing = await queryOne(`SELECT * FROM calls WHERE provider = 'smartflo' AND provider_sid = $1`, [callId]);
+  const id = existing?.id ?? newId();
+  if (!existing) await exec(`INSERT INTO calls (id, org_id, learner_id, user_id, direction, provider, provider_sid, customer_phone, agent_phone, status, started_at) VALUES ($1,$2,$3,$4,'inbound','smartflo',$5,$6,$7,'in-progress',NOW(3))`,
+    [id, s.org_id, learner?.id ?? null, learner?.counsellor_user_id ?? null, callId, from, normalizeMobile(sf(b, 'answered_agent_number'))]);
+  const c = await queryOne(`SELECT * FROM calls WHERE id = $1`, [id]);
+  await applyEnd(c, s, { status: answered ? 'completed' : 'missed', duration, recording, sid: callId }, learner);
+  ok(res, { outcome: existing ? 'updated' : 'created' });
+}));
+
+async function learnerByPhone(orgId: string, phone: string) {
+  return queryOne(`SELECT l.id, l.full_name, cl.counsellor_user_id FROM learners l LEFT JOIN crm_leads cl ON cl.learner_id = l.id
+      WHERE l.org_id = $1 AND l.deleted_at IS NULL AND (l.mobile = $2 OR l.id IN (SELECT lp.learner_id FROM learner_parents lp JOIN parents pa ON pa.id = lp.parent_id AND pa.deleted_at IS NULL WHERE pa.mobile = $2))
+      ORDER BY (cl.learner_id IS NULL), l.created_at DESC LIMIT 1`, [orgId, phone]);
+}
+
+/**
+ * Answered Smartflo calls whose hangup webhook came before the recording was ready: look the recording up in Smartflo's call
+ * records, a few calls per run, at most 5 tries each over the first hours. A found recording queues the AI summary as usual.
+ */
+export async function fillSmartfloRecordingsOnce() {
+  const rows = await query(`SELECT c.* FROM calls c JOIN call_settings s ON s.org_id = c.org_id AND s.provider = 'smartflo' AND s.record_calls = 1
+      WHERE c.provider = 'smartflo' AND c.status = 'completed' AND c.recording_url IS NULL AND c.recording_checks < 5 AND c.provider_sid IS NOT NULL AND c.provider_sid NOT LIKE 'ref:%'
+        AND c.ended_at > DATE_SUB(NOW(3), INTERVAL 6 HOUR) AND c.ended_at < DATE_SUB(NOW(3), INTERVAL 1 MINUTE) ORDER BY c.ended_at LIMIT 5`);
+  let found = 0;
+  for (const c of rows) {
+    const claim: any = await exec(`UPDATE calls SET recording_checks = recording_checks + 1 WHERE id = $1 AND recording_checks = $2`, [c.id, c.recording_checks]);
+    if (!claim?.affectedRows) continue;
+    const s = await settingsOf(c.org_id);
+    const url = await smartfloRecordingUrl(s, c.provider_sid).catch(() => null);
+    if (!url) continue;
+    const want = !!s.summaries_on && !!c.learner_id && !c.summary_state;
+    await exec(`UPDATE calls SET recording_url = $2, summary_state = IF($3, 'pending', summary_state) WHERE id = $1 AND recording_url IS NULL`, [c.id, url, want ? 1 : 0]);
+    found++;
+  }
+  return { checked: rows.length, found };
+}
 
 async function applyEnd(c: any, s: any, e: { status: string; duration: number | null; recording: string | null; sid: string | null }, who?: any) {
   const terminal = TERMINAL.includes(e.status);

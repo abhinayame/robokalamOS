@@ -25,17 +25,17 @@ export function CallsPage() {
   const [tab, setTab] = useState<'calls' | 'setup' | 'leadads'>('calls'); const [missed, setMissed] = useState(false);
   const calls = useFetch(() => api.get(`/api/calls${missed ? '?status=missed' : ''}`).then((r) => r.data as any[]), [missed]);
   return <div className="rkf-admin p64">
-    <Hero tag="📞 Calling" title="Cloud calling and Lead Ads" lead="Click to call from the OS through Exotel: your phone rings first, then the family sees the centre's number. Every call lands on the lead's timeline, missed calls become follow-ups, and recorded calls can get a short AI summary." />
+    <Hero tag="📞 Calling" title="Cloud calling and Lead Ads" lead="Click to call from the OS through Exotel or Tata Tele Smartflo: your phone rings first, then the family sees the centre's number. Every call lands on the lead's timeline, missed calls become follow-ups, and recorded calls can get a short AI summary." />
     <div className="rk-filters" style={{ marginBottom: 12 }}>
       <button aria-pressed={tab === 'calls'} onClick={() => setTab('calls')}>Calls</button>
-      {admin && <button aria-pressed={tab === 'setup'} onClick={() => setTab('setup')}>Exotel setup</button>}
+      {admin && <button aria-pressed={tab === 'setup'} onClick={() => setTab('setup')}>Calling setup</button>}
       <button aria-pressed={tab === 'leadads'} onClick={() => setTab('leadads')}>Meta Lead Ads</button>
     </div>
     {tab === 'calls' && <section className="rk-card">
       <div className="rk-toolbar"><h2 className="rk-display" style={{ margin: 0 }}>Recent calls</h2><div className="rk-filters"><button aria-pressed={!missed} onClick={() => setMissed(false)}>All</button><button aria-pressed={missed} onClick={() => setMissed(true)}>Missed</button></div></div>
       <Async q={calls}>{(list: any[]) => !list.length ? <div className="rk-empty"><img src={KIKO} alt="" />No calls yet. Use “☁️ Cloud call” on a lead in the Sales hub.</div> : <div className="p64-list">{list.map((c) => <CallRow key={c.id} c={c} />)}</div>}</Async>
     </section>}
-    {tab === 'setup' && admin && <ExotelSetup />}
+    {tab === 'setup' && admin && <CallingSetup />}
     {tab === 'leadads' && <LeadAds admin={admin} />}
   </div>;
 }
@@ -52,25 +52,46 @@ function CallRow({ c }: { c: any }) {
     {c.has_recording && (play ? <audio controls autoPlay src={`/api/calls/${c.id}/recording`} style={{ width: '100%', marginTop: 6 }} /> : <button className="rk-btn ghost xs" onClick={() => setPlay(true)}>▶ Play recording</button>)}
   </article>;
 }
-function ExotelSetup() {
+function CallingSetup() {
   const q = useFetch(() => api.get('/api/calls/settings').then((r) => r.data as any), []);
   const { busy, run } = useAction(); const [f, setF] = useState<any>(null); const [token, setToken] = useState('');
   return <Async q={q}>{(d: any) => { const v = f ?? d; const set = (k: string, x: unknown) => setF({ ...v, [k]: x });
+    const sf = v.provider === 'smartflo'; const sameProvider = v.provider === d.provider;
+    const save = () => run(async () => {
+      const common = { provider: v.provider, caller_id: v.caller_id, record_calls: v.record_calls, summaries_on: v.summaries_on, api_token: token || undefined };
+      await api.put('/api/calls/settings', sf ? common : { ...common, account_sid: v.account_sid, api_key: v.api_key, subdomain: v.subdomain });
+      setToken(''); q.reload(); setF(null);
+    }, `${sf ? 'Smartflo' : 'Exotel'} settings saved.`);
     return <section className="rk-card p64-form">
-      <h2 className="rk-display">Exotel account</h2>
-      <p className="rk-hint">From the Exotel dashboard → API settings. The token is stored encrypted and never shown again.</p>
-      <div className="p64-grid">
-        <label className="p64-f">Account SID<input className="rk-input" value={v.account_sid} onChange={(e) => set('account_sid', e.target.value)} /></label>
-        <label className="p64-f">API key<input className="rk-input" value={v.api_key} onChange={(e) => set('api_key', e.target.value)} /></label>
-        <label className="p64-f">API token {d.api_token_set && <small>(saved — leave empty to keep)</small>}<input className="rk-input" type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} /></label>
-        <label className="p64-f">Region<select className="rk-input" value={v.subdomain} onChange={(e) => set('subdomain', e.target.value)}><option value="api.exotel.com">Singapore (api.exotel.com)</option><option value="api.in.exotel.com">Mumbai (api.in.exotel.com)</option></select></label>
-        <label className="p64-f">ExoPhone (caller id families see)<input className="rk-input" value={v.caller_id} onChange={(e) => set('caller_id', e.target.value)} /></label>
+      <h2 className="rk-display">Calling provider</h2>
+      <div className="rk-filters" style={{ margin: '6px 0 4px' }}>
+        <button aria-pressed={!sf} onClick={() => set('provider', 'exotel')}>Exotel</button>
+        <button aria-pressed={sf} onClick={() => set('provider', 'smartflo')}>Tata Tele Smartflo</button>
       </div>
-      <label className="rk-check"><input type="checkbox" checked={v.record_calls} onChange={(e) => set('record_calls', e.target.checked)} /> Record calls</label>
+      <p className="rk-hint">One provider is active at a time. {d.configured && !sameProvider && <b>Saving switches all click-to-call to {sf ? 'Smartflo' : 'Exotel'}; past calls stay in the log.</b>}</p>
+      {sf ? <>
+        <p className="rk-hint">From the Smartflo portal → API Connect, create an API token. Each counsellor must be a Smartflo agent with the same mobile number as on their profile here. Turn call recording on in Smartflo itself.</p>
+        <div className="p64-grid">
+          <label className="p64-f">API token {d.api_token_set && sameProvider && <small>(saved — leave empty to keep)</small>}<input className="rk-input" type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} /></label>
+          <label className="p64-f">DID / virtual number families see<input className="rk-input" value={v.caller_id} onChange={(e) => set('caller_id', e.target.value)} placeholder="e.g. 918047001234" /></label>
+        </div>
+      </> : <>
+        <p className="rk-hint">From the Exotel dashboard → API settings. The token is stored encrypted and never shown again.</p>
+        <div className="p64-grid">
+          <label className="p64-f">Account SID<input className="rk-input" value={v.account_sid} onChange={(e) => set('account_sid', e.target.value)} /></label>
+          <label className="p64-f">API key<input className="rk-input" value={v.api_key} onChange={(e) => set('api_key', e.target.value)} /></label>
+          <label className="p64-f">API token {d.api_token_set && sameProvider && <small>(saved — leave empty to keep)</small>}<input className="rk-input" type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} /></label>
+          <label className="p64-f">Region<select className="rk-input" value={v.subdomain} onChange={(e) => set('subdomain', e.target.value)}><option value="api.exotel.com">Singapore (api.exotel.com)</option><option value="api.in.exotel.com">Mumbai (api.in.exotel.com)</option></select></label>
+          <label className="p64-f">ExoPhone (caller id families see)<input className="rk-input" value={v.caller_id} onChange={(e) => set('caller_id', e.target.value)} /></label>
+        </div>
+      </>}
+      <label className="rk-check"><input type="checkbox" checked={v.record_calls} onChange={(e) => set('record_calls', e.target.checked)} /> {sf ? 'Calls are recorded in Smartflo' : 'Record calls'}</label>
       <label className="rk-check"><input type="checkbox" checked={v.summaries_on} onChange={(e) => set('summaries_on', e.target.checked)} /> AI summaries of recorded calls</label>
-      {v.summaries_on && <div className="rk-alert" style={{ marginTop: 8 }}>Tell families the call is recorded: add a line such as “This call may be recorded for quality and training” to your ExoPhone greeting before switching this on.{!d.summaries_ready && <> The server also needs ANTHROPIC_API_KEY and OPENAI_API_KEY (speech to text) set.</>}</div>}
-      <div style={{ marginTop: 12 }}><button className="rk-btn primary sm" disabled={busy} onClick={() => void run(async () => { await api.put('/api/calls/settings', { ...v, api_token: token || undefined }); setToken(''); q.reload(); setF(null); }, 'Exotel settings saved.')}>Save</button></div>
-      {d.status_url && <div className="p64-urls"><p className="rk-hint">In Exotel, set the status callback of your call flow, and add a Passthru applet after “Connect” in the incoming flow, with these addresses:</p>
+      {v.summaries_on && <div className="rk-alert" style={{ marginTop: 8 }}>Tell families the call is recorded: add a line such as “This call may be recorded for quality and training” to your {sf ? 'Smartflo' : 'ExoPhone'} greeting before switching this on.{!d.summaries_ready && <> The server also needs ANTHROPIC_API_KEY and OPENAI_API_KEY (speech to text) set.</>}</div>}
+      <div style={{ marginTop: 12 }}><button className="rk-btn primary sm" disabled={busy} onClick={() => void save()}>Save</button></div>
+      {d.provider === 'smartflo' && sf && d.smartflo_webhook_url && <div className="p64-urls"><p className="rk-hint">In Smartflo → Webhooks, add a webhook for <b>Call hangup (missed or answered)</b>, method POST, content type JSON, with this URL and payload:</p>
+        <code>{d.smartflo_webhook_url}</code><code style={{ whiteSpace: 'pre' }}>{d.smartflo_payload}</code></div>}
+      {d.provider !== 'smartflo' && !sf && d.status_url && <div className="p64-urls"><p className="rk-hint">In Exotel, set the status callback of your call flow, and add a Passthru applet after “Connect” in the incoming flow, with these addresses:</p>
         <code>{d.status_url}</code><code>{d.incoming_url}</code></div>}
     </section>; }}</Async>;
 }
@@ -104,7 +125,7 @@ export function CloudCallButton({ learnerId }: { learnerId: string }) {
   const s = useFetch(() => api.get('/api/calls/status').then((r) => r.data as any).catch(() => null), []);
   const { busy, run } = useAction();
   if (!s.data?.configured) return null;
-  return <button className="rk-btn ghost sm" disabled={busy || !s.data.my_mobile_set} title={s.data.my_mobile_set ? 'Exotel rings your phone, then connects the family' : 'Add your mobile number to your profile first'}
+  return <button className="rk-btn ghost sm" disabled={busy || !s.data.my_mobile_set} title={s.data.my_mobile_set ? `${s.data.provider === 'smartflo' ? 'Smartflo' : 'Exotel'} rings your phone, then connects the family` : 'Add your mobile number to your profile first'}
     onClick={() => void run(async () => (await api.post(`/api/calls/learners/${learnerId}/call`, {})).data, 'Calling… your phone will ring first.')}>☁️ Cloud call</button>;
 }
 
