@@ -136,7 +136,7 @@ export async function runInboxAiOnce() {
     await exec(`UPDATE wa_contacts SET intent_at = NOW(3) WHERE org_id = $1 AND phone = $2`, [r.org_id, r.phone]);   // claimed: never retried in a loop
     try {
       const c = await context(r.org_id, r.phone, 12);
-      const out = await runAi({ system: `Classify what a parent wants from a children's robotics and coding school, from a WhatsApp conversation.\n${rules}`, user: `<conversation>\n${c.transcript}\n</conversation>`, schema: z.object({ intent: z.enum(INTENTS) }), maxTokens: 300 });
+      const out = await runAi({ fast: true, system: `Classify what a parent wants from a children's robotics and coding school, from a WhatsApp conversation.\n${rules}`, user: `<conversation>\n${c.transcript}\n</conversation>`, schema: z.object({ intent: z.enum(INTENTS) }), maxTokens: 300 });
       if (out) { await exec(`UPDATE wa_contacts SET intent = $3 WHERE org_id = $1 AND phone = $2`, [r.org_id, r.phone, out.intent]); tagged++; }
     } catch (e) { logger.warn({ err: (e as Error)?.message }, 'inbox intent failed'); }
   }

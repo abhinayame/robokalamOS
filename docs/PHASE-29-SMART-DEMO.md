@@ -41,7 +41,7 @@ Migration `031_demo_advanced.sql` is additive:
   - **Handing over:** when it is unsure, or the question is about a refund, payment, safety or wanting a person, it says a counsellor will call and e-mails the team.
   - **Limit:** 6 answers per number per day.
   - **Counsellor view:** the reply is still logged on the lead for the counsellor.
-- **Model:** every request asks for JSON that matches a schema. The model is `AI_MODEL` (default `claude-sonnet-5-6`, low effort), and requests the model declines are retried on a suitable model in the same call. The key stays on the server.
+- **Model:** every request asks for JSON that matches a schema. The model is `AI_MODEL` (default `claude-sonnet-5-6`, low effort). Reading jobs (visiting cards, bills, payment screenshots, inbox intent tags) use the cheaper `AI_FAST_MODEL` (default `claude-haiku-5-5`) and are retried on `AI_MODEL` if that model declines or fails; set `AI_FAST_MODEL` to the same value as `AI_MODEL` to turn this off, and requests the model declines are retried on a suitable model in the same call. The key stays on the server.
 
 ## 4. Lead score in the call queue
 - **The score:** each family gets a 0–100 score for how likely they are to enrol, built from:

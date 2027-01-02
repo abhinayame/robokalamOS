@@ -41,7 +41,7 @@ export type ProofRead = z.infer<typeof readSchema>;
 /** What the picture shows, read by AI. Null when AI is not set up, the picture cannot be used, or the AI did not answer. */
 export async function readProofImage(data: Buffer, mime: string): Promise<ProofRead | null> {
   if (!aiConfigured() || !/^image\/(jpeg|png|webp|gif)$/.test(mime) || data.length > 4_500_000) return null;
-  return runAi({
+  return runAi({ fast: true,
     system: 'You read payment screenshots for an education centre in India. Report only what is printed in the picture. Never guess or fill in a value that is not visible. Amounts are in Indian rupees.',
     user: 'Is this a payment confirmation? If so, read the amount, the UTR / UPI reference / transaction ID, the date and time, the payee and whether it shows success, pending or failed.',
     schema: readSchema, maxTokens: 600, image: { data, mime },

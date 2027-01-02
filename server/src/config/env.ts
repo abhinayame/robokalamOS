@@ -89,6 +89,8 @@ const schema = z.object({
   // AI counsellor (Phase 29): Claude drafts follow-ups and, if switched on per organization, answers parents' WhatsApp questions. Backend only.
   ANTHROPIC_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
   AI_MODEL: z.preprocess(blank, z.string().regex(/^[a-z0-9.-]{3,60}$/).default('claude-sonnet-5-6')),
+  /** Cheaper model for reading jobs (cards, bills, payment screenshots, inbox intent tags). Set it equal to AI_MODEL to turn the split off. */
+  AI_FAST_MODEL: z.preprocess(blank, z.string().regex(/^[a-z0-9.-]{3,60}$/).default('claude-haiku-5-5')),
   // Phase 37: voice notes in the WhatsApp inbox are written out as text. Sarvam (Indian languages: Telugu, Hindi …) or OpenAI. Backend only.
   TRANSCRIBE_PROVIDER: z.preprocess(blank, z.enum(['sarvam', 'openai', 'off']).default('off')),
   SARVAM_API_KEY: z.preprocess(blank, z.string().min(10).optional()),
