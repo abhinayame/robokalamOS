@@ -398,7 +398,7 @@ timexMe.post('/bill-read', limit('upload', 20), express.raw({ type: () => true, 
   else if (!aiConfigured()) note = 'Bill reading is not set up (no AI key). The photo is attached; type the details yourself.';
   else {
     ai = true;
-    const raw = await runAi({ system: 'You read Indian shop bills, invoices and receipts from a photo. Report only values that are clearly printed on the bill. If a value is missing, cut off or unclear, return null for it. Never guess or calculate a value that is not printed. The amount is the final total paid, in rupees. The date is the bill date as YYYY-MM-DD. The GSTIN is the seller\'s 15-character GST number. The vendor is the shop or company name.',
+    const raw = await runAi({ fast: true, system: 'You read Indian shop bills, invoices and receipts from a photo. Report only values that are clearly printed on the bill. If a value is missing, cut off or unclear, return null for it. Never guess or calculate a value that is not printed. The amount is the final total paid, in rupees. The date is the bill date as YYYY-MM-DD. The GSTIN is the seller\'s 15-character GST number. The vendor is the shop or company name.',
       user: 'Read this bill. Set readable to false if it is not a bill or cannot be read.', schema: billSchema, maxTokens: 600, image: { data: buf, mime } });
     result = cleanBill(raw, await today(orgId));
     note = result ? 'Read by AI. Check every value against the bill before saving: you are responsible for the claim.' : 'The bill could not be read clearly. Type the details yourself.';

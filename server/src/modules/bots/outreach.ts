@@ -172,7 +172,7 @@ outreachRouter.post('/new-chat/scan', manageInbox, limit('card scan', 30), expre
   if (!/^image\/(jpeg|png|webp)$/.test(mime)) throw badRequest('Use a JPG, PNG or WebP photo.');
   if (data.length > 5_000_000) throw badRequest('The photo is too large (5 MB at most).');
   if (!aiConfigured()) throw conflict('Reading cards needs AI to be set up on the server (ANTHROPIC_API_KEY). Type the details instead.', 'AI_OFF');
-  const r = await runAi({
+  const r = await runAi({ fast: true,
     system: 'You read visiting cards for an education company in India. Report only what is printed on the card. Never guess, complete or correct a value. If something is not printed, return null.',
     user: 'Read this visiting card: the person\'s name, job title, school or organization, town or city, every phone number and the email.',
     schema: cardSchema, maxTokens: 600, image: { data, mime },
