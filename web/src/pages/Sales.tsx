@@ -4,6 +4,7 @@ import { api, friendly } from '../api';
 import { useAuth } from '../auth';
 import { Async, useAction, useFetch, useToast } from '../components/ui';
 import { KIKO, whenLabel } from './demoStyle';
+import { CloudCallButton, LeadCalls } from './Phase64';
 
 /**
  * Sales hub: the whole sales engine in one place. Seven parts (WhatsApp API, AI agent, instant response, self qualification,
@@ -126,10 +127,12 @@ function Copilot({ id, manage, onClose, onLogged }: { id: string; manage: boolea
 
           <div className="sh-buttons">
             {d.parent?.mobile && <a className="rk-btn primary sm" href={tel(d.parent.mobile)}>📞 Call parent</a>}
+            {manage && <CloudCallButton learnerId={id} />}
             {d.links.chat && <Link className="rk-btn ghost sm" to={d.links.chat}>💬 Open team chat</Link>}
             <Link className="rk-btn ghost sm" to={d.links.profile}>👤 Profile</Link>
             {d.ai_available && !draft && <button className="rk-btn ghost sm" disabled={drafting} onClick={() => void write()}>{drafting ? 'Writing…' : '✨ Draft WhatsApp message'}</button>}
           </div>
+          <LeadCalls learnerId={id} />
           {!d.ai_available && <p className="rk-hint">AI drafts need an AI key on the server. The next step and script above work without it.</p>}
           {err && <div className="rk-alert bad" style={{ marginTop: 8 }}>{err}</div>}
           {draft && <div className="sh-block">

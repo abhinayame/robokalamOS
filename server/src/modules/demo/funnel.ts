@@ -184,7 +184,7 @@ export async function runDemoFunnelOnce() {
 let timer: NodeJS.Timeout | null = null; let busy = false;
 export function startDemoFunnelWorker() {
   if (env.NODE_ENV === 'test' || timer) return;
-  timer = setInterval(async () => { if (busy) return; busy = true; try { const r = await runDemoFunnelOnce(); if (r.paid || r.released) logger.info(r, 'demo seat holds processed'); const w = await (await import('./growth.js')).runWaitlistOnce(); if (w.offered) logger.info(w, 'waitlist seats offered'); await (await import('./enrol.js')).runEnrolOnce(); await (await import('./ads.js')).runAdEventsOnce(); const n = await (await import('./avail.js')).runAvailabilityOnce(); if (n) logger.info({ opened: n }, 'demo hours: slots opened'); await (await import('./desk.js')).runDigestsOnce(); await (await import('../bots/runtime.js')).runBotWaitsOnce(); const team = await import('../bots/team.js'); await team.runInboxSlaOnce(); await team.runInboxAiOnce(); const q = await (await import('../bots/sequences.js')).runSequencesOnce(); if (q.sent || q.added) logger.info(q, 'drip sequences'); const cr = await (await import('../sales/index.js')).runCallRemindersOnce(); if (cr.sent) logger.info(cr, 'call reminders sent'); } catch (e) { logger.error({ err: e }, 'demo funnel pass failed'); } finally { busy = false; } }, 60_000);
+  timer = setInterval(async () => { if (busy) return; busy = true; try { const r = await runDemoFunnelOnce(); if (r.paid || r.released) logger.info(r, 'demo seat holds processed'); const w = await (await import('./growth.js')).runWaitlistOnce(); if (w.offered) logger.info(w, 'waitlist seats offered'); await (await import('./enrol.js')).runEnrolOnce(); await (await import('./ads.js')).runAdEventsOnce(); const n = await (await import('./avail.js')).runAvailabilityOnce(); if (n) logger.info({ opened: n }, 'demo hours: slots opened'); await (await import('./desk.js')).runDigestsOnce(); await (await import('../bots/runtime.js')).runBotWaitsOnce(); const team = await import('../bots/team.js'); await team.runInboxSlaOnce(); await team.runInboxAiOnce(); const q = await (await import('../bots/sequences.js')).runSequencesOnce(); if (q.sent || q.added) logger.info(q, 'drip sequences'); const cr = await (await import('../sales/index.js')).runCallRemindersOnce(); if (cr.sent) logger.info(cr, 'call reminders sent'); const p64 = await import('../p64/index.js'); await p64.runP64Once(); } catch (e) { logger.error({ err: e }, 'demo funnel pass failed'); } finally { busy = false; } }, 60_000);
   timer.unref();
 }
 export function stopDemoFunnelWorker() { if (timer) clearInterval(timer); timer = null; }
@@ -216,7 +216,7 @@ async function openOrg(slug: string) {
 }
 const sourceSchema = z.string().trim().max(80).regex(/^[\w .:/@-]*$/).nullish().or(z.literal('').transform(() => null));
 
-const enquiryBody = z.object({
+export const enquiryBody = z.object({
   child_name: z.string().trim().min(2, 'Enter the child\'s name.').max(80), parent_name: z.string().trim().min(2, 'Enter the parent\'s name.').max(80),
   mobile: z.string().trim().min(10, 'Enter a 10 digit mobile number.').max(20), email: z.string().trim().toLowerCase().email().max(160).nullish().or(z.literal('').transform(() => null)),
   grade: z.number().int().min(1).max(12).nullish(), interest: z.string().trim().max(60).nullish(), message: z.string().trim().max(500).nullish(),
@@ -440,7 +440,7 @@ export async function publicEnquiry(o: { id: string; name: string; brand_app_nam
   const admin = await actingAdmin(o.id); if (!admin) throw conflict('Enquiries are not available right now. Please call us.', 'UNAVAILABLE');
   const actor = asActor(admin, o.id);
   const source = [b.source ?? 'Website', b.campaign].filter(Boolean).join(' · ').slice(0, 80);
-  await tx(async (db) => {
+  return tx(async (db) => {
     const learnerId = await findOrCreateChild(db, o.id, actor, { child_name: b.child_name, parent_name: b.parent_name, mobile, email: b.email ?? null });
     const created = await ensureLead(db, { orgId: o.id, learnerId, actorId: admin.id, fields: { lead_status: 'new', lead_source: `Enquiry: ${source}`.slice(0, 80) } });
     await exec(`UPDATE crm_leads SET enquiry_at = COALESCE(enquiry_at, NOW(3)) WHERE learner_id = $1`, [learnerId], db);
@@ -459,5 +459,6 @@ export async function publicEnquiry(o: { id: string; name: string; brand_app_nam
     await logCrmActivity(db, { orgId: o.id, learnerId, type: 'note', description: `Website enquiry${b.grade ? ` · Grade ${b.grade}` : ''}${b.interest ? ` · interested in ${b.interest}` : ''}${b.message ? ` · "${b.message}"` : ''} (source: ${source})`, staffId: null, nextFollowUpAt: created ? new Date(Date.now() + 2 * 3600_000) : null });
     await alertTeam(db, o.id, { key: `enq:${learnerId}:${new Date().toISOString().slice(0, 13)}`, subject: `🎯 New enquiry: ${b.child_name}${b.grade ? ` (Grade ${b.grade})` : ''}`, paragraphs: [`Parent: ${b.parent_name} · ${mobile}${b.email ? ` · ${b.email}` : ''}`, `Source: ${source}`, ...(b.interest ? [`Interest: ${b.interest}`] : []), ...(b.message ? [`Message: ${b.message}`] : [])], link: `${appUrl()}/learners/${learnerId}` });
     await audit({ orgId: o.id, actor: admin as any, action: 'demo.enquiry_received', entityType: 'learner', entityId: learnerId, next: { source } }, db);
+    return learnerId;
   });
 }

@@ -41,7 +41,7 @@ router.post('/meta', limit('webhook', 600), async (req, res) => {
   if (!want || !same(sig, want)) return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Not found.' } });
   // Phase 32: Instagram and Facebook Page messages arrive on the same endpoint (object "instagram" / "page")
   if (req.body?.object === 'instagram' || req.body?.object === 'page') {
-    try { const { parseSocial } = await import('../bots/messenger.js'); const { handleSocial } = await import('../bots/runtime.js'); const comments = await (await import('../p63/engage.js')).handleCommentsFromWebhook(req.body); res.json({ ok: true, data: { ...(await handleSocial(parseSocial(req.body))), comments } }); }
+    try { const { parseSocial } = await import('../bots/messenger.js'); const { handleSocial } = await import('../bots/runtime.js'); const comments = await (await import('../p63/engage.js')).handleCommentsFromWebhook(req.body); const lead_ads = await (await import('../p64/leadads.js')).handleLeadgen(req.body); res.json({ ok: true, data: { ...(await handleSocial(parseSocial(req.body))), comments, lead_ads } }); }
     catch (e) { logger.error({ err: e }, 'social webhook processing failed'); res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: 'Could not process the event.' } }); }
     return;
   }

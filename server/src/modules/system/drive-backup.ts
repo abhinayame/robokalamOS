@@ -115,6 +115,7 @@ export async function driveStatus() {
     last_run_at: r?.last_run_at ?? null, last_ok_at: r?.last_ok_at ?? null, last_error: r?.last_error ?? null,
     last_result: r?.last_result ? JSON.parse(r.last_result) : null,
     backed_up: { files: Number(done?.n ?? 0), bytes: Number(done?.bytes ?? 0) }, waiting: Number(waiting?.n ?? 0), retrying: Number(stuck?.n ?? 0),
+    db_copy: await dbCopyStatus(),   // Phase 64: the newest database backup in Drive
   };
 }
 
@@ -248,3 +249,37 @@ driveRouter.post('/disconnect', wrap(async (req, res) => {
   await audit({ orgId: null, actor: req.user, action: 'backup.drive_disconnected', entityType: 'drive_backup', previous: { account: row?.account_email ?? null }, req });
   ok(res, await driveStatus());
 }));
+
+// ------------------------------------------------------------------ Phase 64: the encrypted database backup, copied to Drive too
+async function dbCopyStatus() {
+  const last = await queryOne(`SELECT id, file_name, finished_at, drive_file_id, drive_error FROM db_backups WHERE status = 'ok' ORDER BY id DESC LIMIT 1`).catch(() => null);
+  const copied = await queryOne(`SELECT COUNT(*) AS n FROM db_backups WHERE drive_file_id IS NOT NULL`).catch(() => null);
+  return { newest: last ? { id: Number(last.id), file_name: last.file_name, finished_at: last.finished_at, in_drive: !!last.drive_file_id, error: last.drive_error ?? null } : null, copies: Number(copied?.n ?? 0) };
+}
+const MAX_DB_COPY_BYTES = 1_500_000_000;
+/**
+ * Copies the newest good database backup (already encrypted with BACKUP_PASSPHRASE, so Google only ever sees ciphertext) into the same
+ * Drive folder, once per backup, and checks Google's size and MD5 against the file. Returns null when Drive is not connected or there is
+ * nothing new. The backup file itself is never changed or deleted here.
+ */
+export async function copyDbBackupToDrive(): Promise<{ backup_id: number; drive_file_id?: string; error?: string } | null> {
+  if (!configured()) return null;
+  const s = await queryOne(`SELECT refresh_token, folder_id FROM drive_backup WHERE id = 1`); if (!s?.refresh_token) return null;
+  const b = await queryOne(`SELECT id, file_name, local_path, bytes, encrypted FROM db_backups WHERE status = 'ok' AND pruned_at IS NULL AND local_path IS NOT NULL AND drive_file_id IS NULL
+      AND (drive_error IS NULL OR finished_at > DATE_SUB(NOW(3), INTERVAL 2 DAY)) ORDER BY id DESC LIMIT 1`);
+  if (!b) return null;
+  const id = Number(b.id);
+  const fail = async (why: string) => { await exec(`UPDATE db_backups SET drive_error = $2 WHERE id = $1`, [id, why.slice(0, 500)]); return { backup_id: id, error: why }; };
+  try {
+    if (!Number(b.encrypted)) return await fail('Only encrypted backups are copied to Drive.');
+    const fs = await import('node:fs');
+    if (!fs.existsSync(b.local_path)) return await fail('The backup file is no longer on this server.');
+    const size = fs.statSync(b.local_path).size;
+    if (size > MAX_DB_COPY_BYTES) return await fail(`The backup is ${Math.round(size / 1e6)} MB, larger than the ${MAX_DB_COPY_BYTES / 1e9} GB Drive copy limit.`);
+    let folder = s.folder_id as string | null;
+    if (!(await folderUsable(folder))) { folder = await createFolder(); await exec(`UPDATE drive_backup SET folder_id = $1 WHERE id = 1`, [folder]); }
+    const up = await uploadOne(safeName(String(b.file_name)), 'application/octet-stream', fs.readFileSync(b.local_path), folder!, { robokalam_source: 'db_backup', robokalam_id: String(id) });
+    await exec(`UPDATE db_backups SET drive_file_id = $2, drive_error = NULL WHERE id = $1`, [id, up.id]);
+    return { backup_id: id, drive_file_id: up.id };
+  } catch (e: any) { return fail(String(e?.message ?? e)); }
+}
